@@ -1,0 +1,220 @@
+# Install the DSP408 service on OpenWrt
+
+Use this guide after the Archer C50 v6 boots OpenWrt from its own flash.
+For a stock router, see the [advanced OpenWrt setup](archer-c50-openwrt.md).
+
+## Prepare the router and build host
+
+| Item | Value |
+| --- | --- |
+| Router LAN address | `192.168.0.2/24` |
+| SSH destination | `archer-c50`, an alias for `root@192.168.0.2` |
+| DSP address | `192.168.0.166:9761`, connected to a LAN port |
+| HTTPS console and edit API | `https://192.168.0.2:8443/` |
+| Optional local DNS name | `dsp408.lan` |
+| HTTP console and read API | `http://192.168.0.2:8080/` |
+
+The first-install script uses the reference IP addresses and ports. Set
+the OpenWrt LAN and DSP to match, and connect the DSP to a LAN port.
+Enable a LAN access point in OpenWrt if you want to connect a phone over
+Wi-Fi. The reference installation uses the SSID `DSP408`. The service
+installer uses the router's existing network settings.
+
+Use a Linux x86-64 build host with Make, OpenSSH, OpenSSL, `curl`, `zstd`,
+Python 3.12 or newer, and the [OpenWrt cross-compiler](reference.md#build-for-the-archer-c50-v6).
+The router needs TLS-enabled `uhttpd`, the `flock` command for updates,
+and free flash for the service and its update backup. Updates also use
+`/tmp` for staging.
+
+Add the following entry to `~/.ssh/config` on the development machine.
+Use an SSH key and verify the router host key when first connecting.
+
+```sshconfig
+Host archer-c50
+    HostName 192.168.0.2
+    User root
+```
+
+```sh
+ssh -o BatchMode=yes archer-c50 true
+ssh archer-c50 df -k /overlay /tmp
+```
+
+If `/etc/dsp408` already exists on the router, follow the
+[update procedure](#build-an-update-or-update-the-installed-service).
+
+## Build and identify the DSP
+
+From the repository root, [build the MIPS binary](reference.md#build-for-the-archer-c50-v6)
+at `build/openwrt/dsp408-info`. Copy the binary to the router's temporary
+filesystem and read the device identity.
+
+```sh
+ssh -T archer-c50 'set -eu; umask 077
+  file=$(mktemp /tmp/dsp408-info.XXXXXX)
+  trap "rm -f \"$file\"" EXIT
+  cat > "$file"
+  chmod 700 "$file"
+  mv -f "$file" /tmp/dsp408-info' < build/openwrt/dsp408-info
+ssh -T archer-c50 /tmp/dsp408-info 192.168.0.166
+ssh -T archer-c50 /tmp/dsp408-info --status 192.168.0.166
+```
+
+The first command against the DSP prints its firmware string. This
+installation expects `FIR408 V0113P`. A successful status read returns
+JSON for all twelve channels. If it times out, check the DSP address,
+port and Ethernet link before installing the service. For other firmware,
+see the [support table](../README.md#firmware-support-over-ethernet).
+
+## Create local HTTPS credentials
+
+Run the following commands in Bash with OpenSSL installed. Use a new
+private directory for each setup. Keep an existing credential directory
+when updating the service.
+
+```bash
+(
+  set -euo pipefail
+  umask 077
+  credentials="$HOME/.local/share/dsp408/web-access"
+  mkdir -p "$(dirname "$credentials")"
+  mkdir "$credentials"
+  cd "$credentials"
+
+  openssl req -x509 -newkey rsa:2048 -nodes -sha256 -days 3650 \
+    -subj '/CN=DSP408 local CA' -keyout ca-key.pem -out ca.pem \
+    -addext 'basicConstraints=critical,CA:TRUE' \
+    -addext 'keyUsage=critical,keyCertSign,cRLSign'
+  openssl x509 -in ca.pem -outform DER -out DSP408-CA.cer
+  openssl req -new -newkey rsa:2048 -nodes -sha256 \
+    -subj '/CN=dsp408.lan' -keyout server-key.pem -out server.csr
+  cat > server.ext <<'CERT'
+basicConstraints=critical,CA:FALSE
+keyUsage=critical,digitalSignature,keyEncipherment
+extendedKeyUsage=serverAuth
+subjectAltName=IP:192.168.0.2,DNS:dsp408.lan,DNS:archer-c50.lan
+CERT
+  openssl x509 -req -in server.csr -CA ca.pem -CAkey ca-key.pem \
+    -CAcreateserial -sha256 -days 365 -extfile server.ext -out server.pem
+  openssl verify -CAfile ca.pem -purpose sslserver -verify_ip 192.168.0.2 server.pem
+  openssl x509 -in server.pem -outform DER -out server.crt
+  openssl rsa -in server-key.pem -traditional -outform DER -out server.key
+
+  dsp_password=$(openssl rand -hex 16)
+  printf 'Username: dsp\nPassword: %s\n' "$dsp_password" > DSP408-access.txt
+  printf '%s\n' "$dsp_password" | openssl passwd -6 -stdin > password.hash
+)
+```
+
+Read the password from `DSP408-access.txt` and use `dsp` as the console
+username. Install the public CA certificate on each phone or computer
+that will open the HTTPS console. Use `ca.pem` for PEM or `DSP408-CA.cer`
+for DER. Keep the credential directory, including its private keys, outside Git.
+[OpenSSL certificate request options](https://docs.openssl.org/master/man1/openssl-req/) ·
+[OpenSSL password hash options](https://docs.openssl.org/master/man1/openssl-passwd/)
+
+## Install and verify
+
+Save an initial status snapshot from the connected FIR408. The console
+can show this snapshot while the service completes its first live sync.
+
+```sh
+credentials="$HOME/.local/share/dsp408/web-access"
+python3 - "$credentials/initial-status.json" <<'PY'
+from datetime import datetime, timezone
+import json
+from pathlib import Path
+import subprocess
+import sys
+
+output = subprocess.check_output([
+    "ssh", "-T", "archer-c50",
+    "/tmp/dsp408-info", "--status", "192.168.0.166",
+], text=True)
+status = json.loads(output)
+status["recorded_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+Path(sys.argv[1]).write_text(json.dumps(status) + "\n")
+PY
+
+python3 tests/install_web_service.py \
+  --router archer-c50 --binary build/openwrt/dsp408-info \
+  --sample "$credentials/initial-status.json" --credentials "$credentials"
+```
+
+The installer puts the application in `/etc/dsp408`, makes `dspctl`
+available on the SSH command path, and enables `/etc/init.d/dsp408`.
+
+## Open the console on a phone or computer
+
+1. Join the C50's LAN Wi-Fi or plug into a LAN port. If the phone reports
+   that the Wi-Fi has no Internet access, choose to stay connected.
+2. Open [the HTTPS console](https://192.168.0.2:8443/) and sign in as `dsp`
+   using the password from the credential directory. Wait for the DSP
+   to synchronize before changing settings.
+3. Open **Soundcheck meters** for live levels, CLIP and LIMIT. For
+   monitoring without a login, open [the HTTP console](http://192.168.0.2:8080/).
+
+You can also check the synchronized status from the build host.
+
+```sh
+ssh archer-c50 dspctl connection
+dsp_api=http://192.168.0.2:8080/cgi-bin/dsp/v1
+curl -fsS -H 'X-HTTP-Method-Override: GET' "$dsp_api/capabilities"
+curl -fsS -H 'X-HTTP-Method-Override: GET' "$dsp_api/cached-status"
+```
+
+When `dspctl connection` reports `syncing`, the service is still reading
+the DSP's configuration. If it stays `offline`, check the DSP's address,
+power and LAN connection. Use the certificate from the previous step
+if the browser reports an untrusted issuer.
+
+See the [SSH command reference](reference.md#control-the-configured-fir408-over-ssh),
+[API reference](reference.md#http-api-v1), and [OpenAPI](../web/openapi.json)
+for command examples and operation schemas.
+
+### Use the local DNS name
+
+If the C50 provides DNS to its LAN through `dnsmasq`, add a local record
+for `dsp408.lan`. Run these commands in the OpenWrt SSH shell.
+
+```sh
+uci set dhcp.dsp408=domain
+uci set dhcp.dsp408.name='dsp408.lan'
+uci set dhcp.dsp408.ip='192.168.0.2'
+uci commit dhcp
+/etc/init.d/dnsmasq reload
+nslookup dsp408.lan 127.0.0.1
+```
+
+Clients using the C50 for DNS can then open
+[https://dsp408.lan:8443/](https://dsp408.lan:8443/). The generated server
+certificate covers both the name and the IP address. Use the IP address
+if a client uses a different DNS server.
+
+## Build an update or update the installed service
+
+Run these from a Git checkout with the host test dependencies installed.
+Set `dsp_toolchain` to the extracted toolchain directory used for the
+MIPS build. Use `--ref` to select the commit to build.
+[Host test dependencies](../README.md#build-and-test-on-linux)
+
+```sh
+python3 tools/update_c50.py --toolchain "$dsp_toolchain" --build-only
+```
+
+This writes a local package under `build/releases/`. To apply a release
+to the existing service, run the updater without `--build-only`.
+
+```sh
+python3 tools/update_c50.py --toolchain "$dsp_toolchain"
+```
+
+The updater applies the release over SSH. It waits up to 12 seconds for
+the settings lock before stopping the service, then up to 12 seconds for
+the DSP session lock. It restores the prior files if the service checks
+fail or the SSH connection drops before the router receives confirmation.
+The update retains credentials and the initial status. If rollback fails,
+the router keeps `rollback.log` and the remaining backups in the
+`/etc/dsp408/.update.*` directory named in the error.
+After updating, `http://192.168.0.2:8080/release.json` identifies the
+installed commit. See the [update reference](reference.md#update-an-installed-c50-service).

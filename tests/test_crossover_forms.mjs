@@ -1,0 +1,318 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { createChannelView } from "../web/settings-channel.js";
+import { populateCrossovers } from "../web/settings-crossover.js";
+import { createSettingForms } from "../web/settings-forms.js";
+
+class Element {
+  constructor(tag) {
+    this.tagName = tag.toUpperCase();
+    this.children = [];
+    this.dataset = {};
+    this.listeners = new Map();
+    this.textContent = "";
+    this.className = "";
+    this.value = "";
+    this.style = { setProperty(key, value) { this[key] = value; } };
+    this.disabled = false;
+  }
+
+  get options() { return this.children.filter((node) => node.tagName === "OPTION"); }
+  get labels() { return [this.parent]; }
+  get isConnected() { return document.body.contains(this); }
+
+  append(...nodes) {
+    for (const node of nodes) {
+      if (node.tagName === "#FRAGMENT") this.append(...node.children);
+      else {
+        node.parent = this;
+        this.children.push(node);
+      }
+    }
+  }
+
+  replaceChildren(...nodes) {
+    for (const node of this.children) node.parent = undefined;
+    this.children = [];
+    this.append(...nodes);
+  }
+
+  contains(node) { return this === node || this.children.some((child) => child.contains(node)); }
+  closest(selector) { return selector === "#channel-controls" ? document.body : undefined; }
+  setAttribute(key, value) { this[key] = String(value); }
+  getClientRects() { return []; }
+  focus() { document.activeElement = this; }
+  addEventListener(type, listener) { this.listeners.set(type, listener); }
+  fire(type, target = this) { this.listeners.get(type)?.({ target, preventDefault() {} }); }
+
+  querySelectorAll(selector) {
+    const matches = (node) => {
+      if (selector === ".control-form button[type=submit]:enabled") {
+        return node.tagName === "BUTTON" && node.type === "submit" && !node.disabled;
+      }
+      return selector.split(", ").some((part) => part.startsWith(".")
+        ? node.className.split(" ").includes(part.slice(1)) : node.tagName === part.toUpperCase());
+    };
+    return this.children.flatMap((node) => matches(node)
+      ? [node, ...node.querySelectorAll(selector)] : node.querySelectorAll(selector));
+  }
+
+  querySelector(selector) { return this.querySelectorAll(selector)[0]; }
+}
+
+const firmware = "FIR408 V0113P";
+const snapshot = (settings_version, hpFrequency, hpMode, lpFrequency = 2000, lpMode = "bw24") => ({
+  firmware, settings_version,
+  outputs: [{ channel: "Out1", hp: { frequency_hz: hpFrequency, mode: hpMode }, lp: { frequency_hz: lpFrequency, mode: lpMode } }],
+});
+
+function setupDocument(t) {
+  const body = new Element("body");
+  const channelControls = new Element("div");
+  body.append(channelControls);
+  const previous = { document: globalThis.document, Option: globalThis.Option };
+  t.after(() => Object.assign(globalThis, previous));
+  globalThis.Option = class extends Element {
+    constructor(label, value) {
+      super("option");
+      this.textContent = label;
+      this.value = value;
+    }
+  };
+  globalThis.document = {
+    body, activeElement: body, createElement: (tag) => new Element(tag),
+    createDocumentFragment: () => new Element("#fragment"), getElementById: () => body,
+  };
+
+  return channelControls;
+}
+
+async function crossoverView(t) {
+  const channelControls = setupDocument(t);
+  let current = snapshot("1", 80, "lr24");
+  let polledVersion = current.settings_version;
+  let ready = true;
+  let resultAfterWrite;
+  let snapshotAfterWrite;
+  let writeError;
+  const writes = [];
+  const pending = [];
+  const updates = [];
+  const device = {
+    inputIds: ["InA"], outputIds: ["Out1"], liveConsole: true, liveWrites: true, cachedSettings: true,
+    get cachedReady() { return ready; }, get cachedRecordedAt() { return polledVersion; },
+    firmware, capabilities: { firmware }, activeView: "channel", channels: new Map(),
+    writableStatus: () => ready, busy: false,
+    handleWriteError() {}, invalidateStatus() { ready = false; }, showReadError() {},
+    postSetting: async (...args) => {
+      writes.push(args);
+      if (snapshotAfterWrite) current = snapshotAfterWrite;
+      if (writeError) throw writeError;
+      return resultAfterWrite;
+    },
+    queueTask(work) { pending.push(Promise.resolve().then(work)); },
+  };
+  const settings = {
+    beginView: () => 1, sameView: (token) => token === 1,
+    settingSupported: (op) => op === "crossover",
+    onStatusUpdate: (update) => updates.push(update),
+    firImportSupported: () => false,
+    async readStructured(op) {
+      if (op === "crossovers-json" && current instanceof Error) throw current;
+      return {
+        "crossovers-json": current,
+        "limiters-json": { firmware, settings_version: current.settings_version, outputs: [
+          { channel: "Out1", threshold_db: 0, ratio: 0, attack_ms: 1, release_ms: 10, knee_db: 0 },
+        ] },
+        "fir-mode-json": { firmware, channel: "Out1", mode: "iir", settings_version: current.settings_version },
+        "fir-file-name": { firmware, channel: "Out1", name: "sample" },
+      }[op];
+    },
+  };
+  const flush = async () => {
+    await Promise.resolve();
+    while (pending.length) await Promise.all(pending.splice(0));
+  };
+  const forms = createSettingForms(device, settings);
+  createChannelView(device, settings, forms, { value: "Out1" }, channelControls)();
+  await flush();
+  return {
+    pass: (index) => channelControls.querySelectorAll("form").filter((form) => form.dataset.op === "crossover")[index],
+    async refresh(next) {
+      current = next;
+      polledVersion = current.settings_version;
+      ready = true;
+      updates.forEach((update) => update());
+      await flush();
+      forms.enableForms(channelControls);
+    },
+    verifyWrite(verified, observed) {
+      resultAfterWrite = verified.outputs[0];
+      snapshotAfterWrite = observed;
+    },
+    failWrite(error) { writeError = snapshotAfterWrite = error; },
+    flush, writes,
+  };
+}
+
+const values = (form) => form.querySelectorAll("input, select").map((field) => field.value);
+const feedback = (form) => form.querySelector(".control-feedback").textContent;
+function draftFrequency(form, value) {
+  const field = form.querySelector("input");
+  field.value = value;
+  form.querySelector("fieldset").fire("input", field);
+}
+
+test("a crossover frequency draft requires review when its mode changed", async (t) => {
+  const view = await crossoverView(t);
+  draftFrequency(view.pass(0), "120");
+  await view.refresh(snapshot("2", 80, "bypass"));
+  const hp = view.pass(0);
+  assert.deepEqual(values(hp), ["120", "bypass"]);
+  assert.match(feedback(hp), /Mode Bypass/);
+  hp.fire("submit");
+  await view.flush();
+  assert.deepEqual(view.writes, []);
+  hp.fire("submit");
+  await view.flush();
+  assert.deepEqual(view.writes, [["crossover", "Out1", ["hp", "120", "bypass"], "2"]]);
+});
+
+test("crossover readback refreshes the other pass while keeping its draft", async (t) => {
+  const view = await crossoverView(t);
+  draftFrequency(view.pass(1), "2400");
+  const verified = snapshot("2", 120.01, "lr24");
+  view.verifyWrite(verified, snapshot("3", 120.01, "lr24", 2200, "bs24"));
+  draftFrequency(view.pass(0), "120");
+  view.pass(0).fire("submit");
+  await view.flush();
+  const lp = view.pass(1);
+  assert.deepEqual(values(lp), ["2400", "bs24"]);
+  assert.match(feedback(lp), /2200\.00.*Bessel/);
+  lp.fire("submit");
+  await view.flush();
+  assert.equal(view.writes.length, 1);
+  lp.fire("submit");
+  await view.flush();
+  assert.deepEqual(view.writes[1], ["crossover", "Out1", ["lp", "2400", "bs24"], "3"]);
+});
+
+test("crossover confirmation distinguishes a later different snapshot", async (t) => {
+  const view = await crossoverView(t);
+  view.verifyWrite(snapshot("2", 120.01, "lr24"), snapshot("3", 500, "bypass"));
+  draftFrequency(view.pass(0), "120");
+  view.pass(0).fire("submit");
+  await view.flush();
+  assert.deepEqual(values(view.pass(0)), ["500.00", "bypass"]);
+  assert.match(feedback(view.pass(0)), /changed again/);
+});
+
+test("after a failed write and readback, a fresh read of the same version restores crossover editing", async (t) => {
+  const view = await crossoverView(t);
+  view.failWrite(Object.assign(new Error("DSP is unavailable"), { httpStatus: 503 }));
+  draftFrequency(view.pass(0), "120");
+  view.pass(0).fire("submit");
+  await view.flush();
+  assert.equal(view.pass(0).querySelector("button").disabled, true);
+  assert.equal(view.pass(1).querySelector("button").disabled, true);
+  await view.refresh(snapshot("1", 80, "lr24"));
+  assert.equal(view.pass(0).querySelector("button").disabled, false);
+  assert.equal(view.pass(1).querySelector("button").disabled, false);
+  assert.deepEqual(values(view.pass(0)), ["120", "lr24"]);
+});
+
+test("a new paired read replaces success feedback from an earlier different crossover", async (t) => {
+  const view = await crossoverView(t);
+  const lowPassWrite = snapshot("2", 80, "lr24", 2200, "bw24");
+  view.verifyWrite(lowPassWrite, lowPassWrite);
+  draftFrequency(view.pass(1), "2200");
+  view.pass(1).fire("submit");
+  await view.flush();
+  assert.match(feedback(view.pass(1)), /confirmed/);
+  view.verifyWrite(snapshot("3", 120, "lr24", 2200, "bw24"), snapshot("4", 120, "lr24", 5000, "bypass"));
+  draftFrequency(view.pass(0), "120");
+  view.pass(0).fire("submit");
+  await view.flush();
+  assert.deepEqual(values(view.pass(1)), ["5000.00", "bypass"]);
+  assert.match(feedback(view.pass(1)), /DSP settings changed/);
+});
+
+test("the crossover bank compares confirmed frequencies and keeps drafts when selecting another output", async (t) => {
+  setupDocument(t);
+  const panel = new Element("div");
+  document.body.append(panel);
+  const ids = ["Out1", "Out2"];
+  const selection = { channel: "Out2" };
+  let reads = 0;
+  const data = snapshot("1", 80, "lr24", 2000, "bw24");
+  data.outputs.push({ channel: "Out2", hp: { frequency_hz: 1000, mode: "bypass" },
+    lp: { frequency_hz: 120, mode: "lr24" } });
+  const settings = {
+    sameView: () => true, settingSupported: () => true,
+    readStructured: async () => { reads++; return data; },
+  };
+  const device = { outputIds: ids, channels: new Map(), cachedSettings: true, writableStatus: () => true };
+  const forms = createSettingForms(device, settings);
+  await populateCrossovers(panel, device, settings, forms, 1, { selection });
+  const rows = panel.querySelectorAll(".crossover-row");
+  const editors = panel.querySelectorAll(".crossover-output");
+  assert.equal(rows.length, 2);
+  assert.equal(rows[1]["aria-pressed"], "true");
+  assert.equal(editors[0].hidden, true);
+  assert.equal(rows[1].querySelector(".crossover-hp").textContent, "Bypass");
+  rows[0].fire("click");
+  const form = editors[0].querySelector("form");
+  assert.equal(form.querySelector("button").disabled, true);
+  draftFrequency(form, "120");
+  assert.equal(form.querySelector("button").disabled, false);
+  assert.equal(rows[0].dataset.draft, "true");
+  assert.equal(rows[0].querySelector(".crossover-hp").textContent, "80");
+  rows[1].fire("click");
+  rows[0].fire("click");
+  assert.equal(selection.channel, "Out1");
+  assert.equal(form.querySelector("input").value, "120");
+  assert.equal(reads, 1);
+  data.outputs[0].hp.frequency_hz = 2400;
+  const verified = new Element("div");
+  await populateCrossovers(verified, device, settings, forms, 1, { selection });
+  assert.equal(verified.querySelector(".crossover-row").dataset.range, "crossed");
+  assert.match(verified.querySelector(".crossover-warning").textContent, /above/i);
+});
+
+test("a crossover bank rejects an incomplete group of outputs", async (t) => {
+  setupDocument(t);
+  const data = snapshot("1", 80, "lr24");
+  await assert.rejects(populateCrossovers(new Element("div"),
+    { outputIds: ["Out1", "Out2"], cachedSettings: true }, { readStructured: async () => data },
+    {}, 1, { selection: { channel: "Out1" } }), /Out2/);
+});
+
+test("DSP408 V0104 compares the eight output pairs independently of its read-only inputs", async (t) => {
+  const panel = setupDocument(t);
+  const ids = Array.from({ length: 8 }, (_, index) => "Out" + (index + 1));
+  const output = snapshot("1", 1000, "lr24", 1000, "bs6").outputs[0];
+  const data = { firmware: "DSP408 V0104", inputs: [{ ...output, channel: "InA" }],
+    outputs: ids.map((channel) => ({ ...output, channel })) };
+  const device = { outputIds: ids, channels: new Map(), cachedSettings: false, writableStatus: () => false };
+  const settings = { readStructured: async () => data, sameView: () => true, settingSupported: () => false };
+  await populateCrossovers(panel, device, settings, createSettingForms(device, settings), 1,
+    { selection: { channel: "Out8" } });
+  assert.equal(panel.querySelectorAll(".crossover-row").length, 8);
+  assert.equal(panel.querySelectorAll("form").length, 0);
+  assert.equal(panel.querySelectorAll(".crossover-output")[7].hidden, false);
+  assert.match(panel.querySelector(".crossover-warning").textContent, /same frequency/);
+});
+
+test("the V0104 channel card reads an input pair even when write controls are available", async (t) => {
+  const panel = setupDocument(t);
+  const data = { firmware: "DSP408 V0104", inputs: [
+    { channel: "InB", hp: { frequency_hz: 80, mode: "bs24" }, lp: { frequency_hz: 2000, mode: "lr48" } },
+  ], outputs: [] };
+  const device = { inputIds: ["InA", "InB", "InC", "InD"], outputIds: ["Out1"],
+    cachedSettings: false, writableStatus: () => true };
+  const settings = { readStructured: async () => data, sameView: () => true, settingSupported: () => true };
+  await populateCrossovers(panel, device, settings, createSettingForms(device, settings), 1, { channel: "InB" });
+  assert.deepEqual(panel.querySelectorAll("dd").map((field) => field.textContent),
+    ["80.00", "Bessel · 24 dB/oct", "2000.00", "Linkwitz-Riley · 48 dB/oct"]);
+  assert.equal(panel.querySelectorAll("form").length, 0);
+});

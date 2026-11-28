@@ -1,0 +1,89 @@
+/* DSP408 C50 managed WLAN asset */
+:root {
+  color-scheme: light;
+  font: 100%/1.5 "Inter", system-ui, sans-serif;
+  color: #173438;
+  background: #eff4f3;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; }
+main { width: min(calc(100% - 2rem), 42rem); margin: clamp(2rem, 8vw, 5rem) auto; }
+header { margin-bottom: 2rem; }
+.model-row { display: flex; align-items: center; justify-content: space-between; gap: .6rem; margin-bottom: .45rem; }
+#ui-language {
+  min-height: 2.75rem;
+  padding-inline: .4rem;
+  border: 1px solid #79968c;
+  border-radius: .45rem;
+  background: white;
+  color: #164f40;
+  font: inherit;
+}
+.model { margin: 0; font-weight: 650; color: #236253; }
+h1 { margin: 0; font-size: clamp(2rem, 7vw, 3.3rem); line-height: 1.1; letter-spacing: -.045em; }
+header > p:last-child { margin: .85rem 0 0; color: #425c60; }
+section {
+  padding: clamp(1.1rem, 4vw, 1.8rem);
+  margin-block: .9rem;
+  border: 1px solid #c5d4d1;
+  border-radius: .85rem;
+  background: #fff;
+}
+h2 { margin: 0 0 1rem; line-height: 1.3; font-size: 1.25rem; }
+a { display: inline-block; padding-block: .6rem; color: #145d49; }
+button, input { font: inherit; }
+button {
+  min-height: 2.8rem;
+  padding: .5rem 1rem;
+  color: #164f40;
+  background: #fff;
+  border: 1px solid #79968c;
+  border-radius: .45rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+button.primary { background: #145d49; color: #fff; border-color: #145d49; }
+button:enabled:hover { background: #e6f1eb; }
+button.primary:enabled:hover { background: #104736; }
+button:disabled { color: #526461; background: #e5eae8; border-color: #c5d0cc; cursor: default; }
+:focus-visible { outline: 3px solid #1566ae; outline-offset: 3px; }
+#status, #notice { white-space: pre-line; overflow-wrap: anywhere; }
+#status, #notice:not(:empty) {
+  border-inline-start: .22rem solid #aabcb7;
+  padding-inline-start: .8rem;
+}
+#notice:empty { margin: 0; }
+:is(#status, #notice)[data-state="pending"] { color: #604a15; border-color: #b78a20; }
+:is(#status, #notice)[data-state="success"] { color: #18573c; border-color: #348359; }
+:is(#status, #notice)[data-state="error"] { color: #952d23; border-color: #b74639; }
+#networks { min-width: 0; border: 0; padding: 0; margin: 1rem 0 0; }
+.network {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: .8rem;
+  align-items: center;
+  min-height: 3.4rem;
+  padding: .7rem;
+  border: 1px solid #c5d4d1;
+  border-radius: .45rem;
+  cursor: pointer;
+}
+.network + .network { margin-top: .45rem; }
+.network:has(:checked) { border-color: #22745a; background: #edf7f0; }
+.network input { grid-row: span 2; accent-color: #145d49; width: 1.15rem; height: 1.15rem; margin: 0; }
+.network-name, .network-meta { overflow-wrap: anywhere; }
+.network-name { font-weight: 600; }
+.network-meta { grid-column: 2; font-size: .875rem; color: #455b58; }
+#password-row, #connect { margin-top: 1rem; }
+#password-row label { display: block; font-weight: 600; }
+#password {
+  width: 100%;
+  min-height: 2.8rem;
+  margin-top: .35rem;
+  padding: .45rem .65rem;
+  background: white;
+  color: #173438;
+  border: 1px solid #79968c;
+  border-radius: .45rem;
+}

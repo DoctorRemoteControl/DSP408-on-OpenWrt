@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#07110a">
+  <title data-i18n>DSP408 · Control Panel</title>
+  <link rel="stylesheet" href="./style.css">
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+  <header class="masthead">
+    <div class="shell header-layout">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <div class="brand-copy">
+          <h1>DSP408 <span class="preview" hidden data-i18n>Test mode</span></h1>
+          <p id="firmware" class="firmware" data-i18n>Reading firmware version …</p>
+        </div>
+      </div>
+      <dl class="preset">
+        <dt data-i18n>Active preset</dt>
+        <dd><button id="open-presets" type="button" aria-controls="view-diagnostics"><span id="preset">—</span><span class="preset-arrow" aria-hidden="true"> ›</span><span class="sr-only"> · <span data-i18n>Open presets</span></span></button></dd>
+      </dl>
+      <p id="connection" class="connection" data-state="loading" role="status" data-i18n>Connecting to the DSP …</p>
+      <select id="ui-language" class="language-picker" aria-label="Language / Sprache">
+        <option value="en" lang="en">English</option>
+        <option value="de" lang="de">Deutsch</option>
+      </select>
+    </div>
+  </header>
+
+  <main class="shell">
+    <noscript><p lang="en">Enable JavaScript to connect to the DSP.</p><p lang="de">Für die Verbindung zum DSP bitte JavaScript aktivieren.</p></noscript>
+    <nav class="view-nav" data-i18n-aria aria-label="Control panel views">
+      <button id="nav-overview" type="button" data-view="overview" aria-controls="view-overview" aria-current="page" data-i18n>Overview</button>
+      <button id="nav-channel" type="button" data-view="channel" aria-controls="view-channel" data-i18n>Channel</button>
+      <button id="nav-routing" type="button" data-view="routing" aria-controls="view-routing" data-i18n>Routing</button>
+      <button id="nav-crossover" type="button" data-view="crossover" aria-controls="view-crossover" data-i18n>Crossovers</button>
+      <button id="nav-diagnostics" type="button" data-view="diagnostics" aria-controls="view-diagnostics" data-i18n>Diagnostics</button>
+      <div id="level-leds" class="level-leds" role="group" data-i18n-aria aria-label="Channel level indicators"></div>
+    </nav>
+
+    <div id="live-access" class="live-access" hidden>
+      <a id="live-edit-login" href="./" hidden data-i18n>Sign in to edit</a>
+      <p id="live-edit-hint" hidden data-i18n>Read the current channel status in Overview before making changes to the DSP.</p>
+    </div>
+
+    <div id="view-overview" class="view" role="region" aria-labelledby="nav-overview">
+      <div id="live-overview" class="live-overview">
+        <div id="legacy-live-reads" class="channel-picker" hidden>
+          <button id="read-live-status" type="button" disabled data-i18n>Read channel status</button>
+          <button id="read-live-meters" type="button" disabled data-i18n>Read levels once</button>
+        </div>
+        <dl id="channel-reading" class="live-readings" hidden>
+          <div><dt data-i18n>Channel status</dt><dd><time id="live-reading">—</time></dd></div>
+        </dl>
+        <div id="meter-info">
+          <dl class="live-readings">
+            <div><dt id="meter-reading-label" data-i18n>Last level reading</dt><dd><time id="live-meter-reading">—</time></dd></div>
+          </dl>
+          <p id="live-meter-status" class="live-meter-status" data-state="idle" role="status" hidden></p>
+        </div>
+        <button id="open-soundcheck" type="button" aria-haspopup="dialog" aria-controls="soundcheck" data-i18n>Soundcheck meters</button>
+      </div>
+      <dialog id="soundcheck" class="workspace-dialog soundcheck" aria-labelledby="soundcheck-title">
+        <header>
+          <h2 id="soundcheck-title" data-i18n>Soundcheck meters</h2>
+          <div class="soundcheck-actions"><button id="close-soundcheck" type="button" autofocus data-i18n>Close</button></div>
+        </header>
+        <div class="soundcheck-banks">
+          <section aria-labelledby="soundcheck-input-title">
+            <h3 id="soundcheck-input-title" data-i18n>Inputs</h3><div id="soundcheck-inputs" class="soundcheck-strips"></div>
+          </section>
+          <section class="outputs" aria-labelledby="soundcheck-output-title">
+            <h3 id="soundcheck-output-title" data-i18n>Outputs</h3><div id="soundcheck-outputs" class="soundcheck-strips"></div>
+          </section>
+        </div>
+      </dialog>
+      <div class="bank-filter" role="group" data-i18n-aria aria-label="Show channels">
+        <button type="button" data-bank="all" aria-controls="mixer-banks" aria-pressed="true" data-i18n>All</button>
+        <button type="button" data-bank="inputs" aria-controls="mixer-banks" aria-pressed="false" data-i18n>Inputs</button>
+        <button type="button" data-bank="outputs" aria-controls="mixer-banks" aria-pressed="false" data-i18n>Outputs</button>
+      </div>
+      <div id="mixer-banks" data-bank="all">
+        <section class="inputs" aria-labelledby="inputs-title">
+          <h2 id="inputs-title" data-i18n>Inputs</h2>
+          <div class="channels" id="inputs"></div>
+        </section>
+        <section class="outputs" aria-labelledby="outputs-title">
+          <h2 id="outputs-title" data-i18n>Outputs</h2>
+          <div class="channels" id="outputs"></div>
+        </section>
+      </div>
+    </div>
+    <div id="view-channel" class="view" role="region" aria-labelledby="channel-view-title" hidden>
+      <h2 id="channel-view-title" data-i18n>Edit channel</h2>
+      <div class="channel-picker">
+        <label for="channel-select" data-i18n>Select channel</label>
+        <select id="channel-select"></select>
+      </div>
+      <div id="channel-controls"></div>
+    </div>
+    <div id="view-routing" class="view" role="region" aria-labelledby="routing-view-title" hidden>
+      <header class="routing-heading">
+        <h2 id="routing-view-title" data-i18n>Routing matrix</h2>
+        <button type="button" id="open-routing-workspace" data-i18n-aria aria-label="Full screen routing"
+          aria-haspopup="dialog" aria-controls="routing-workspace" disabled data-i18n>Full screen</button>
+      </header>
+      <div id="routing-controls"></div>
+      <dialog id="routing-workspace" class="workspace-dialog routing-workspace" aria-labelledby="routing-workspace-title">
+        <header>
+          <h2 id="routing-workspace-title" data-i18n>Routing matrix</h2>
+          <button type="button" data-i18n-aria aria-label="Close routing workspace" autofocus data-i18n>Close</button>
+        </header>
+      </dialog>
+    </div>
+    <div id="view-crossover" class="view" role="region" aria-labelledby="crossover-title" hidden>
+      <header class="routing-heading">
+        <h2 id="crossover-title" data-i18n>Output crossovers</h2>
+        <button type="button" id="open-crossover-workspace" data-i18n-aria aria-label="Full screen crossovers"
+          aria-haspopup="dialog" aria-controls="crossover-workspace" disabled data-i18n>Full screen</button>
+      </header>
+      <div id="crossover-controls"></div>
+      <dialog id="crossover-workspace" class="workspace-dialog crossover-workspace" aria-labelledby="crossover-workspace-title">
+        <header>
+          <h2 id="crossover-workspace-title" data-i18n>Crossovers</h2>
+          <div class="crossover-workspace-actions">
+            <button type="button" data-i18n-aria aria-label="Close crossover workspace" autofocus data-i18n>Close</button>
+          </div>
+        </header>
+      </dialog>
+    </div>
+    <div id="view-diagnostics" class="view" role="region" aria-labelledby="diagnostic-view-title" hidden>
+      <h2 id="diagnostic-view-title" data-i18n>Device diagnostics</h2>
+      <p class="diagnostic-links"><a id="router-wlan" hidden data-i18n>Router Wi-Fi settings</a>
+        <a href="./openapi.json" download data-i18n>Download the OpenAPI specification</a></p>
+      <div id="diagnostic-controls"></div>
+    </div>
+  </main>
+
+  <template id="channel-template">
+    <article class="channel mixer-strip">
+      <header class="channel-heading">
+        <h3 class="channel-name"><button type="button" aria-controls="view-channel"><span class="channel-id" hidden></span><span class="name-text"></span></button></h3>
+      </header>
+
+      <button type="button" class="strip-disclosure" aria-expanded="false">
+        <span data-i18n>Gain</span>
+        <span class="gain-now">— dB</span>
+      </button>
+      <div class="mute-row" hidden>
+        <span class="mute-state" data-i18n>Reading mute status …</span>
+        <button class="mute" type="button" aria-pressed="false" disabled data-i18n>Mute</button>
+      </div>
+      <div class="strip-meter">
+        <span class="meter-label" data-i18n>Level</span>
+        <span class="indicators" hidden>
+          <span class="indicator clip" hidden></span>
+          <span class="indicator limiter" hidden></span>
+        </span>
+        <span class="level">— dB</span>
+        <div class="meter" aria-hidden="true"><div class="meter-fill"></div></div>
+        <div class="meter-scale" aria-hidden="true"><span>−60</span><span>−30</span><span>0</span><span>+40</span></div>
+      </div>
+      <div class="strip-details" hidden>
+        <form class="gain-form" hidden>
+          <label class="gain-label">
+            <span class="gain-target"><span data-i18n>Target gain</span> <span class="gain-draft">— dB</span></span>
+            <input type="range" disabled>
+          </label>
+          <button class="apply" type="submit" disabled data-i18n>Apply</button>
+        </form>
+        <dl class="channel-details">
+          <div><dt data-i18n>Phase</dt><dd class="phase">—</dd></div>
+          <div><dt data-i18n>Delay</dt><dd class="delay">— ms</dd></div>
+        </dl>
+      </div>
+      <p class="feedback" role="status"></p>
+    </article>
+  </template>
+</body>
+</html>

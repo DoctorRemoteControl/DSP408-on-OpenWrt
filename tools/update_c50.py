@@ -1,0 +1,223 @@
+"""Build and apply a committed DSP408 release to an existing OpenWrt service."""
+
+import argparse
+from functools import partial
+from hashlib import sha256
+from http.client import HTTPException
+from io import BytesIO
+from ipaddress import IPv4Address
+import json
+import os
+from pathlib import Path
+import re
+import select
+import shlex
+import subprocess
+import sys
+import tarfile
+from tempfile import TemporaryDirectory
+from typing import NamedTuple
+
+
+PROJECT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(PROJECT / "tests"))
+from install_web_service import (HTTP_PORT, HTTPS_PORT, INIT, LISTEN, SNAPSHOT, fetch,
+                                 service_access, verify_control_state, verify_service)
+from run_web_service import CONTROL_COMMAND, SERVICE_BASE, STAGE_BASE, console_files, meter_paths
+
+
+UPLOAD_PATH = re.compile(r"/tmp/dsp408-update\.[A-Za-z0-9]{8}")
+PUBLIC_FILE = re.compile(r"www/[a-zA-Z0-9][a-zA-Z0-9._-]*")
+ROOT_FILES = {"dsp408-info", "dsp408-wlan.sh", "dspctl"}
+
+
+class Release(NamedTuple):
+    revision: str
+    files: dict[str, tuple[bytes, int]]
+
+
+def build_release(project, ref, toolchain, https_port):
+    git = ["git", "-C", str(project)]
+    revision = subprocess.check_output(
+        [*git, "rev-parse", "--verify", "--end-of-options", ref + "^{commit}"],
+        text=True).strip()
+    compiler = toolchain.resolve() / "bin/mipsel-openwrt-linux-musl-gcc"
+    if not os.access(compiler, os.X_OK):
+        raise ValueError(f"OpenWrt compiler not found: {compiler}")
+    source = subprocess.check_output([*git, "archive", "--format=tar", revision])
+    with TemporaryDirectory(prefix="dsp408-release-") as temporary:
+        checkout = Path(temporary)
+        with tarfile.open(fileobj=BytesIO(source)) as archive:
+            archive.extractall(checkout, filter="data")
+        subprocess.run(["make", "test"], cwd=checkout, check=True)
+        subprocess.run(["make", "BUILD_DIR=build/openwrt", f"CC={compiler}",
+                        "CFLAGS=-Os -flto -std=c11 -Wall -Wextra -Wpedantic", "LDFLAGS=-s"],
+                       cwd=checkout, env=dict(os.environ, STAGING_DIR=str(toolchain.resolve())), check=True)
+        files = console_files(checkout / "build/openwrt/dsp408-info", https_port, checkout)
+    digests = {name: sha256(body).hexdigest() for name, (body, _) in files.items()}
+    manifest = {"git_commit": revision, "sha256": digests}
+    files["www/release.json"] = ((json.dumps(manifest, sort_keys=True) + "\n").encode(), 0o644)
+    return Release(revision, files)
+
+
+def package_release(files):
+    for name in files:
+        if name not in ROOT_FILES and (not PUBLIC_FILE.fullmatch(name) or name == "www" + SNAPSHOT):
+            raise ValueError(f"Unexpected update file: {name}")
+    if "dsp408-info" not in files:
+        raise ValueError("Update contains no DSP408 binary")
+    sums = "".join(f"{sha256(data).hexdigest()}  {name}\n" for name, (data, _) in files.items())
+    listing = "".join(f"{name}\n" for name in files)
+
+    output = BytesIO()
+    with tarfile.open(fileobj=output, mode="w", format=tarfile.USTAR_FORMAT) as archive:
+        contents = files | {"SHA256SUMS": (sums.encode(), 0o600), "UPDATE_FILES": (listing.encode(), 0o600)}
+        for name, (data, mode) in contents.items():
+            if not data:
+                raise ValueError(f"Empty update file: {name}")
+            item = tarfile.TarInfo(name)
+            item.size = len(data)
+            item.mode = mode
+            archive.addfile(item, BytesIO(data))
+    return output.getvalue()
+
+
+def receive(pipe, timeout):
+    if not select.select([pipe], [], [], timeout)[0]:
+        raise TimeoutError("No response from the update transaction")
+    return pipe.readline().decode("utf-8").strip()
+
+
+def run_update(command, verify):
+    """Keep the remote transaction open until the independent HTTP checks pass."""
+    with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0) as process:
+        first = ""
+        try:
+            first = receive(process.stdout, 45)
+            if first != "READY":
+                raise RuntimeError(first or "Update stopped before the new service was ready")
+            verify()
+            process.stdin.write(b"COMMIT\n")
+        except BaseException:
+            process.stdin.close()
+            try:
+                result = receive(process.stdout, 25) if first == "READY" else first
+                process.wait(timeout=5)
+            except (TimeoutError, subprocess.TimeoutExpired) as exc:
+                process.kill()
+                process.wait()
+                raise RuntimeError("Router rollback could not be confirmed") from exc
+            if result.startswith("ROLLBACK_FAILED"):
+                raise RuntimeError(result)
+            if first == "READY" and result != "ROLLED_BACK":
+                raise RuntimeError("Router rollback could not be confirmed")
+            if result == "ROLLED_BACK":
+                print("The previous service version was restored.", file=sys.stderr)
+            raise
+        else:
+            process.stdin.close()
+            try:
+                result = receive(process.stdout, 25)
+                status = process.wait(timeout=5)
+            except (TimeoutError, subprocess.TimeoutExpired) as exc:
+                process.kill()
+                process.wait()
+                raise RuntimeError("Router commit could not be confirmed") from exc
+            if result == "ROLLED_BACK":
+                raise RuntimeError("Update did not finish in time. The previous service was restored.")
+            if status != 0 or result != "COMMITTED":
+                raise RuntimeError(result or "Router commit could not be confirmed")
+
+
+def apply_release(args, release, package):
+    context, authorization = service_access(args.credentials)
+    network = dict(listen=args.listen, http_port=args.http_port, https_port=args.https_port)
+    get = partial(fetch, **network)
+    snapshot = get(SNAPSHOT, context=context, authorization=authorization)
+    if snapshot[0] != 200 or get(SNAPSHOT) != snapshot:
+        raise ValueError("The existing DSP408 service did not accept HTTPS authentication")
+    setup = ["ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o",
+             "ServerAliveInterval=5", "-o", "ServerAliveCountMax=2", "--", args.router]
+    base = args.stage_dir or SERVICE_BASE
+    init = f"{base}/init.dsp408" if args.stage_dir else INIT
+    lock, socket = meter_paths(base)
+
+    if not args.stage_dir:
+        subprocess.run([*setup, shlex.join([INIT, "enabled"])], check=True, timeout=10)
+    upload = subprocess.check_output(
+        [*setup, "umask 077; mktemp -d /tmp/dsp408-update.XXXXXXXX"], text=True, timeout=12).strip()
+    if not UPLOAD_PATH.fullmatch(upload):
+        raise ValueError("The router returned an invalid upload path")
+    try:
+        archive = f"{upload}/release.tar"
+        subprocess.run([*setup, f"cat > {shlex.quote(archive)}"], input=package, check=True, timeout=20)
+        script = (PROJECT / "tools/update_c50.sh").read_text()
+        cli_path = f"{base}/dspctl" if args.stage_dir else CONTROL_COMMAND
+        command = [*setup, shlex.join(["sh", "-c", script, "dsp408-update", base, init, lock, archive,
+                                      "" if args.stage_dir else cli_path])]
+
+        def verify():
+            verify_service(snapshot[1], context, authorization, expected_spec=release.files["www/openapi.json"][0], **network)
+            for name, (data, _) in release.files.items():
+                if name.startswith("www/") and get("/" + name.removeprefix("www/")) != (200, data):
+                    raise ValueError(f"Unexpected content served for {name}")
+            state = json.loads(subprocess.check_output(
+                [*setup, shlex.join(["ubus", "call", "service", "list",
+                                     json.dumps({"name": Path(init).name})])], timeout=8))
+            instances = state.get(Path(init).name, {}).get("instances", {})
+            if not all(instances.get(name, {}).get("running") for name in ("http", "https", "meterd")):
+                raise ValueError("The HTTP, HTTPS and meter service instances did not all start")
+            subprocess.run([*setup, f"test -S {shlex.quote(socket)}"], check=True, timeout=8)
+            if "dspctl" in release.files:
+                response = subprocess.check_output(
+                    [*setup, shlex.join(["env", f"DSP408_LOCK_FILE={lock}", f"DSP408_METER_SOCKET={socket}",
+                                         cli_path, "connection"])], timeout=8)
+                verify_control_state(response)
+
+        run_update(command, verify)
+    finally:
+        try:
+            subprocess.run(
+                [*setup, f"rm -f -- {shlex.quote(upload + '/release.tar')} && rmdir -- {shlex.quote(upload)}"],
+                check=True, timeout=10)
+        except (OSError, subprocess.SubprocessError):
+            print(f"Temporary update files are still present at {upload}.", file=sys.stderr)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--toolchain", type=Path, required=True)
+    parser.add_argument("--ref", default="HEAD", help="committed Git revision")
+    parser.add_argument("--build-only", action="store_true", help="build a local archive without connecting to the C50")
+    parser.add_argument("--router", default="archer-c50", help="OpenSSH alias")
+    parser.add_argument("--credentials", type=Path, default=Path.home() / ".local/share/dsp408/web-access")
+    parser.add_argument("--listen", type=IPv4Address, default=IPv4Address(LISTEN))
+    parser.add_argument("--http-port", type=int, default=HTTP_PORT)
+    parser.add_argument("--https-port", type=int, default=HTTPS_PORT)
+    parser.add_argument("--stage-dir", help="existing isolated test service directory on the C50")
+    args = parser.parse_args()
+    args.listen = str(args.listen)
+    if not all(1 <= port <= 65535 for port in (args.http_port, args.https_port)) or args.http_port == args.https_port:
+        parser.error("HTTP and HTTPS require distinct ports between 1 and 65535")
+    if args.stage_dir and (not STAGE_BASE.fullmatch(args.stage_dir) or
+                           {args.http_port, args.https_port} & {HTTP_PORT, HTTPS_PORT}):
+        parser.error("a staging service requires its own directory and ports")
+    try:
+        release = build_release(PROJECT, args.ref, args.toolchain, args.https_port)
+        package = package_release(release.files)
+        if args.build_only:
+            target = PROJECT / "build/releases" / f"{release.revision}-{args.https_port}.tar"
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(package)
+            print(target)
+        else:
+            apply_release(args, release, package)
+            print(f"DSP408 service updated and verified ({release.revision[:12]}).")
+    except (OSError, ValueError, RuntimeError, HTTPException, subprocess.SubprocessError) as exc:
+        print(f"DSP408 update failed: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

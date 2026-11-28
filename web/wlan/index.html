@@ -1,0 +1,47 @@
+<!doctype html>
+<!-- DSP408 C50 managed WLAN asset -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title data-i18n>Wi-Fi settings · Archer C50</title>
+  <link rel="stylesheet" href="./wlan.css">
+  <script type="module" src="./wlan.js"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <div class="model-row">
+        <p class="model">DSP408 · TP-Link Archer C50</p>
+        <select id="ui-language" aria-label="Language / Sprache">
+          <option value="de" lang="de">Deutsch</option>
+          <option value="en" lang="en" selected>English</option>
+        </select>
+      </div>
+      <h1 data-i18n>Wi-Fi settings</h1>
+      <p data-i18n>Choose a network for the Archer C50 to join.</p>
+    </header>
+    <section aria-labelledby="current">
+      <h2 id="current" data-i18n>Current connection</h2>
+      <p id="status" role="status" data-i18n>Waiting for connection status.</p>
+      <a id="login" data-i18n hidden>Sign in over HTTPS</a>
+      <button id="refresh" type="button" data-i18n disabled>Refresh status</button>
+    </section>
+    <section aria-labelledby="selection">
+      <h2 id="selection" data-i18n>Select a network</h2>
+      <button class="primary" id="scan" type="button" data-i18n disabled>Scan for networks</button>
+      <p id="notice" role="status"></p>
+      <form id="join" method="post">
+        <fieldset id="networks" aria-label="Available Wi-Fi networks" data-i18n-aria hidden></fieldset>
+        <div id="password-row" hidden>
+          <label for="password" data-i18n>Wi-Fi password</label>
+          <input id="password" type="password" minlength="8" maxlength="63" autocomplete="new-password">
+        </div>
+        <button class="primary" id="connect" type="submit" data-i18n hidden disabled>Connect</button>
+      </form>
+    </section>
+    <noscript><p lang="en">Enable JavaScript to manage the Wi-Fi connection.</p><p lang="de">Zum Verwalten der WLAN-Verbindung JavaScript aktivieren.</p></noscript>
+    <footer><a id="dsp-console" href="/" data-i18n>Back to the DSP console</a></footer>
+  </main>
+</body>
+</html>

@@ -1,0 +1,120 @@
+import { locale, t } from "./i18n.js";
+let fieldId = 0;
+const decimalSeparator = new Intl.NumberFormat(locale).formatToParts(1.1).find(({ type }) => type === "decimal").value;
+
+// Keep the DSP precision, including significant trailing zeros, in display-only values.
+export function displayDecimal(value) {
+  return String(value).replace(".", decimalSeparator);
+}
+
+export const numberField = (label, min, max, step = "any") => ({ label, type: "number", min, max, step });
+export const selectField = (label, choices) => ({ label, choices });
+export const gainRange = numberField(t("Gain (dB)"), -60, 12, 0.1);
+export const firTapCount = 512;
+
+export function element(tag, className, content) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (content !== undefined) node.textContent = content;
+  return node;
+}
+
+export function status(parent, className = "control-feedback") {
+  const node = element("p", className);
+  node.setAttribute("role", "status");
+  parent.append(node);
+  return node;
+}
+
+export function feedback(node, state, message) {
+  node.dataset.state = state;
+  node.textContent = message;
+}
+
+export function button(label, type = "button") {
+  const node = element("button", "", label);
+  node.type = type;
+  return node;
+}
+
+export function option(value, label = value) {
+  return new Option(label, value);
+}
+
+function choiceParts(choice) {
+  return Array.isArray(choice) ? choice : [choice, t(choice)];
+}
+
+export function controlCard(parent, title) {
+  const panel = element("section", "control-card");
+  panel.append(element("h3", "", title));
+  parent.append(panel);
+  return panel;
+}
+
+export function makeField(spec) {
+  const label = element("label", "field");
+  const caption = element("span", "", spec.label);
+  caption.id = `setting-label-${++fieldId}`;
+  label.append(caption);
+  const field = element(spec.choices ? "select" : "input");
+  field.setAttribute("aria-labelledby", caption.id);
+  field.required = spec.required !== false;
+  if (spec.choices) {
+    const placeholder = option("", t("Select an option"));
+    placeholder.disabled = true;
+    field.append(placeholder, ...spec.choices.map((choice) => option(...choiceParts(choice))));
+  } else {
+    field.type = spec.type;
+    for (const attribute of ["min", "max", "step", "pattern", "maxLength"]) {
+      if (spec[attribute] !== undefined) field[attribute] = spec[attribute];
+    }
+    if (spec.type === "number") field.inputMode = spec.step === 1 || spec.step === 32 ? "numeric" : "decimal";
+  }
+  label.append(field);
+  return { label, field };
+}
+
+export function readOnlyValues(panel, specs, values) {
+  const details = element("dl", "control-values");
+  const updateFields = specs.map((spec) => {
+    const group = element("div");
+    const output = element("dd");
+    group.append(element("dt", "", spec.label), output);
+    details.append(group);
+    const choices = spec.choices?.map(choiceParts);
+    return (value) => {
+      const label = choices?.find(([key]) => key === value)?.[1];
+      const text = String(label ?? (value === "" || value == null ? "—" : value));
+      const displayed = spec.type === "number" ? displayDecimal(text) : text;
+      if (output.textContent !== displayed) output.textContent = displayed;
+    };
+  });
+  const update = (actual) => updateFields.forEach((render, index) => render(actual[index]));
+  update(values);
+  panel.append(details);
+  return update;
+}
+
+export function appendButton(parent, label, onClick) {
+  const control = button(label);
+  control.addEventListener("click", onClick);
+  parent.append(control);
+  return control;
+}
+
+export function errorCard(panel, error) {
+  feedback(status(panel), "error", t("Read failed · {0}", error.message));
+}
+
+export function channelLabel(channels, id) {
+  const reported = channels.get(id)?.name;
+  const name = typeof reported === "string" ? reported.trim() : "";
+  return name && name !== id ? `${id} · ${name}` : id;
+}
+
+export function reloadButton(parent, onReload) {
+  const actions = element("div", "settings-actions");
+  appendButton(actions, t("Refresh values"), onReload);
+  parent.append(actions);
+}

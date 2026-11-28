@@ -1,0 +1,2734 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "DSP408-OpenWrt",
+    "version": "1.1.0",
+    "description": "Control the t.racks FIR408 V0113P through an Archer C50. HTTP on the LAN allows read access. HTTPS requires HTTP Basic authentication as dsp and also allows writes. Use a decimal point for fractional values. Decimal fields also accept e or E exponents. Encode a plus sign in an exponent as %2B in form data. The web interface uses these same endpoints."
+  },
+  "servers": [
+    {"url": "http://192.168.0.2:8080", "description": "OpenWrt LAN (read only)"},
+    {"url": "https://192.168.0.2:8443", "description": "OpenWrt LAN (sign in as dsp)"}
+  ],
+  "security": [{}, {"BasicAuth": []}],
+  "tags": [
+    {"name": "System"},
+    {"name": "Level meters"},
+    {"name": "Channels"},
+    {"name": "Filters and dynamics"},
+    {"name": "Routing"},
+    {"name": "Presets"}
+  ],
+  "paths": {
+    "/cgi-bin/dsp/v1/wlan-status": {
+      "get": {
+        "operationId": "getWlanStatus",
+        "tags": ["System"],
+        "summary": "Read the OpenWrt Wi-Fi uplink status",
+        "servers": [{"url": "https://192.168.0.2:8443"}],
+        "security": [{"BasicAuth": []}],
+        "parameters": [{"$ref": "#/components/parameters/GetHeader"}],
+        "responses": {
+          "200": {
+            "description": "Current Wi-Fi uplink status.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/WlanStatus"}}}
+          },
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "503": {"$ref": "#/components/responses/Busy"}
+        }
+      }
+    },
+    "/cgi-bin/dsp/v1/wlan-scan": {
+      "get": {
+        "operationId": "scanWlan",
+        "tags": ["System"],
+        "summary": "Scan for available Wi-Fi networks",
+        "servers": [{"url": "https://192.168.0.2:8443"}],
+        "security": [{"BasicAuth": []}],
+        "parameters": [{"$ref": "#/components/parameters/GetHeader"}],
+        "responses": {
+          "200": {
+            "description": "Discovered open networks and networks using WPA2-Personal.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/WlanScan"}}}
+          },
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "503": {"$ref": "#/components/responses/Busy"}
+        }
+      }
+    },
+    "/cgi-bin/dsp/v1/wlan-connect": {
+      "post": {
+        "operationId": "connectWlan",
+        "tags": ["System"],
+        "summary": "Connect OpenWrt as a Wi-Fi client",
+        "description": "The router continues connecting in the background. Use wlan-status to check the result after Wi-Fi restarts.",
+        "servers": [{"url": "https://192.168.0.2:8443"}],
+        "security": [{"BasicAuth": []}],
+        "parameters": [{"$ref": "#/components/parameters/PostHeader"}, {"$ref": "#/components/parameters/Origin"}],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "required": ["channel", "value", "arg1", "arg2"],
+                "properties": {
+                  "channel": {"type": "string", "enum": ["2g", "5g"]},
+                  "value": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 32,
+                    "description": "SSID of up to 32 UTF-8 bytes."
+                  },
+                  "arg1": {
+                    "type": "string",
+                    "format": "password",
+                    "pattern": "^(|[ -~]{8,63})$",
+                    "description": "WPA2 key. Leave empty for open networks."
+                  },
+                  "arg2": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 177,
+                    "description": "Channel reported by the Wi-Fi scan."
+                  }
+                },
+                "additionalProperties": false,
+                "allOf": [
+                  {
+                    "if": {"properties": {"channel": {"const": "2g"}}, "required": ["channel"]},
+                    "then": {"properties": {"arg2": {"maximum": 14}}}
+                  },
+                  {
+                    "if": {"properties": {"channel": {"const": "5g"}}, "required": ["channel"]},
+                    "then": {"properties": {"arg2": {"minimum": 32}}}
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "The router started connecting to the network.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/WlanStatus"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "503": {"$ref": "#/components/responses/Busy"}
+        }
+      }
+    },
+    "/cgi-bin/dsp/v1": {
+      "get": {
+        "operationId": "describeApi",
+        "tags": ["System"],
+        "summary": "List available operations and check write access",
+        "description": "The operation list shows the fields used by the legacy op parameter and links to this OpenAPI specification.",
+        "parameters": [{"$ref": "#/components/parameters/GetHeader"}],
+        "responses": {
+          "200": {
+            "description": "Current state or requested device data.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ApiIndex"}}}
+          },
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"}
+        }
+      }
+    },
+    "/cgi-bin/dsp/v1/capabilities": {
+      "get": {
+        "operationId": "getCapabilities",
+        "tags": ["System"],
+        "summary": "Read the supported firmware and writable channels",
+        "description": "This operation works without a DSP connection. write_channels lists the target channels verified for this firmware.",
+        "parameters": [{"$ref": "#/components/parameters/GetHeader"}],
+        "responses": {
+          "200": {
+            "description": "Current state or requested device data.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Capabilities"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"}
+        }
+      }
+    },
+    "/cgi-bin/dsp/v1/status": {
+      "get": {
+        "operationId": "getStatus",
+        "tags": ["System"],
+        "summary": "Read the active preset name and the status of all 12 channels",
+        "description": "The persistent FIR408 service uses the verified settings snapshot and shares the most recent level sample with live-meters for up to 250 ms.",
+        "parameters": [{"$ref": "#/components/parameters/GetHeader"}],
+        "responses": {
+          "200": {
+            "description": "Current state or requested device data.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Status"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "502": {"$ref": "#/components/responses/DeviceError"},
+          "503": {"$ref": "#/components/responses/Busy"}
+        }
+      }
+    },
+    "/cgi-bin/dsp/v1/channel-status": {
+      "get": {
+        "operationId": "getChannelStatus",
+        "tags": ["Channels"],
+        "summary": "Read the active preset name and settings of all 12 channels without querying levels",
+        "description": "The persistent FIR408 service returns the verified settings snapshot without querying the DSP. Returns 503 while synchronization is pending or the DSP is offline.",
+        "parameters": [{"$ref": "#/components/parameters/GetHeader"}],
+        "responses": {
+          "200": {
+            "description": "Current channel settings and active preset name.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SettingsStatus"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "502": {"$ref": "#/components/responses/DeviceError"},
+          "503": {"$ref": "#/components/responses/Busy"}
+        }
+      }
+    },
+    "/cgi-bin/dsp/v1/cached-status": {
+      "get": {
+        "operationId": "getCachedStatus",
+        "tags": ["Channels"],
+        "summary": "Read the C50's last synchronized channel settings",
+        "description": "Available in the persistent installation. Polling this endpoint does not send a command to the DSP.",
+        "parameters": [{"$ref": "#/components/parameters/GetHeader"}],
+        "responses": {
+          "200": {
+            "description": "Synchronization state and the last validated settings, if available.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/CachedStatus"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "503": {"$ref": "#/components/responses/Busy"}
+        }
+      }
+    },
+    "/cgi-bin/dsp/v1/refresh-status": {
+      "get": {
+        "operationId": "requestStatusRefresh",
+        "tags": ["Channels"],
+        "summary": "Request a fresh read of the active DSP configuration",
+        "description": "Returns once the FIR408 configuration service accepts the refresh. A connected DSP is reported as syncing while the service waits for another operation or reads the new snapshot. Poll cached-status until the refreshed settings are ready.",
+        "parameters": [{"$ref": "#/components/parameters/GetHeader"}],
+        "responses": {
+          "202": {
+            "description": "Refresh requested.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/WriteResult"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "503": {"$ref": "#/components/responses/Busy"}
+        }
+      }
+    },
+    "/cgi-bin/dsp/v1/dump": {
+      "get": {
+        "operationId": "getConfigurationDump",
+        "tags": ["System"],
+        "summary": "Export configuration frames for DSP Raider",
+        "description": "Reads 15 configuration blocks from DSP204 V0104, 19 from DSP206 V0104, 29 from DSP408 V0104, or 32 from FIR408 V0113P.",
+        "parameters": [{"$ref": "#/components/parameters/GetHeader"}],
+        "responses": {
+          "200": {
+            "description": "Current state or requested device data.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Dump"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "502": {"$ref": "#/components/responses/DeviceError"},
+          "503": {"$ref": "#/components/responses/Busy"}
+        }
+      }
+    },
+    "/cgi-bin/dsp/v1/meters": {
+      "get": {
+        "operationId": "getMeters",
+        "tags": ["Level meters"],
+        "summary": "Read a snapshot of levels, clip indicators, and limiter activity",
+        "parameters": [{"$ref": "#/components/parameters/GetHeader"}],
+        "responses": {
+          "200": {
+            "description": "Current state or requested device data.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Meters"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "502": {"$ref": "#/components/responses/DeviceError"},
+          "503": {"$ref": "#/components/responses/Busy"}
+        }
+      }
+    },
+    "/cgi-bin/dsp/v1/live-meters": {
+      "get": {
+        "operationId": "getLiveMeters",
+        "tags": ["Level meters"],
+        "summary": "Read the latest levels, clip indicators, and limiter activity through the live DSP session",
+        "description": "Available in the persistent installation. Output LIMIT combines meter activity with the synchronized limiter ratio and threshold. Unwatched meters pause while the C50 maintains the idle FIR408 session with the editor's session notice.",
+        "parameters": [{"$ref": "#/components/parameters/GetHeader"}],
+        "responses": {
+          "200": {
+            "description": "Current state or requested device data.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Meters"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "503": {"$ref": "#/components/responses/Busy"}
+        }
+      }
+    },
+    "/cgi-bin/dsp/v1/clip": {
+      "get": {
+        "operationId": "getClip",
+        "tags": ["Level meters"],
+        "summary": "Read clip indicators as text",
+        "description": "Reports all physical channels on DSP204, DSP206 and DSP408 V0104 and V0104P, and InA and InB on FIR408 V0113P and V0115P. The USB Mini and Mini Pro report a shared input CLIP state. Use getMeters for structured readings.",
+        "parameters": [{"$ref": "#/components/parameters/GetHeader"}],
+        "responses": {
+          "200": {
+            "description": "Current state or requested device data.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/TextResult"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "502": {"$ref": "#/components/responses/DeviceError"},
+          "503": {"$ref": "#/components/responses/Busy"}
+        }
+      }
+    },
+    "/cgi-bin/dsp/v1/channels": {
+      "get": {
+        "operationId": "getChannels",
+        "tags": ["Channels"],
+        "summary": "Read channel status as text",
+        "description": "getStatus returns channel status as structured JSON.",
+        "parameters": [{"$ref": "#/components/parameters/GetHeader"}],
+        "responses": {
+          "200": {
+            "description": "Current state or requested device data.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/TextResult"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "502": {"$ref": "#/components/responses/DeviceError"},
+          "503": {"$ref": "#/components/responses/Busy"}
+        }
+      }
+    },
+    "/cgi-bin/dsp/v1/names": {
+      "get": {
+        "operationId": "getChannelNames",
+        "tags": ["Channels"],
+        "summary": "Read channel names as text",
+        "parameters": [{"$ref": "#/components/parameters/GetHeader"}],
+        "responses": {
+          "200": {
+            "description": "Current state or requested device data.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/TextResult"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "502": {"$ref": "#/components/responses/DeviceError"},
+          "503": {"$ref": "#/components/responses/Busy"}
+        }
+      }
+    },
+    "/cgi-bin/dsp/v1/matrix": {
+      "get": {
+        "operationId": "getRoutingMatrix",
+        "tags": ["Routing"],
+        "summary": "Read routing and crosspoint levels for the matrix",
+        "parameters": [{"$ref": "#/components/parameters/GetHeader"}],
+        "responses": {
+          "200": {
+            "description": "Current state or requested device data.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/TextResult"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "502": {"$ref": "#/components/responses/DeviceError"},
+          "503": {"$ref": "#/components/responses/Busy"}
+        }
+      }
+    },
+    "/cgi-bin/dsp/v1/gates": {
+      "get": {
+        "operationId": "getGates",
+        "tags": ["Filters and dynamics"],
+        "summary": "Read noise gates for supported inputs",
+        "parameters": [{"$ref": "#/components/parameters/GetHeader"}],
+        "responses": {
+          "200": {
+            "description": "Current state or requested device data.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/TextResult"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "502": {"$ref": "#/components/responses/DeviceError"},
+          "503": {"$ref": "#/components/responses/Busy"}
+        }
+      }
+    },
+    "/cgi-bin/dsp/v1/gates-json": {
+      "get": {
+        "operationId": "getGatesStructured",
+        "tags": ["Filters and dynamics"],
+        "summary": "Read noise gate settings for all inputs as structured data",
+        "parameters": [{"$ref": "#/components/parameters/GetHeader"}],
+        "responses": {
+          "200": {
+            "description": "Saved noise gate settings for all four inputs.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/GateSettings"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "502": {"$ref": "#/components/responses/DeviceError"},
+          "503": {"$ref": "#/components/responses/Busy"}
+        }
+      }
+    },
+    "/cgi-bin/dsp/v1/input-compressors": {
+      "get": {
+        "operationId": "getInputCompressors",
+        "tags": ["Filters and dynamics"],
+        "summary": "Read compressors for supported inputs",
+        "parameters": [{"$ref": "#/components/parameters/GetHeader"}],
+        "responses": {
+          "200": {
+            "description": "Current state or requested device data.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/TextResult"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "502": {"$ref": "#/components/responses/DeviceError"},
+          "503": {"$ref": "#/components/responses/Busy"}
+        }
+      }
+    },
+    "/cgi-bin/dsp/v1/input-compressors-json": {
+      "get": {
+        "operationId": "getInputCompressorsStructured",
+        "tags": ["Filters and dynamics"],
+        "summary": "Read compressor settings for all inputs as structured data",
+        "parameters": [{"$ref": "#/components/parameters/GetHeader"}],
+        "responses": {
+          "200": {
+            "description": "Saved compressor settings for all four inputs.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/InputCompressorSettings"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "502": {"$ref": "#/components/responses/DeviceError"},
+          "503": {"$ref": "#/components/responses/Busy"}
+        }
+      }
+    },
+    "/cgi-bin/dsp/v1/limiters": {
+      "get": {
+        "operationId": "getLimiters",
+        "tags": ["Filters and dynamics"],
+        "summary": "Read limiters for all outputs",
+        "parameters": [{"$ref": "#/components/parameters/GetHeader"}],
+        "responses": {
+          "200": {
+            "description": "Current state or requested device data.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/TextResult"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "502": {"$ref": "#/components/responses/DeviceError"},
+          "503": {"$ref": "#/components/responses/Busy"}
+        }
+      }
+    },
+    "/cgi-bin/dsp/v1/limiters-json": {
+      "get": {
+        "operationId": "getLimitersStructured",
+        "tags": ["Filters and dynamics"],
+        "summary": "Read limiter settings for all outputs as structured data",
+        "parameters": [{"$ref": "#/components/parameters/GetHeader"}],
+        "responses": {
+          "200": {
+            "description": "Saved limiter settings for all eight outputs.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/LimiterSettings"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "502": {"$ref": "#/components/responses/DeviceError"},
+          "503": {"$ref": "#/components/responses/Busy"}
+        }
+      }
+    },
+    "/cgi-bin/dsp/v1/crossovers": {
+      "get": {
+        "operationId": "getCrossovers",
+        "tags": ["Filters and dynamics"],
+        "summary": "Read IIR high-pass and low-pass filters",
+        "description": "DSP408 V0104 returns inputs and outputs. FIR408 V0113P returns outputs.",
+        "parameters": [{"$ref": "#/components/parameters/GetHeader"}],
+        "responses": {
+          "200": {
+            "description": "Current state or requested device data.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/TextResult"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "502": {"$ref": "#/components/responses/DeviceError"},
+          "503": {"$ref": "#/components/responses/Busy"}
+        }
+      }
+    },
+    "/cgi-bin/dsp/v1/crossovers-json": {
+      "get": {
+        "operationId": "getCrossoversStructured",
+        "tags": ["Filters and dynamics"],
+        "summary": "Read IIR high-pass and low-pass filters as structured data",
+        "parameters": [{"$ref": "#/components/parameters/GetHeader"}],
+        "responses": {
+          "200": {
+            "description": "High-pass and low-pass settings for eight outputs and also four inputs on DSP408 V0104.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Crossovers"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "502": {"$ref": "#/components/responses/DeviceError"},
+          "503": {"$ref": "#/components/responses/Busy"}
+        }
+      }
+    },
+    "/cgi-bin/dsp/v1/fir": {
+      "get": {
+        "operationId": "getFirGenerators",
+        "tags": ["Filters and dynamics"],
+        "summary": "Read stored FIR generator settings for the outputs",
+        "parameters": [{"$ref": "#/components/parameters/GetHeader"}],
+        "responses": {
+          "200": {
+            "description": "Current state or requested device data.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/TextResult"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "502": {"$ref": "#/components/responses/DeviceError"},
+          "503": {"$ref": "#/components/responses/Busy"}
+        }
+      }
+    },
+    "/cgi-bin/dsp/v1/peq": {
+      "get": {
+        "operationId": "getPeq",
+        "tags": ["Filters and dynamics"],
+        "summary": "Read the parametric EQ bands for a channel",
+        "parameters": [
+          {"$ref": "#/components/parameters/GetHeader"},
+          {
+            "name": "channel",
+            "in": "query",
+            "required": true,
+            "description": "Select a channel.",
+            "schema": {"$ref": "#/components/schemas/ChannelId"},
+            "example": "Out3"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current state or requested device data.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/TextResult"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "502": {"$ref": "#/components/responses/DeviceError"},
+          "503": {"$ref": "#/components/responses/Busy"}
+        }
+      },
+      "post": {
+        "operationId": "setPeqBand",
+        "tags": ["Filters and dynamics"],
+        "summary": "Set one parametric EQ band",
+        "description": "Inputs have eight bands, and outputs have nine. Send the version from a cached EQ read to protect against intervening changes.",
+        "servers": [{"url": "https://192.168.0.2:8443", "description": "OpenWrt LAN (sign in as dsp)"}],
+        "security": [{"BasicAuth": []}],
+        "parameters": [{"$ref": "#/components/parameters/PostHeader"}, {"$ref": "#/components/parameters/Origin"}],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "required": ["channel", "value", "arg1", "arg2", "arg3", "arg4", "arg5"],
+                "properties": {
+                  "channel": {"$ref": "#/components/schemas/ChannelId"},
+                  "value": {"title": "Band number (starting at 1)", "type": "integer", "minimum": 1, "maximum": 9},
+                  "arg1": {"title": "Frequency in Hz", "type": "number", "minimum": 19.686266, "maximum": 20160},
+                  "arg2": {"title": "Q", "type": "number", "minimum": 0.4, "maximum": 128},
+                  "arg3": {"title": "Gain in dB", "type": "number", "minimum": -12, "maximum": 12},
+                  "arg4": {
+                    "title": "Filter type",
+                    "type": "string",
+                    "enum": [
+                      "peak",
+                      "low-shelf",
+                      "high-shelf",
+                      "lp6",
+                      "lp12",
+                      "hp6",
+                      "hp12",
+                      "allpass1",
+                      "allpass2"
+                    ]
+                  },
+                  "arg5": {"title": "Bypass", "type": "string", "enum": ["on", "off"]},
+                  "settings_version": {"$ref": "#/components/schemas/SettingsVersion"}
+                },
+                "additionalProperties": false,
+                "allOf": [
+                  {
+                    "if": {
+                      "properties": {"channel": {"type": "string", "enum": ["InA", "InB", "InC", "InD"]}},
+                      "required": ["channel"]
+                    },
+                    "then": {"properties": {"value": {"maximum": 8}}}
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The DSP acknowledged the change, and the readback verified it.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/WriteResult"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "405": {"$ref": "#/components/responses/ReadOnly"},
+          "409": {"$ref": "#/components/responses/SettingsChanged"},
+          "502": {"$ref": "#/components/responses/DeviceError"},
+          "503": {"$ref": "#/components/responses/Busy"}
+        }
+      }
+    },
+    "/cgi-bin/dsp/v1/fir-mode": {
+      "get": {
+        "operationId": "getFirMode",
+        "tags": ["Filters and dynamics"],
+        "summary": "Read the active FIR/IIR mode for an output",
+        "parameters": [
+          {"$ref": "#/components/parameters/GetHeader"},
+          {
+            "name": "channel",
+            "in": "query",
+            "required": true,
+            "description": "Output with verified mode readback.",
+            "schema": {"$ref": "#/components/schemas/OutputChannelId"},
+            "example": "Out1"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current state or requested device data.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/TextResult"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "502": {"$ref": "#/components/responses/DeviceError"},
+          "503": {"$ref": "#/components/responses/Busy"}
+        }
+      },
+      "post": {
+        "operationId": "setFirMode",
+        "tags": ["Filters and dynamics"],
+        "summary": "Switch between IIR and FIR modes",
+        "servers": [{"url": "https://192.168.0.2:8443", "description": "OpenWrt LAN (sign in as dsp)"}],
+        "security": [{"BasicAuth": []}],
+        "parameters": [{"$ref": "#/components/parameters/PostHeader"}, {"$ref": "#/components/parameters/Origin"}],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "required": ["channel", "value"],
+                "properties": {
+                  "channel": {"$ref": "#/components/schemas/OutputChannelId"},
+                  "value": {"title": "Active mode", "type": "string", "enum": ["iir", "fir"]},
+                  "settings_version": {"$ref": "#/components/schemas/SettingsVersion"}
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The DSP acknowledged the change, and the readback verified it.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/WriteResult"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "405": {"$ref": "#/components/responses/ReadOnly"},
+          "409": {"$ref": "#/components/responses/SettingsChanged"},
+          "502": {"$ref": "#/components/responses/DeviceError"},
+          "503": {"$ref": "#/components/responses/Busy"}
+        }
+      }
+    },
+    "/cgi-bin/dsp/v1/fir-mode-json": {
+      "get": {
+        "operationId": "getFirModeStructured",
+        "tags": ["Filters and dynamics"],
+        "summary": "Read the active FIR/IIR mode as structured data",
+        "parameters": [
+          {"$ref": "#/components/parameters/GetHeader"},
+          {
+            "name": "channel",
+            "in": "query",
+            "required": true,
+            "description": "Output with verified mode readback.",
+            "schema": {"$ref": "#/components/schemas/OutputChannelId"},
+            "example": "Out8"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The active processing mode of the requested output.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/FirMode"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "502": {"$ref": "#/components/responses/DeviceError"},
+          "503": {"$ref": "#/components/responses/Busy"}
+        }
+      }
+    },
+    "/cgi-bin/dsp/v1/fir-windows": {
+      "get": {
+        "operationId": "getFirCoefficients",
+        "tags": ["Filters and dynamics"],
+        "summary": "Read all 512 FIR coefficients",
+        "parameters": [
+          {"$ref": "#/components/parameters/GetHeader"},
+          {
+            "name": "channel",
+            "in": "query",
+            "required": true,
+            "description": "Channel with verified coefficient readback.",
+            "schema": {"type": "string", "enum": ["InA", "InB", "Out8"]}
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current state or requested device data.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/FirCoefficients"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "502": {"$ref": "#/components/responses/DeviceError"},
+          "503": {"$ref": "#/components/responses/Busy"}
+        }
+      }
+    },
+    "/cgi-bin/dsp/v1/fir-backup": {
+      "get": {
+        "operationId": "getFirBackup",
+        "tags": ["Filters and dynamics"],
+        "summary": "Read the stored FIR filename and 512 coefficients in one DSP session",
+        "parameters": [
+          {"$ref": "#/components/parameters/GetHeader"},
+          {
+            "name": "channel",
+            "in": "query",
+            "required": true,
+            "schema": {"type": "string", "enum": ["InA", "InB", "Out8"]}
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The reported coefficients and stored filename. The output's signal path and filter type are separate settings.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/FirBackup"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "409": {
+            "description": "The DSP returned an empty first coefficient window for the requested channel.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ApiError"}}}
+          },
+          "502": {"$ref": "#/components/responses/DeviceError"},
+          "503": {"$ref": "#/components/responses/Busy"}
+        }
+      }
+    },
+    "/cgi-bin/dsp/v1/fir-file-name": {
+      "get": {
+        "operationId": "getFirFileName",
+        "tags": ["Filters and dynamics"],
+        "summary": "Read the stored FIR filename",
+        "parameters": [
+          {"$ref": "#/components/parameters/GetHeader"},
+          {
+            "name": "channel",
+            "in": "query",
+            "required": true,
+            "schema": {"$ref": "#/components/schemas/ChannelId"}
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The name stored in the DSP filename table. An empty string represents an empty entry.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/FirFileName"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "502": {"$ref": "#/components/responses/DeviceError"},
+          "503": {"$ref": "#/components/responses/Busy"}
+        }
+      }
+    },
+    "/cgi-bin/dsp/v1/fir-window": {
+      "get": {
+        "operationId": "getFirWindow",
+        "tags": ["Filters and dynamics"],
+        "summary": "Read one window of FIR coefficients",
+        "parameters": [
+          {"$ref": "#/components/parameters/GetHeader"},
+          {
+            "name": "channel",
+            "in": "query",
+            "required": true,
+            "description": "Input with verified coefficient readback.",
+            "schema": {"type": "string", "enum": ["InA"]}
+          },
+          {
+            "name": "value",
+            "in": "query",
+            "required": true,
+            "description": "Window index. Windows 0 through 38 contain 13 values each. Window 39 contains five.",
+            "schema": {"type": "integer", "minimum": 0, "maximum": 39},
+            "example": 39
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current state or requested device data.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/FirWindow"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "502": {"$ref": "#/components/responses/DeviceError"},
+          "503": {"$ref": "#/components/responses/Busy"}
+        }
+      }
+    },
+    "/cgi-bin/dsp/v1/presets": {
+      "get": {
+        "operationId": "getPresets",
+        "tags": ["Presets"],
+        "summary": "Read the active preset name and all user preset slots",
+        "parameters": [{"$ref": "#/components/parameters/GetHeader"}],
+        "responses": {
+          "200": {
+            "description": "Current state or requested device data.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/TextResult"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "502": {"$ref": "#/components/responses/DeviceError"},
+          "503": {"$ref": "#/components/responses/Busy"}
+        }
+      }
+    },
+    "/cgi-bin/dsp/v1/preset-name": {
+      "get": {
+        "operationId": "getPresetName",
+        "tags": ["Presets"],
+        "summary": "Read the name of the active preset or a user preset slot",
+        "parameters": [
+          {"$ref": "#/components/parameters/GetHeader"},
+          {
+            "name": "value",
+            "in": "query",
+            "required": true,
+            "description": "Active preset or user preset slot. U20 is available on DSP408 V0104.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "active",
+                "U01",
+                "U02",
+                "U03",
+                "U04",
+                "U05",
+                "U06",
+                "U07",
+                "U08",
+                "U09",
+                "U10",
+                "U11",
+                "U12",
+                "U13",
+                "U14",
+                "U15",
+                "U16",
+                "U17",
+                "U18",
+                "U19",
+                "U20"
+              ]
+            },
+            "example": "U01"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current state or requested device data.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/TextResult"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "502": {"$ref": "#/components/responses/DeviceError"},
+          "503": {"$ref": "#/components/responses/Busy"}
+        }
+      }
+    },
+    "/cgi-bin/dsp/v1/gain": {
+      "post": {
+        "operationId": "setGain",
+        "tags": ["Channels"],
+        "summary": "Set channel gain",
+        "description": "The device rounds in 0.5 dB steps up to −20 dB and in 0.1 dB steps above that.",
+        "servers": [{"url": "https://192.168.0.2:8443", "description": "OpenWrt LAN (sign in as dsp)"}],
+        "security": [{"BasicAuth": []}],
+        "parameters": [{"$ref": "#/components/parameters/PostHeader"}, {"$ref": "#/components/parameters/Origin"}, {"$ref": "#/components/parameters/WriteReadback"}],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "required": ["channel", "value"],
+                "properties": {
+                  "channel": {"$ref": "#/components/schemas/ChannelId"},
+                  "value": {"title": "Gain in dB", "type": "number", "minimum": -60, "maximum": 12},
+                  "readback": {"$ref": "#/components/schemas/WriteReadback"},
+                  "settings_version": {"$ref": "#/components/schemas/SettingsVersion"}
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The DSP acknowledged the change, and the readback verified it.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ChannelWriteResult"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "405": {"$ref": "#/components/responses/ReadOnly"},
+          "409": {"$ref": "#/components/responses/SettingsChanged"},
+          "502": {"$ref": "#/components/responses/DeviceError"},
+          "503": {"$ref": "#/components/responses/Busy"}
+        }
+      }
+    },
+    "/cgi-bin/dsp/v1/mute": {
+      "post": {
+        "operationId": "setMute",
+        "tags": ["Channels"],
+        "summary": "Mute or unmute a channel",
+        "servers": [{"url": "https://192.168.0.2:8443", "description": "OpenWrt LAN (sign in as dsp)"}],
+        "security": [{"BasicAuth": []}],
+        "parameters": [{"$ref": "#/components/parameters/PostHeader"}, {"$ref": "#/components/parameters/Origin"}, {"$ref": "#/components/parameters/WriteReadback"}],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "required": ["channel", "value"],
+                "properties": {
+                  "channel": {"$ref": "#/components/schemas/ChannelId"},
+                  "value": {"title": "Mute", "type": "string", "enum": ["on", "off"]},
+                  "readback": {"$ref": "#/components/schemas/WriteReadback"},
+                  "settings_version": {"$ref": "#/components/schemas/SettingsVersion"}
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The DSP acknowledged the change, and the readback verified it.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ChannelWriteResult"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "405": {"$ref": "#/components/responses/ReadOnly"},
+          "409": {"$ref": "#/components/responses/SettingsChanged"},
+          "502": {"$ref": "#/components/responses/DeviceError"},
+          "503": {"$ref": "#/components/responses/Busy"}
+        }
+      }
+    },
+    "/cgi-bin/dsp/v1/delay": {
+      "post": {
+        "operationId": "setDelay",
+        "tags": ["Channels"],
+        "summary": "Set channel delay",
+        "description": "The controller multiplies the requested milliseconds by 96 and truncates to the DSP selector.",
+        "servers": [{"url": "https://192.168.0.2:8443", "description": "OpenWrt LAN (sign in as dsp)"}],
+        "security": [{"BasicAuth": []}],
+        "parameters": [{"$ref": "#/components/parameters/PostHeader"}, {"$ref": "#/components/parameters/Origin"}, {"$ref": "#/components/parameters/WriteReadback"}],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "required": ["channel", "value"],
+                "properties": {
+                  "channel": {"$ref": "#/components/schemas/ChannelId"},
+                  "value": {"title": "Delay in ms", "type": "number", "minimum": 0, "maximum": 680},
+                  "readback": {"$ref": "#/components/schemas/WriteReadback"},
+                  "settings_version": {"$ref": "#/components/schemas/SettingsVersion"}
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The DSP acknowledged the change, and the readback verified it.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ChannelWriteResult"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "405": {"$ref": "#/components/responses/ReadOnly"},
+          "409": {"$ref": "#/components/responses/SettingsChanged"},
+          "502": {"$ref": "#/components/responses/DeviceError"},
+          "503": {"$ref": "#/components/responses/Busy"}
+        }
+      }
+    },
+    "/cgi-bin/dsp/v1/phase": {
+      "post": {
+        "operationId": "setPhase",
+        "tags": ["Channels"],
+        "summary": "Set channel polarity",
+        "servers": [{"url": "https://192.168.0.2:8443", "description": "OpenWrt LAN (sign in as dsp)"}],
+        "security": [{"BasicAuth": []}],
+        "parameters": [{"$ref": "#/components/parameters/PostHeader"}, {"$ref": "#/components/parameters/Origin"}, {"$ref": "#/components/parameters/WriteReadback"}],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "required": ["channel", "value"],
+                "properties": {
+                  "channel": {"$ref": "#/components/schemas/ChannelId"},
+                  "value": {"title": "Polarity", "type": "string", "enum": ["normal", "inverted"]},
+                  "readback": {"$ref": "#/components/schemas/WriteReadback"},
+                  "settings_version": {"$ref": "#/components/schemas/SettingsVersion"}
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The DSP acknowledged the change, and the readback verified it.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ChannelWriteResult"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "405": {"$ref": "#/components/responses/ReadOnly"},
+          "409": {"$ref": "#/components/responses/SettingsChanged"},
+          "502": {"$ref": "#/components/responses/DeviceError"},
+          "503": {"$ref": "#/components/responses/Busy"}
+        }
+      }
+    },
+    "/cgi-bin/dsp/v1/name": {
+      "post": {
+        "operationId": "setChannelName",
+        "tags": ["Channels"],
+        "summary": "Set or clear a channel name",
+        "servers": [{"url": "https://192.168.0.2:8443", "description": "OpenWrt LAN (sign in as dsp)"}],
+        "security": [{"BasicAuth": []}],
+        "parameters": [{"$ref": "#/components/parameters/PostHeader"}, {"$ref": "#/components/parameters/Origin"}, {"$ref": "#/components/parameters/WriteReadback"}],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "required": ["channel", "value"],
+                "properties": {
+                  "channel": {"$ref": "#/components/schemas/ChannelId"},
+                  "value": {"title": "New channel name", "type": "string", "maxLength": 8, "pattern": "^[ -~]*$"},
+                  "readback": {"$ref": "#/components/schemas/WriteReadback"},
+                  "settings_version": {"$ref": "#/components/schemas/SettingsVersion"}
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The DSP acknowledged the change, and the readback verified it.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ChannelWriteResult"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "405": {"$ref": "#/components/responses/ReadOnly"},
+          "409": {"$ref": "#/components/responses/SettingsChanged"},
+          "502": {"$ref": "#/components/responses/DeviceError"},
+          "503": {"$ref": "#/components/responses/Busy"}
+        }
+      }
+    },
+    "/cgi-bin/dsp/v1/route": {
+      "post": {
+        "operationId": "setRoute",
+        "tags": ["Routing"],
+        "summary": "Assign inputs to an output",
+        "description": "Use off to clear all routes. List each input at most once. Form encoding represents the plus sign between inputs as %2B.",
+        "servers": [{"url": "https://192.168.0.2:8443", "description": "OpenWrt LAN (sign in as dsp)"}],
+        "security": [{"BasicAuth": []}],
+        "parameters": [{"$ref": "#/components/parameters/PostHeader"}, {"$ref": "#/components/parameters/Origin"}],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "required": ["channel", "value"],
+                "properties": {
+                  "settings_version": {"$ref": "#/components/schemas/SettingsVersion"},
+                  "channel": {
+                    "type": "string",
+                    "enum": ["Out1", "Out2", "Out3", "Out4", "Out5", "Out6", "Out7", "Out8"]
+                  },
+                  "value": {"title": "Route", "type": "string", "pattern": "^(off|In[A-D](\\+In[A-D]){0,3})$"}
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The DSP acknowledged the change, and the readback verified it.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/WriteResult"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "405": {"$ref": "#/components/responses/ReadOnly"},
+          "409": {"$ref": "#/components/responses/SettingsChanged"},
+          "502": {"$ref": "#/components/responses/DeviceError"},
+          "503": {"$ref": "#/components/responses/Busy"}
+        }
+      }
+    },
+    "/cgi-bin/dsp/v1/matrix-gain": {
+      "post": {
+        "operationId": "setMatrixGain",
+        "tags": ["Routing"],
+        "summary": "Set the level of a matrix crosspoint",
+        "servers": [{"url": "https://192.168.0.2:8443", "description": "OpenWrt LAN (sign in as dsp)"}],
+        "security": [{"BasicAuth": []}],
+        "parameters": [{"$ref": "#/components/parameters/PostHeader"}, {"$ref": "#/components/parameters/Origin"}],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "required": ["channel", "value", "arg1"],
+                "properties": {
+                  "settings_version": {"$ref": "#/components/schemas/SettingsVersion"},
+                  "channel": {
+                    "type": "string",
+                    "enum": ["Out1", "Out2", "Out3", "Out4", "Out5", "Out6", "Out7", "Out8"]
+                  },
+                  "value": {"title": "Input", "type": "string", "enum": ["InA", "InB", "InC", "InD"]},
+                  "arg1": {"title": "Gain in dB", "type": "number", "minimum": -60, "maximum": 0}
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The DSP acknowledged the change, and the readback verified it.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/WriteResult"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "405": {"$ref": "#/components/responses/ReadOnly"},
+          "409": {"$ref": "#/components/responses/SettingsChanged"},
+          "502": {"$ref": "#/components/responses/DeviceError"},
+          "503": {"$ref": "#/components/responses/Busy"}
+        }
+      }
+    },
+    "/cgi-bin/dsp/v1/gate": {
+      "post": {
+        "operationId": "setGate",
+        "tags": ["Filters and dynamics"],
+        "summary": "Set an input noise gate",
+        "servers": [{"url": "https://192.168.0.2:8443", "description": "OpenWrt LAN (sign in as dsp)"}],
+        "security": [{"BasicAuth": []}],
+        "parameters": [{"$ref": "#/components/parameters/PostHeader"}, {"$ref": "#/components/parameters/Origin"}],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "required": ["channel", "value", "arg1", "arg2", "arg3"],
+                "properties": {
+                  "settings_version": {"$ref": "#/components/schemas/SettingsVersion"},
+                  "channel": {"type": "string", "enum": ["InA", "InB", "InC", "InD"]},
+                  "value": {"title": "Threshold in dB", "type": "number", "minimum": -90, "maximum": 0},
+                  "arg1": {"title": "Attack in ms", "type": "integer", "minimum": 1, "maximum": 999},
+                  "arg2": {"title": "Release in ms", "type": "integer", "minimum": 10, "maximum": 3000},
+                  "arg3": {"title": "Hold in ms", "type": "integer", "minimum": 10, "maximum": 999}
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The DSP acknowledged the change, and the readback verified it.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/WriteResult"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "405": {"$ref": "#/components/responses/ReadOnly"},
+          "409": {"$ref": "#/components/responses/SettingsChanged"},
+          "502": {"$ref": "#/components/responses/DeviceError"},
+          "503": {"$ref": "#/components/responses/Busy"}
+        }
+      }
+    },
+    "/cgi-bin/dsp/v1/input-compressor": {
+      "post": {
+        "operationId": "setInputCompressor",
+        "tags": ["Filters and dynamics"],
+        "summary": "Set an input compressor",
+        "servers": [{"url": "https://192.168.0.2:8443", "description": "OpenWrt LAN (sign in as dsp)"}],
+        "security": [{"BasicAuth": []}],
+        "parameters": [{"$ref": "#/components/parameters/PostHeader"}, {"$ref": "#/components/parameters/Origin"}],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "required": ["channel", "value", "arg1", "arg2", "arg3", "arg4", "arg5", "arg6"],
+                "properties": {
+                  "settings_version": {"$ref": "#/components/schemas/SettingsVersion"},
+                  "channel": {"type": "string", "enum": ["InA", "InB", "InC", "InD"]},
+                  "value": {"title": "Threshold in dB", "type": "number", "minimum": -90, "maximum": 20},
+                  "arg1": {"title": "Ratio setting", "type": "integer", "minimum": 0, "maximum": 15},
+                  "arg2": {"title": "Attack in ms", "type": "integer", "minimum": 1, "maximum": 999},
+                  "arg3": {"title": "Release in ms", "type": "integer", "minimum": 10, "maximum": 3000},
+                  "arg4": {"title": "Knee setting", "type": "integer", "minimum": 0, "maximum": 12},
+                  "arg5": {"title": "Frequency in Hz", "type": "number", "minimum": 19.686266, "maximum": 20160},
+                  "arg6": {"title": "Compressor type", "type": "integer", "minimum": 0, "maximum": 9}
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The DSP acknowledged the change, and the readback verified it.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/WriteResult"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "405": {"$ref": "#/components/responses/ReadOnly"},
+          "409": {"$ref": "#/components/responses/SettingsChanged"},
+          "502": {"$ref": "#/components/responses/DeviceError"},
+          "503": {"$ref": "#/components/responses/Busy"}
+        }
+      }
+    },
+    "/cgi-bin/dsp/v1/limiter": {
+      "post": {
+        "operationId": "setLimiter",
+        "tags": ["Filters and dynamics"],
+        "summary": "Set an output limiter",
+        "servers": [{"url": "https://192.168.0.2:8443", "description": "OpenWrt LAN (sign in as dsp)"}],
+        "security": [{"BasicAuth": []}],
+        "parameters": [{"$ref": "#/components/parameters/PostHeader"}, {"$ref": "#/components/parameters/Origin"}],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "required": ["channel", "value", "arg1", "arg2", "arg3", "arg4"],
+                "properties": {
+                  "settings_version": {"$ref": "#/components/schemas/SettingsVersion"},
+                  "channel": {
+                    "type": "string",
+                    "enum": ["Out1", "Out2", "Out3", "Out4", "Out5", "Out6", "Out7", "Out8"]
+                  },
+                  "value": {"title": "Threshold in dB", "type": "number", "minimum": -90, "maximum": 20},
+                  "arg1": {"title": "Ratio setting", "type": "integer", "minimum": 0, "maximum": 15},
+                  "arg2": {"title": "Attack in ms", "type": "integer", "minimum": 1, "maximum": 999},
+                  "arg3": {"title": "Release in ms", "type": "integer", "minimum": 10, "maximum": 3000},
+                  "arg4": {"title": "Knee setting", "type": "integer", "minimum": 0, "maximum": 12}
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The DSP acknowledged the change, and the readback verified it.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/WriteResult"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "405": {"$ref": "#/components/responses/ReadOnly"},
+          "409": {"$ref": "#/components/responses/SettingsChanged"},
+          "502": {"$ref": "#/components/responses/DeviceError"},
+          "503": {"$ref": "#/components/responses/Busy"}
+        }
+      }
+    },
+    "/cgi-bin/dsp/v1/crossover": {
+      "post": {
+        "operationId": "setCrossover",
+        "tags": ["Filters and dynamics"],
+        "summary": "Set an IIR high-pass or low-pass filter",
+        "description": "Send the version from a cached crossover read to protect against intervening changes. Set readback to 1 to receive both filters verified in the same DSP transaction.",
+        "servers": [{"url": "https://192.168.0.2:8443", "description": "OpenWrt LAN (sign in as dsp)"}],
+        "security": [{"BasicAuth": []}],
+        "parameters": [{"$ref": "#/components/parameters/PostHeader"}, {"$ref": "#/components/parameters/Origin"}],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "required": ["channel", "value", "arg1", "arg2"],
+                "properties": {
+                  "settings_version": {"$ref": "#/components/schemas/SettingsVersion"},
+                  "channel": {
+                    "type": "string",
+                    "enum": ["Out1", "Out2", "Out3", "Out4", "Out5", "Out6", "Out7", "Out8"]
+                  },
+                  "value": {"title": "High-pass or low-pass filter", "type": "string", "enum": ["hp", "lp"]},
+                  "arg1": {"title": "Frequency in Hz", "type": "number", "minimum": 19.686266, "maximum": 20160},
+                  "arg2": {
+                    "title": "Filter mode",
+                    "type": "string",
+                    "enum": [
+                      "bypass",
+                      "bw6",
+                      "bs6",
+                      "bw12",
+                      "bs12",
+                      "lr12",
+                      "bw18",
+                      "bs18",
+                      "bw24",
+                      "bs24",
+                      "lr24",
+                      "bw30",
+                      "bs30",
+                      "bw36",
+                      "bs36",
+                      "lr36",
+                      "bw42",
+                      "bs42",
+                      "bw48",
+                      "bs48",
+                      "lr48"
+                    ]
+                  },
+                  "readback": {"$ref": "#/components/schemas/WriteReadback"}
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The DSP acknowledged the change and both filters were verified. The response includes the confirmed filters when readback is requested.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/CrossoverWriteResult"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "405": {"$ref": "#/components/responses/ReadOnly"},
+          "409": {
+            "description": "The snapshot changed or the DSP reports crossover settings outside the supported editor range.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ApiError"}}}
+          },
+          "502": {"$ref": "#/components/responses/DeviceError"},
+          "503": {"$ref": "#/components/responses/Busy"}
+        }
+      }
+    },
+    "/cgi-bin/dsp/v1/fir-generator": {
+      "post": {
+        "operationId": "setFirGenerator",
+        "tags": ["Filters and dynamics"],
+        "summary": "Configure the FIR generator for an output",
+        "description": "Send both frequency fields even if the selected filter type uses only one cutoff.",
+        "servers": [{"url": "https://192.168.0.2:8443", "description": "OpenWrt LAN (sign in as dsp)"}],
+        "security": [{"BasicAuth": []}],
+        "parameters": [{"$ref": "#/components/parameters/PostHeader"}, {"$ref": "#/components/parameters/Origin"}],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "required": ["channel", "value", "arg1", "arg2", "arg3", "arg4"],
+                "properties": {
+                  "channel": {"type": "string", "enum": ["Out1", "Out2", "Out8"]},
+                  "value": {
+                    "title": "Filter type",
+                    "type": "string",
+                    "enum": ["bypass", "lowpass", "highpass", "bandpass"]
+                  },
+                  "arg1": {
+                    "title": "Window function",
+                    "type": "string",
+                    "enum": [
+                      "rect",
+                      "0x01",
+                      "0x02",
+                      "hamming",
+                      "blackman",
+                      "sine",
+                      "sinc",
+                      "nuttall",
+                      "kaiser",
+                      "blackman-nuttall",
+                      "blackman-harris"
+                    ]
+                  },
+                  "arg2": {
+                    "title": "High-pass frequency in Hz",
+                    "type": "number",
+                    "minimum": 19.686266,
+                    "maximum": 20160
+                  },
+                  "arg3": {
+                    "title": "Low-pass frequency in Hz",
+                    "type": "number",
+                    "minimum": 19.686266,
+                    "maximum": 20160
+                  },
+                  "arg4": {
+                    "title": "Taps",
+                    "type": "integer",
+                    "minimum": 256,
+                    "maximum": 1024,
+                    "multipleOf": 32
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The DSP acknowledged the change, and the readback verified it.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/WriteResult"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "405": {"$ref": "#/components/responses/ReadOnly"},
+          "502": {"$ref": "#/components/responses/DeviceError"},
+          "503": {"$ref": "#/components/responses/Busy"}
+        }
+      }
+    },
+    "/cgi-bin/dsp/v1/fir-upload": {
+      "post": {
+        "operationId": "uploadFirCoefficients",
+        "tags": ["Filters and dynamics"],
+        "summary": "Import external FIR coefficients into InA, InB or Out8",
+        "description": "Overwrites the FIR filter on the selected channel. After a transfer error, the DSP may have applied part of the import. The request body can be up to 32 KiB.",
+        "servers": [{"url": "https://192.168.0.2:8443", "description": "OpenWrt LAN (sign in as dsp)"}],
+        "security": [{"BasicAuth": []}],
+        "parameters": [
+          {"$ref": "#/components/parameters/PostHeader"},
+          {"$ref": "#/components/parameters/Origin"},
+          {
+            "name": "channel",
+            "in": "query",
+            "required": true,
+            "description": "Target channel.",
+            "schema": {"type": "string", "enum": ["InA", "InB", "Out8"]}
+          },
+          {
+            "name": "value",
+            "in": "query",
+            "required": true,
+            "description": "New filter name in printable ASCII.",
+            "schema": {"type": "string", "minLength": 1, "maxLength": 8, "pattern": "^[ -~]*[!-~][ -~]*$"},
+            "example": "FIR512"
+          },
+          {
+            "name": "settings_version",
+            "in": "query",
+            "description": "Version of the cached channel settings when the file was selected.",
+            "schema": {"$ref": "#/components/schemas/SettingsVersion"}
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "text/plain": {
+              "schema": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 32768,
+                "description": "Exactly 512 finite Float32 decimal values. Separate values with whitespace, commas, or semicolons."
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The DSP acknowledged the change, and the readback verified it.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/WriteResult"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "405": {"$ref": "#/components/responses/ReadOnly"},
+          "409": {"$ref": "#/components/responses/SettingsChanged"},
+          "502": {"$ref": "#/components/responses/DeviceError"},
+          "503": {"$ref": "#/components/responses/Busy"}
+        }
+      }
+    },
+    "/cgi-bin/dsp/v1/preset-recall": {
+      "post": {
+        "operationId": "recallPreset",
+        "tags": ["Presets"],
+        "summary": "Recall a factory or user preset",
+        "description": "For a user slot, send arg1 with the name shown when confirming the recall. Send an empty arg1 for an unnamed slot.",
+        "servers": [{"url": "https://192.168.0.2:8443", "description": "OpenWrt LAN (sign in as dsp)"}],
+        "security": [{"BasicAuth": []}],
+        "parameters": [{"$ref": "#/components/parameters/PostHeader"}, {"$ref": "#/components/parameters/Origin"}],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "required": ["value"],
+                "properties": {
+                  "arg1": {
+                    "title": "Expected name of the user preset slot",
+                    "type": "string",
+                    "maxLength": 14,
+                    "pattern": "^[ -~]*$"
+                  },
+                  "settings_version": {"$ref": "#/components/schemas/SettingsVersion"},
+                  "value": {
+                    "title": "Preset slot",
+                    "type": "string",
+                    "enum": [
+                      "F00",
+                      "U01",
+                      "U02",
+                      "U03",
+                      "U04",
+                      "U05",
+                      "U06",
+                      "U07",
+                      "U08",
+                      "U09",
+                      "U10",
+                      "U11",
+                      "U12",
+                      "U13",
+                      "U14",
+                      "U15",
+                      "U16",
+                      "U17",
+                      "U18",
+                      "U19"
+                    ]
+                  }
+                },
+                "allOf": [{
+                  "if": {"properties": {"value": {"const": "F00"}}},
+                  "then": {"not": {"required": ["arg1"]}}
+                }],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The DSP acknowledged the change, and the readback verified it.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/WriteResult"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "405": {"$ref": "#/components/responses/ReadOnly"},
+          "409": {"$ref": "#/components/responses/PresetChanged"},
+          "502": {"$ref": "#/components/responses/DeviceError"},
+          "503": {"$ref": "#/components/responses/Busy"}
+        }
+      }
+    },
+    "/cgi-bin/dsp/v1/preset-store": {
+      "post": {
+        "operationId": "storePreset",
+        "tags": ["Presets"],
+        "summary": "Store the active configuration in a user preset slot",
+        "description": "If the stored slot name was empty, send the required arg2 field with an empty value. Confirmation checks occupancy, the slot and active names, and the active slot number. Recall and compare the configuration dumps to verify the saved parameter image.",
+        "servers": [{"url": "https://192.168.0.2:8443", "description": "OpenWrt LAN (sign in as dsp)"}],
+        "security": [{"BasicAuth": []}],
+        "parameters": [{"$ref": "#/components/parameters/PostHeader"}, {"$ref": "#/components/parameters/Origin"}],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "required": ["value", "arg1", "arg2"],
+                "properties": {
+                  "settings_version": {"$ref": "#/components/schemas/SettingsVersion"},
+                  "value": {
+                    "title": "User preset slot",
+                    "type": "string",
+                    "enum": [
+                      "U01",
+                      "U02",
+                      "U03",
+                      "U04",
+                      "U05",
+                      "U06",
+                      "U07",
+                      "U08",
+                      "U09",
+                      "U10",
+                      "U11",
+                      "U12",
+                      "U13",
+                      "U14",
+                      "U15",
+                      "U16",
+                      "U17",
+                      "U18",
+                      "U19"
+                    ]
+                  },
+                  "arg1": {
+                    "title": "New preset name",
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 14,
+                    "pattern": "^[ -~]*[!-~][ -~]*$"
+                  },
+                  "arg2": {
+                    "title": "Previously read name of the target preset slot",
+                    "type": "string",
+                    "maxLength": 14,
+                    "pattern": "^[ -~]*$"
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The DSP acknowledged the change, and the readback verified it.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/WriteResult"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "405": {"$ref": "#/components/responses/ReadOnly"},
+          "409": {"$ref": "#/components/responses/PresetChanged"},
+          "502": {"$ref": "#/components/responses/DeviceError"},
+          "503": {"$ref": "#/components/responses/Busy"}
+        }
+      }
+    },
+    "/cgi-bin/dsp/v1/matrix-json": {
+      "get": {
+        "operationId": "getRoutingCrosspoints",
+        "tags": ["Routing"],
+        "summary": "Read routing and stored levels for all 32 matrix crosspoints",
+        "parameters": [{"$ref": "#/components/parameters/GetHeader"}],
+        "responses": {
+          "200": {
+            "description": "Current state or requested device data.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RoutingMatrix"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "502": {"$ref": "#/components/responses/DeviceError"},
+          "503": {"$ref": "#/components/responses/Busy"}
+        }
+      }
+    },
+    "/cgi-bin/dsp/v1/peq-json": {
+      "get": {
+        "operationId": "getPeqBands",
+        "tags": ["Filters and dynamics"],
+        "summary": "Read the parametric EQ bands for a channel as structured data",
+        "parameters": [
+          {"$ref": "#/components/parameters/GetHeader"},
+          {
+            "name": "channel",
+            "in": "query",
+            "required": true,
+            "description": "Select a channel.",
+            "schema": {"$ref": "#/components/schemas/ChannelId"},
+            "example": "Out3"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current state or requested device data.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/PeqBands"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "502": {"$ref": "#/components/responses/DeviceError"},
+          "503": {"$ref": "#/components/responses/Busy"}
+        }
+      }
+    },
+    "/cgi-bin/dsp/v1/active-preset-slot": {
+      "get": {
+        "operationId": "getActivePresetSlot",
+        "tags": ["Presets"],
+        "summary": "Read the active preset slot",
+        "parameters": [{"$ref": "#/components/parameters/GetHeader"}],
+        "responses": {
+          "200": {
+            "description": "The slot number currently reported by the DSP.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ActivePresetSlot"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "502": {"$ref": "#/components/responses/DeviceError"},
+          "503": {"$ref": "#/components/responses/Busy"}
+        }
+      }
+    },
+    "/cgi-bin/dsp/v1/presets-json": {
+      "get": {
+        "operationId": "getPresetDirectory",
+        "tags": ["Presets"],
+        "summary": "Read the active preset name and user preset directory as structured data",
+        "parameters": [{"$ref": "#/components/parameters/GetHeader"}],
+        "responses": {
+          "200": {
+            "description": "Current state or requested device data.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/PresetDirectory"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "502": {"$ref": "#/components/responses/DeviceError"},
+          "503": {"$ref": "#/components/responses/Busy"}
+        }
+      }
+    },
+    "/cgi-bin/dsp/v1/preset-name-json": {
+      "get": {
+        "operationId": "getPresetSlotName",
+        "tags": ["Presets"],
+        "summary": "Read the active preset name or a user preset slot name as structured data",
+        "parameters": [
+          {"$ref": "#/components/parameters/GetHeader"},
+          {
+            "name": "value",
+            "in": "query",
+            "required": true,
+            "description": "Active preset or user preset slot. U20 is available on DSP408 V0104.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "active",
+                "U01",
+                "U02",
+                "U03",
+                "U04",
+                "U05",
+                "U06",
+                "U07",
+                "U08",
+                "U09",
+                "U10",
+                "U11",
+                "U12",
+                "U13",
+                "U14",
+                "U15",
+                "U16",
+                "U17",
+                "U18",
+                "U19",
+                "U20"
+              ]
+            },
+            "example": "U01"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current state or requested device data.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/PresetSlotName"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "502": {"$ref": "#/components/responses/DeviceError"},
+          "503": {"$ref": "#/components/responses/Busy"}
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {"BasicAuth": {"type": "http", "scheme": "basic", "description": "Sign in as dsp over HTTPS."}},
+    "parameters": {
+      "GetHeader": {
+        "name": "X-HTTP-Method-Override",
+        "in": "header",
+        "required": true,
+        "description": "Must match the HTTP method.",
+        "schema": {"type": "string", "enum": ["GET"]},
+        "example": "GET"
+      },
+      "PostHeader": {
+        "name": "X-HTTP-Method-Override",
+        "in": "header",
+        "required": true,
+        "description": "Must match the HTTP method.",
+        "schema": {"type": "string", "enum": ["POST"]},
+        "example": "POST"
+      },
+      "WriteReadback": {
+        "name": "X-DSP408-Readback",
+        "in": "header",
+        "deprecated": true,
+        "description": "Legacy CGI header. With OpenWrt uhttpd, use the readback form field.",
+        "schema": {"$ref": "#/components/schemas/WriteReadback"}
+      },
+      "Origin": {
+        "name": "Origin",
+        "in": "header",
+        "required": true,
+        "description": "Exact HTTPS origin of the server, including the port.",
+        "schema": {"type": "string", "format": "uri"},
+        "example": "https://192.168.0.2:8443"
+      }
+    },
+    "responses": {
+      "BadRequest": {
+        "description": "Missing, unexpected, or invalid inputs.",
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ApiError"}}}
+      },
+      "Unauthorized": {
+        "description": "Sign in as dsp to use HTTPS.",
+        "headers": {"WWW-Authenticate": {"schema": {"type": "string"}}}
+      },
+      "Forbidden": {
+        "description": "The request host, required header, or origin was rejected.",
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ApiError"}}}
+      },
+      "NotFound": {
+        "description": "The path or operation is unavailable.",
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ApiError"}}}
+      },
+      "ReadOnly": {
+        "description": "The HTTP endpoint accepts only GET requests.",
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ApiError"}}},
+        "headers": {"Allow": {"schema": {"type": "string", "enum": ["GET"]}}}
+      },
+      "PresetChanged": {
+        "description": "The active configuration or target slot name has changed. Reload the settings and preset list before confirming again.",
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ApiError"}}}
+      },
+      "SettingsChanged": {
+        "description": "The captured settings snapshot changed. Fetch the current settings and review them before sending another write.",
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ApiError"}}}
+      },
+      "DeviceError": {
+        "description": "The DSP returned an unexpected response. Read the device state again after a write error.",
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ApiError"}}}
+      },
+      "Busy": {
+        "description": "The DSP or level meter service is busy or unavailable.",
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ApiError"}}}
+      }
+    },
+    "schemas": {
+      "SettingsVersion": {
+        "type": "string",
+        "pattern": "^[1-9][0-9]{0,18}$",
+        "description": "Version of the router configuration snapshot, present on cached channel, routing, EQ, crossover, dynamics, and FIR mode reads. Include it in the corresponding write to reject changes based on an older snapshot."
+      },
+      "WlanStatus": {
+        "type": "object",
+        "required": ["ok", "phase"],
+        "properties": {
+          "ok": {"const": true},
+          "phase": {"enum": ["idle", "connecting", "connected", "rolled-back", "error"]},
+          "ssid": {"type": "string"},
+          "message": {"type": "string"}
+        }
+      },
+      "WlanScan": {
+        "type": "object",
+        "required": ["ok", "networks"],
+        "properties": {
+          "ok": {"const": true},
+          "networks": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["ssid", "band", "channel", "signal"],
+              "properties": {
+                "ssid": {"type": "string"},
+                "band": {"enum": ["2g", "5g"]},
+                "channel": {"type": "integer"},
+                "signal": {"type": "number"},
+                "secure": {"type": "boolean"}
+              }
+            }
+          }
+        }
+      },
+      "ChannelId": {
+        "type": "string",
+        "enum": ["InA", "InB", "InC", "InD", "Out1", "Out2", "Out3", "Out4", "Out5", "Out6", "Out7", "Out8"]
+      },
+      "OutputChannelId": {
+        "type": "string",
+        "enum": ["Out1", "Out2", "Out3", "Out4", "Out5", "Out6", "Out7", "Out8"]
+      },
+      "WriteReadback": {
+        "description": "Set to 1 to include the verified channel value in the successful response.",
+        "type": "string",
+        "const": "1"
+      },
+      "ApiIndex": {
+        "type": "object",
+        "required": ["version", "openapi", "write_enabled", "read", "write"],
+        "properties": {
+          "version": {"type": "integer", "const": 1},
+          "openapi": {"type": "string", "format": "uri-reference"},
+          "write_enabled": {"type": "boolean"},
+          "read": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "required": ["query", "response"],
+              "properties": {
+                "query": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": ["channel", "value", "arg1", "arg2", "arg3", "arg4", "arg5", "arg6", "arg7"]
+                  }
+                },
+                "response": {"type": "string", "enum": ["json", "text"]}
+              },
+              "additionalProperties": false
+            }
+          },
+          "write": {
+            "type": "object",
+            "additionalProperties": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "required": ["form"],
+                  "properties": {
+                    "form": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "enum": ["channel", "value", "arg1", "arg2", "arg3", "arg4", "arg5", "arg6", "arg7"]
+                      }
+                    },
+                    "optional_form": {"enum": [["settings_version"], ["readback"], ["settings_version", "readback"], ["arg1", "settings_version"]]}
+                  },
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "required": ["query", "content_type"],
+                  "properties": {
+                    "query": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "enum": ["channel", "value", "arg1", "arg2", "arg3", "arg4", "arg5", "arg6", "arg7"]
+                      }
+                    },
+                    "optional_query": {"const": ["settings_version"]},
+                    "content_type": {"type": "string", "enum": ["text/plain"]}
+                  },
+                  "additionalProperties": false
+                }
+              ]
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "Capabilities": {
+        "type": "object",
+        "required": ["firmware", "preset_write", "fir_import_channels", "write_channels"],
+        "properties": {
+          "firmware": {"type": "string", "const": "FIR408 V0113P"},
+          "preset_write": {"type": "boolean"},
+          "fir_import_channels": {"type": "array", "items": {"$ref": "#/components/schemas/ChannelId"}},
+          "write_channels": {
+            "type": "object",
+            "additionalProperties": {"type": "array", "items": {"$ref": "#/components/schemas/ChannelId"}}
+          }
+        },
+        "additionalProperties": false
+      },
+      "Status": {
+        "type": "object",
+        "required": ["firmware", "preset_name", "channels"],
+        "properties": {
+          "firmware": {"type": "string", "enum": ["DSP408 V0104", "FIR408 V0113P"]},
+          "preset_name": {"type": "string", "maxLength": 14, "pattern": "^[ -~]*$"},
+          "channels": {
+            "type": "array",
+            "items": {"$ref": "#/components/schemas/ChannelStatus"},
+            "minItems": 12,
+            "maxItems": 12
+          }
+        },
+        "additionalProperties": false
+      },
+      "SettingsStatus": {
+        "type": "object",
+        "required": ["firmware", "preset_name", "channels"],
+        "properties": {
+          "firmware": {"type": "string", "enum": ["DSP408 V0104", "FIR408 V0113P"]},
+          "preset_name": {"type": "string", "maxLength": 14, "pattern": "^[ -~]*$"},
+          "channels": {
+            "type": "array",
+            "items": {"$ref": "#/components/schemas/ChannelSettings", "unevaluatedProperties": false},
+            "minItems": 12,
+            "maxItems": 12
+          }
+        },
+        "additionalProperties": false
+      },
+      "CachedStatus": {
+        "type": "object",
+        "required": ["state", "recorded_at", "status"],
+        "properties": {
+          "settings_version": {"$ref": "#/components/schemas/SettingsVersion"},
+          "state": {"type": "string", "enum": ["syncing", "ready", "offline"]},
+          "recorded_at": {"type": ["string", "null"], "format": "date-time"},
+          "status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SettingsStatus",
+                "properties": {"firmware": {"const": "FIR408 V0113P"}}
+              },
+              {"type": "null"}
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "ChannelSettings": {
+        "type": "object",
+        "required": ["id", "name", "gain_db", "delay_ms", "phase", "muted"],
+        "properties": {
+          "id": {"$ref": "#/components/schemas/ChannelId"},
+          "name": {"type": "string", "maxLength": 8, "pattern": "^[ -~]*$"},
+          "gain_db": {"type": "number", "minimum": -60, "maximum": 12},
+          "delay_ms": {"type": "number", "minimum": 0, "maximum": 680, "description": "Milliseconds rounded up to six decimal places so submitting the value preserves the DSP selector."},
+          "phase": {"type": "string", "enum": ["normal", "inverted"]},
+          "muted": {"type": ["boolean", "null"], "description": "Current mute state for every channel. Older saved snapshots may contain null for an unknown state."}
+        }
+      },
+      "ChannelStatus": {
+        "$ref": "#/components/schemas/ChannelSettings",
+        "required": ["level_db", "limiter_active", "clip"],
+        "properties": {
+          "level_db": {"title": "Level in dB", "type": ["number", "null"]},
+          "editor_level_db": {"type": ["number", "null"], "description": "Firmware editor amplitude scale in dB. Null for an invalid slot."},
+          "limiter_active": {"type": ["boolean", "null"], "description": "Output limiter activity. Classic V0104 and V0104P report the raw limiter bit. The persistent FIR408 service applies the synchronized limiter settings. Null for inputs."},
+          "clip": {"$ref": "#/components/schemas/MeterClip"},
+          "output_dynamics": {"$ref": "#/components/schemas/ClassicOutputDynamics"}
+        },
+        "unevaluatedProperties": false
+      },
+      "Meters": {
+        "type": "object",
+        "required": ["firmware", "channels"],
+        "properties": {
+          "firmware": {"type": "string", "enum": ["4x4MINI V010", "4x4MINIPRO V010", "DSP204 V0104", "DSP204 V0104P", "DSP206 V0104", "DSP206 V0104P", "DSP408 V0104", "DSP408 V0104P", "FIR408 V0113P", "FIR408 V0115P"]},
+          "input_signal": {"type": ["boolean", "null"], "description": "The shared Mini input signal indicator, or null for an invalid indicator byte."},
+          "input_clip": {"type": ["boolean", "null"], "description": "The shared Mini input CLIP indicator, or null for an invalid indicator byte."},
+          "channels": {
+            "type": "array",
+            "items": {"$ref": "#/components/schemas/MeterChannel"}
+          }
+        },
+        "oneOf": [
+          {
+            "required": ["input_signal", "input_clip"],
+            "properties": {
+              "firmware": {"enum": ["4x4MINI V010", "4x4MINIPRO V010"]},
+              "channels": {
+                "minItems": 8,
+                "maxItems": 8,
+                "prefixItems": [
+                  {"properties": {"id": {"const": "InA"}}},
+                  {"properties": {"id": {"const": "InB"}}},
+                  {"properties": {"id": {"const": "InC"}}},
+                  {"properties": {"id": {"const": "InD"}}},
+                  {"properties": {"id": {"const": "Out1"}}},
+                  {"properties": {"id": {"const": "Out2"}}},
+                  {"properties": {"id": {"const": "Out3"}}},
+                  {"properties": {"id": {"const": "Out4"}}}
+                ]
+              }
+            }
+          },
+          {
+            "properties": {
+              "firmware": {"enum": ["DSP204 V0104", "DSP204 V0104P"]},
+              "channels": {
+                "minItems": 6,
+                "maxItems": 6,
+                "prefixItems": [
+                  {"properties": {"id": {"const": "InA"}}},
+                  {"properties": {"id": {"const": "InB"}}},
+                  {"properties": {"id": {"const": "Out1"}}},
+                  {"properties": {"id": {"const": "Out2"}}},
+                  {"properties": {"id": {"const": "Out3"}}},
+                  {"properties": {"id": {"const": "Out4"}}}
+                ]
+              }
+            }
+          },
+          {
+            "properties": {
+              "firmware": {"enum": ["DSP206 V0104", "DSP206 V0104P"]},
+              "channels": {
+                "minItems": 8,
+                "maxItems": 8,
+                "prefixItems": [
+                  {"properties": {"id": {"const": "InA"}}},
+                  {"properties": {"id": {"const": "InB"}}},
+                  {"properties": {"id": {"const": "Out1"}}},
+                  {"properties": {"id": {"const": "Out2"}}},
+                  {"properties": {"id": {"const": "Out3"}}},
+                  {"properties": {"id": {"const": "Out4"}}},
+                  {"properties": {"id": {"const": "Out5"}}},
+                  {"properties": {"id": {"const": "Out6"}}}
+                ]
+              }
+            }
+          },
+          {"properties": {"firmware": {"enum": ["DSP408 V0104", "DSP408 V0104P", "FIR408 V0113P", "FIR408 V0115P"]}, "channels": {"minItems": 12, "maxItems": 12}}}
+        ],
+        "additionalProperties": false
+      },
+      "MeterChannel": {
+        "type": "object",
+        "required": ["id", "level_db", "limiter_active", "clip"],
+        "properties": {
+          "id": {"$ref": "#/components/schemas/ChannelId"},
+          "level_db": {"title": "Level in dB", "type": ["number", "null"], "description": "Null when the level is unavailable."},
+          "editor_level_db": {"type": ["number", "null"], "description": "Firmware editor amplitude scale in dB. Null for an invalid slot."},
+          "limiter_active": {"type": ["boolean", "null"], "description": "Output limiter activity. Classic V0104 and V0104P report the raw limiter bit. The persistent FIR408 service applies the synchronized limiter settings. Null for inputs and Mini channels."},
+          "clip": {"$ref": "#/components/schemas/MeterClip"},
+          "output_dynamics": {"$ref": "#/components/schemas/ClassicOutputDynamics"}
+        },
+        "additionalProperties": false
+      },
+      "ClassicOutputDynamics": {
+        "type": "object",
+        "description": "Output LIMIT states for classic V0104/V0104P and Mini models. The Mini overview follows the editor's gated compressor indicator and has no independent limiter state.",
+        "required": ["compressor_active", "compressor_indicator", "limiter_indicator", "overview_indicator"],
+        "properties": {
+          "compressor_active": {"type": "boolean", "description": "Raw compressor bit."},
+          "compressor_indicator": {"type": ["boolean", "null"], "description": "Active compressor bit gated by a nonzero compression ratio. Null if the active bit needs unavailable settings."},
+          "limiter_indicator": {"type": ["boolean", "null"], "description": "Active limiter bit gated by a raw limiter threshold other than 220. Null if the active bit needs unavailable settings."},
+          "overview_indicator": {"type": ["boolean", "null"], "description": "Displayed LIMIT state. Classic models combine the two gated indicators. The Mini models use the gated compressor indicator alone."}
+        },
+        "additionalProperties": false
+      },
+      "MeterClip": {
+        "type": ["boolean", "null"],
+        "description": "CLIP state on a physical channel. False means silence or a reading below the CLIP range. True means a reading known to be at or above the CLIP threshold. Null means the reading is ambiguous, the amplitude is invalid, or the firmware reports CLIP only for the inputs as a group. Output LIMIT activity remains independent."
+      },
+      "TextResult": {
+        "type": "object",
+        "required": ["text"],
+        "properties": {
+          "text": {"type": "string", "description": "Device output as text with a trailing newline."}
+        },
+        "additionalProperties": false
+      },
+      "FirCoefficients": {
+        "type": "object",
+        "required": ["channel", "coefficients"],
+        "properties": {
+          "channel": {"type": "string", "enum": ["InA", "InB", "Out8"]},
+          "coefficients": {"type": "array", "items": {"type": "number"}, "minItems": 512, "maxItems": 512}
+        },
+        "additionalProperties": false
+      },
+      "FirBackup": {
+        "type": "object",
+        "required": ["firmware", "channel", "name", "coefficients"],
+        "properties": {
+          "firmware": {"type": "string", "const": "FIR408 V0113P"},
+          "channel": {"type": "string", "enum": ["InA", "InB", "Out8"]},
+          "name": {"type": "string", "maxLength": 8},
+          "coefficients": {"type": "array", "items": {"type": "number"}, "minItems": 512, "maxItems": 512}
+        },
+        "additionalProperties": false
+      },
+      "FirFileName": {
+        "type": "object",
+        "required": ["firmware", "channel", "name"],
+        "properties": {
+          "firmware": {"type": "string", "minLength": 1},
+          "channel": {"$ref": "#/components/schemas/ChannelId"},
+          "name": {"type": "string", "maxLength": 8}
+        },
+        "additionalProperties": false
+      },
+      "FirWindow": {
+        "type": "object",
+        "required": ["channel", "window", "first_tap", "coefficients"],
+        "properties": {
+          "channel": {"type": "string", "enum": ["InA"]},
+          "window": {"type": "integer", "minimum": 0, "maximum": 39},
+          "first_tap": {"type": "integer", "minimum": 0, "maximum": 507, "multipleOf": 13},
+          "coefficients": {
+            "oneOf": [
+              {"type": "array", "items": {"type": "number"}, "minItems": 13, "maxItems": 13},
+              {"type": "array", "items": {"type": "number"}, "minItems": 5, "maxItems": 5}
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "DspFrame": {
+        "type": "object",
+        "required": ["cmd", "len", "payload_hex", "raw_hex"],
+        "properties": {
+          "cmd": {"type": "string", "pattern": "^0x[0-9A-F]{2}$"},
+          "len": {"type": "integer", "minimum": 0},
+          "payload_hex": {"type": "string", "pattern": "^(?:[0-9A-F]{2})*$"},
+          "raw_hex": {"type": "string", "pattern": "^(?:[0-9A-F]{2})*$"}
+        },
+        "additionalProperties": false
+      },
+      "Dump": {
+        "type": "object",
+        "required": ["ok", "handshake", "blocks", "summary"],
+        "properties": {
+          "ok": {"type": "boolean", "const": true},
+          "handshake": {
+            "type": "object",
+            "required": ["init", "device", "system"],
+            "properties": {
+              "init": {"$ref": "#/components/schemas/DspFrame"},
+              "device": {"$ref": "#/components/schemas/DspFrame"},
+              "system": {"$ref": "#/components/schemas/DspFrame"}
+            },
+            "additionalProperties": false
+          },
+          "blocks": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["block", "read_block_index", "cmd", "len", "payload_hex", "raw_hex"],
+              "properties": {
+                "block": {"type": "string", "pattern": "^0x[0-9A-F]{2}$"},
+                "read_block_index": {"type": "integer", "minimum": 0, "maximum": 31},
+                "cmd": {"type": "string", "pattern": "^0x[0-9A-F]{2}$"},
+                "len": {"type": "integer", "minimum": 0},
+                "payload_hex": {"type": "string", "pattern": "^(?:[0-9A-F]{2})*$"},
+                "raw_hex": {"type": "string", "pattern": "^(?:[0-9A-F]{2})*$"}
+              },
+              "additionalProperties": false
+            }
+          },
+          "summary": {
+            "type": "object",
+            "required": ["blocks_total"],
+            "properties": {"blocks_total": {"type": "integer"}},
+            "additionalProperties": false
+          }
+        },
+        "oneOf": [
+          {
+            "properties": {
+              "blocks": {"minItems": 15, "maxItems": 15},
+              "summary": {"properties": {"blocks_total": {"const": 15}}}
+            }
+          },
+          {
+            "properties": {
+              "blocks": {"minItems": 19, "maxItems": 19},
+              "summary": {"properties": {"blocks_total": {"const": 19}}}
+            }
+          },
+          {
+            "properties": {
+              "blocks": {"minItems": 29, "maxItems": 29},
+              "summary": {"properties": {"blocks_total": {"const": 29}}}
+            }
+          },
+          {
+            "properties": {
+              "blocks": {"minItems": 32, "maxItems": 32},
+              "summary": {"properties": {"blocks_total": {"const": 32}}}
+            }
+          }
+        ],
+        "additionalProperties": false
+      },
+      "WriteResult": {
+        "type": "object",
+        "required": ["ok"],
+        "properties": {"ok": {"type": "boolean", "const": true}},
+        "additionalProperties": false
+      },
+      "ChannelWriteResult": {
+        "oneOf": [
+          {"$ref": "#/components/schemas/WriteResult"},
+          {
+            "type": "object",
+            "required": ["ok", "readback"],
+            "properties": {
+              "ok": {"type": "boolean", "const": true},
+              "readback": {
+                "type": "object",
+                "required": ["id"],
+                "minProperties": 2,
+                "maxProperties": 2,
+                "properties": {
+                  "id": {"$ref": "#/components/schemas/ChannelId"},
+                  "gain_db": {"$ref": "#/components/schemas/ChannelSettings/properties/gain_db"},
+                  "muted": {"type": "boolean"},
+                  "delay_ms": {"$ref": "#/components/schemas/ChannelSettings/properties/delay_ms"},
+                  "phase": {"$ref": "#/components/schemas/ChannelSettings/properties/phase"},
+                  "name": {"$ref": "#/components/schemas/ChannelSettings/properties/name"}
+                },
+                "additionalProperties": false
+              }
+            },
+            "additionalProperties": false
+          }
+        ]
+      },
+      "ApiError": {
+        "type": "object",
+        "required": ["ok", "error"],
+        "properties": {"ok": {"type": "boolean", "const": false}, "error": {"type": "string"}},
+        "additionalProperties": false
+      },
+      "RoutingMatrix": {
+        "type": "object",
+        "properties": {
+          "settings_version": {"$ref": "#/components/schemas/SettingsVersion"},
+          "firmware": {"type": "string", "enum": ["DSP408 V0104", "FIR408 V0113P"]},
+          "outputs": {
+            "type": "array",
+            "items": {"$ref": "#/components/schemas/RoutingOutput"},
+            "minItems": 8,
+            "maxItems": 8,
+            "description": "Outputs Out1 through Out8 in channel order."
+          }
+        },
+        "required": ["firmware", "outputs"],
+        "additionalProperties": false
+      },
+      "RoutingOutput": {
+        "type": "object",
+        "properties": {
+          "channel": {"type": "string", "enum": ["Out1", "Out2", "Out3", "Out4", "Out5", "Out6", "Out7", "Out8"]},
+          "inputs": {
+            "type": "array",
+            "items": {"$ref": "#/components/schemas/RoutingCrosspoint"},
+            "minItems": 4,
+            "maxItems": 4,
+            "description": "Inputs InA through InD in channel order."
+          }
+        },
+        "required": ["channel", "inputs"],
+        "additionalProperties": false
+      },
+      "RoutingCrosspoint": {
+        "type": "object",
+        "properties": {
+          "channel": {"type": "string", "enum": ["InA", "InB", "InC", "InD"]},
+          "enabled": {"type": "boolean"},
+          "gain_db": {
+            "type": "number",
+            "minimum": -60,
+            "maximum": 0,
+            "description": "Stored matrix gain in dB. The value is included even when the route is inactive."
+          }
+        },
+        "required": ["channel", "enabled", "gain_db"],
+        "additionalProperties": false
+      },
+      "PeqBands": {
+        "type": "object",
+        "properties": {
+          "settings_version": {"$ref": "#/components/schemas/SettingsVersion"},
+          "firmware": {"type": "string", "const": "FIR408 V0113P"},
+          "channel": {"$ref": "#/components/schemas/ChannelId"},
+          "bands": {
+            "type": "array",
+            "items": {"$ref": "#/components/schemas/PeqBand"},
+            "minItems": 8,
+            "maxItems": 9,
+            "description": "Bands in ascending order, starting at 1."
+          }
+        },
+        "required": ["firmware", "channel", "bands"],
+        "additionalProperties": false,
+        "if": {"properties": {"channel": {"type": "string", "enum": ["InA", "InB", "InC", "InD"]}}},
+        "then": {"properties": {"bands": {"maxItems": 8}}},
+        "else": {"properties": {"bands": {"minItems": 9}}}
+      },
+      "PeqBand": {
+        "type": "object",
+        "properties": {
+          "band": {"type": "integer", "minimum": 1, "maximum": 9},
+          "frequency_hz": {"type": "number", "minimum": 19.686266, "maximum": 20160},
+          "q": {"type": "number", "minimum": 0.4, "maximum": 128, "description": "Estimated from the FIR408 wire selector. The device editor may display a slightly different value."},
+          "gain_db": {"type": "number", "minimum": -12, "maximum": 12},
+          "type": {
+            "type": "string",
+            "enum": ["peak", "low-shelf", "high-shelf", "lp6", "lp12", "hp6", "hp12", "allpass1", "allpass2"]
+          },
+          "bypass": {"type": "boolean"}
+        },
+        "required": ["band", "frequency_hz", "q", "gain_db", "type", "bypass"],
+        "additionalProperties": false
+      },
+      "GateSettings": {
+        "type": "object",
+        "properties": {
+          "firmware": {"type": "string", "const": "FIR408 V0113P"},
+          "settings_version": {"$ref": "#/components/schemas/SettingsVersion"},
+          "inputs": {
+            "type": "array",
+            "minItems": 4,
+            "maxItems": 4,
+            "description": "Inputs InA through InD in channel order. Saved release and hold times can be below the write minimum of 10 ms.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "channel": {"type": "string", "enum": ["InA", "InB", "InC", "InD"]},
+                "threshold_db": {"type": "number", "minimum": -90, "maximum": 0, "multipleOf": 0.5},
+                "attack_ms": {"type": "integer", "minimum": 1, "maximum": 999},
+                "release_ms": {"type": "integer", "minimum": 1, "maximum": 3000},
+                "hold_ms": {"type": "integer", "minimum": 1, "maximum": 999}
+              },
+              "required": ["channel", "threshold_db", "attack_ms", "release_ms", "hold_ms"],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": ["firmware", "inputs"],
+        "additionalProperties": false
+      },
+      "InputCompressorSettings": {
+        "type": "object",
+        "properties": {
+          "firmware": {"type": "string", "const": "FIR408 V0113P"},
+          "settings_version": {"$ref": "#/components/schemas/SettingsVersion"},
+          "inputs": {
+            "type": "array",
+            "minItems": 4,
+            "maxItems": 4,
+            "description": "Inputs InA through InD in channel order.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "channel": {"type": "string", "enum": ["InA", "InB", "InC", "InD"]},
+                "threshold_db": {"type": "number", "minimum": -90, "maximum": 20, "multipleOf": 0.5},
+                "ratio": {"type": "integer", "minimum": 0, "maximum": 65535, "description": "Raw 16-bit ratio index. Indices 0 through 15 can be edited."},
+                "attack_ms": {"type": "integer", "minimum": 1, "maximum": 999},
+                "release_ms": {"type": "integer", "minimum": 10, "maximum": 3000},
+                "knee_db": {"type": "integer", "minimum": 0, "maximum": 65535, "description": "Raw 16-bit knee in dB. Values 0 through 12 can be edited."},
+                "frequency_hz": {"type": "number", "minimum": 19.686266, "maximum": 20160},
+                "type": {"type": "integer", "minimum": 0, "maximum": 9, "description": "Compressor type index."}
+              },
+              "required": ["channel", "threshold_db", "ratio", "attack_ms", "release_ms", "knee_db", "frequency_hz", "type"],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": ["firmware", "inputs"],
+        "additionalProperties": false
+      },
+      "LimiterSettings": {
+        "type": "object",
+        "properties": {
+          "firmware": {"type": "string", "const": "FIR408 V0113P"},
+          "settings_version": {"$ref": "#/components/schemas/SettingsVersion"},
+          "outputs": {
+            "type": "array",
+            "minItems": 8,
+            "maxItems": 8,
+            "description": "Outputs Out1 through Out8 in channel order.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "channel": {"type": "string", "pattern": "^Out[1-8]$"},
+                "threshold_db": {"type": "number", "minimum": -90, "maximum": 20, "multipleOf": 0.5},
+                "ratio": {"type": "integer", "minimum": 0, "maximum": 65535, "description": "Raw 16-bit ratio index. Indices 0 through 15 can be edited."},
+                "attack_ms": {"type": "integer", "minimum": 1, "maximum": 999},
+                "release_ms": {"type": "integer", "minimum": 10, "maximum": 3000},
+                "knee_db": {"type": "integer", "minimum": 0, "maximum": 65535, "description": "Raw 16-bit knee in dB. Values 0 through 12 can be edited."}
+              },
+              "required": ["channel", "threshold_db", "ratio", "attack_ms", "release_ms", "knee_db"],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": ["firmware", "outputs"],
+        "additionalProperties": false
+      },
+      "Crossovers": {
+        "type": "object",
+        "properties": {
+          "settings_version": {"$ref": "#/components/schemas/SettingsVersion"},
+          "firmware": {"type": "string", "enum": ["DSP408 V0104", "FIR408 V0113P"]},
+          "inputs": {
+            "type": "array",
+            "minItems": 4,
+            "maxItems": 4,
+            "description": "DSP408 V0104 inputs InA through InD, in channel order.",
+            "items": {
+              "type": "object",
+              "properties": {
+                "channel": {"type": "string", "pattern": "^In[A-D]$"},
+                "hp": {"$ref": "#/components/schemas/CrossoverFilter"},
+                "lp": {"$ref": "#/components/schemas/CrossoverFilter"}
+              },
+              "required": ["channel", "hp", "lp"],
+              "additionalProperties": false
+            }
+          },
+          "outputs": {
+            "type": "array",
+            "minItems": 8,
+            "maxItems": 8,
+            "description": "Outputs Out1 through Out8 in channel order.",
+            "items": {"$ref": "#/components/schemas/CrossoverOutput"}
+          }
+        },
+        "required": ["firmware", "outputs"],
+        "if": {"properties": {"firmware": {"const": "DSP408 V0104"}}},
+        "then": {"required": ["inputs"], "properties": {"settings_version": false}},
+        "else": {"properties": {"inputs": false}},
+        "additionalProperties": false
+      },
+      "CrossoverOutput": {
+        "type": "object",
+        "properties": {
+          "channel": {"$ref": "#/components/schemas/OutputChannelId"},
+          "hp": {"$ref": "#/components/schemas/CrossoverFilter"},
+          "lp": {"$ref": "#/components/schemas/CrossoverFilter"}
+        },
+        "required": ["channel", "hp", "lp"],
+        "additionalProperties": false
+      },
+      "CrossoverWriteResult": {
+        "oneOf": [
+          {"$ref": "#/components/schemas/WriteResult"},
+          {
+            "type": "object",
+            "properties": {
+              "ok": {"type": "boolean", "const": true},
+              "readback": {"$ref": "#/components/schemas/CrossoverOutput"}
+            },
+            "required": ["ok", "readback"],
+            "additionalProperties": false
+          }
+        ]
+      },
+      "CrossoverFilter": {
+        "type": "object",
+        "properties": {
+          "frequency_hz": {"type": "number", "minimum": 19.686266, "maximum": 20160},
+          "mode": {
+            "type": "string",
+            "enum": ["bypass", "bw6", "bs6", "bw12", "bs12", "lr12", "bw18", "bs18", "bw24", "bs24", "lr24",
+                     "bw30", "bs30", "bw36", "bs36", "lr36", "bw42", "bs42", "bw48", "bs48", "lr48"]
+          }
+        },
+        "required": ["frequency_hz", "mode"],
+        "additionalProperties": false
+      },
+      "FirMode": {
+        "type": "object",
+        "properties": {
+          "settings_version": {"$ref": "#/components/schemas/SettingsVersion"},
+          "firmware": {"type": "string", "const": "FIR408 V0113P"},
+          "channel": {"$ref": "#/components/schemas/OutputChannelId"},
+          "mode": {"type": "string", "enum": ["iir", "fir"]}
+        },
+        "required": ["firmware", "channel", "mode"],
+        "additionalProperties": false
+      },
+      "ActivePresetSlot": {
+        "type": "object",
+        "properties": {
+          "firmware": {"type": "string", "enum": ["DSP408 V0104", "FIR408 V0113P"]},
+          "slot": {"type": "string", "pattern": "^(F00|U0[1-9]|U1[0-9]|U20)$"}
+        },
+        "required": ["firmware", "slot"],
+        "if": {"properties": {"slot": {"const": "U20"}}},
+        "then": {"properties": {"firmware": {"const": "DSP408 V0104"}}},
+        "additionalProperties": false
+      },
+      "PresetDirectory": {
+        "type": "object",
+        "properties": {
+          "firmware": {"type": "string", "enum": ["DSP408 V0104", "FIR408 V0113P"]},
+          "active_name": {"type": "string", "maxLength": 14, "pattern": "^[ -~]*$"},
+          "slots": {
+            "type": "array",
+            "items": {"$ref": "#/components/schemas/PresetSlot"},
+            "minItems": 19,
+            "maxItems": 20,
+            "description": "User preset slots in order. DSP408 V0104 has 20 slots. FIR408 V0113P has 19."
+          }
+        },
+        "required": ["firmware", "active_name", "slots"],
+        "if": {"properties": {"firmware": {"const": "DSP408 V0104"}}},
+        "then": {"properties": {"slots": {"minItems": 20, "items": {"required": ["available"]}}}},
+        "else": {
+          "properties": {
+            "slots": {
+              "maxItems": 19,
+              "items": {"properties": {"available": false, "slot": {"pattern": "^(U0[1-9]|U1[0-9])$"}}}
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "PresetSlot": {
+        "type": "object",
+        "properties": {
+          "slot": {"type": "string", "pattern": "^(U0[1-9]|U1[0-9]|U20)$"},
+          "name": {"type": "string", "maxLength": 14, "pattern": "^[ -~]*$"},
+          "available": {"type": "boolean", "description": "DSP408 V0104 reports a stored slot with flag FF."}
+        },
+        "required": ["slot", "name"],
+        "additionalProperties": false
+      },
+      "PresetSlotName": {
+        "type": "object",
+        "properties": {
+          "firmware": {"type": "string", "enum": ["DSP408 V0104", "FIR408 V0113P"]},
+          "slot": {"type": "string", "pattern": "^(active|U0[1-9]|U1[0-9]|U20)$"},
+          "name": {"type": "string", "maxLength": 14, "pattern": "^[ -~]*$"}
+        },
+        "required": ["firmware", "slot", "name"],
+        "if": {"properties": {"slot": {"const": "U20"}}},
+        "then": {"properties": {"firmware": {"const": "DSP408 V0104"}}},
+        "additionalProperties": false
+      }
+    }
+  }
+}

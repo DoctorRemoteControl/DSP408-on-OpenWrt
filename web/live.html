@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#07110a">
+  <title data-i18n>DSP408 · Live Meters</title>
+  <link rel="stylesheet" href="./style.css">
+  <script type="module" src="./live.js"></script>
+</head>
+<body>
+  <header class="masthead">
+    <div class="shell header-layout">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <div class="brand-copy">
+          <h1>DSP408 <span class="preview" data-i18n>Live meters</span></h1>
+          <p id="firmware" class="firmware">Firmware —</p>
+        </div>
+      </div>
+      <dl class="preset">
+        <dt data-i18n>Last reading</dt>
+        <dd><time id="last-reading">—</time></dd>
+      </dl>
+      <p id="meter-feedback" class="connection" data-state="loading" role="status" data-i18n>Loading saved meter reading …</p>
+      <select id="ui-language" class="language-picker" aria-label="Language / Sprache">
+        <option value="en" lang="en">English</option>
+        <option value="de" lang="de">Deutsch</option>
+      </select>
+    </div>
+  </header>
+
+  <main class="shell">
+    <noscript><p lang="en">Enable JavaScript to view the meters.</p><p lang="de">Für die Pegelanzeige bitte JavaScript aktivieren.</p></noscript>
+    <div class="manual-level-bar"><div id="level-leds" class="level-leds" role="group" data-i18n-aria aria-label="Channel levels"></div></div>
+    <div class="channel-picker">
+      <button id="read-meters" type="button" disabled data-i18n>Read levels once</button>
+    </div>
+    <p id="input-indicators" hidden>
+      <span data-i18n>Input signal</span> <strong id="input-signal">—</strong>
+      <span aria-hidden="true">·</span>
+      <span data-i18n>Input CLIP</span> <strong id="input-clip">—</strong>
+    </p>
+    <div id="view-overview" class="view">
+      <section aria-labelledby="inputs-title">
+        <h2 id="inputs-title" data-i18n>Inputs</h2>
+        <div class="channels" id="inputs"></div>
+      </section>
+      <section aria-labelledby="outputs-title" class="outputs">
+        <h2 id="outputs-title" data-i18n>Outputs</h2>
+        <div class="channels" id="outputs"></div>
+      </section>
+    </div>
+  </main>
+
+  <template id="channel-template">
+    <article class="channel">
+      <header class="channel-heading">
+        <h3 class="channel-name"></h3>
+      </header>
+      <div class="meter-heading">
+        <span class="meter-label" data-i18n>Level</span>
+        <span class="indicators" hidden>
+          <span class="indicator clip" hidden></span>
+          <span class="indicator limiter" hidden></span>
+        </span>
+        <span class="level">— dB</span>
+      </div>
+      <div class="meter" aria-hidden="true"><div class="meter-fill"></div></div>
+      <div class="meter-scale" aria-hidden="true"><span>−60</span><span>−30</span><span>0</span><span>+40</span></div>
+    </article>
+  </template>
+</body>
+</html>

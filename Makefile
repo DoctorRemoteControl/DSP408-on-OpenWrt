@@ -1,0 +1,60 @@
+BUILD_DIR ?= build
+USB ?= 0
+CFLAGS ?= -Os -std=c11 -Wall -Wextra -Wpedantic
+C50_HOST ?= archer-c50
+C50_BINARY ?= build/openwrt/dsp408-info
+SOURCES := dsp408-info.c dsp408-protocol.c dsp408-state.c dsp408-presets.c dsp408-filters.c dsp408-fir-import.c dsp408-dynamics.c dsp408-web.c dsp408-meterd.c dsp408-broker.c dsp408-local.c dsp408-cache.c dsp408-startup.c
+OBJECTS := $(SOURCES:%.c=$(BUILD_DIR)/%.o)
+USB_BUILD_DIR := $(BUILD_DIR)/usb
+USB_OBJECTS := $(SOURCES:%.c=$(USB_BUILD_DIR)/%.o)
+
+.PHONY: all usb-info test test-c50 web-preview
+ifeq ($(USB),1)
+all: $(USB_BUILD_DIR)/dsp408-info
+else
+all: $(BUILD_DIR)/dsp408-info
+endif
+
+usb-info: $(BUILD_DIR)/dsp408-usb-info
+
+$(BUILD_DIR)/dsp408-usb-info: dsp408-usb-info.c | $(BUILD_DIR)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $< $(LDLIBS)
+
+$(BUILD_DIR)/dsp408-info: $(OBJECTS)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS) -lm
+
+$(USB_BUILD_DIR)/dsp408-info: $(USB_OBJECTS)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS) -lm
+
+$(USB_BUILD_DIR)/test-dsp408-hidraw: $(USB_OBJECTS) tests/hidraw_fixture.c
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -Wl,--wrap=open,--wrap=ioctl -o $@ $^ $(LDLIBS) -lm
+
+$(BUILD_DIR)/%.o: %.c dsp408.h dsp408-cache.h dsp408-broker.h | $(BUILD_DIR)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -c -o $@ $<
+
+$(USB_BUILD_DIR)/%.o: %.c dsp408.h dsp408-cache.h dsp408-broker.h | $(USB_BUILD_DIR)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -DDSP408_ENABLE_USB -c -o $@ $<
+
+$(foreach dir,$(BUILD_DIR) $(USB_BUILD_DIR),$(addprefix $(dir)/,dsp408-meterd.o dsp408-broker.o dsp408-local.o dsp408-web.o)): dsp408-daemon.h
+$(foreach dir,$(BUILD_DIR) $(USB_BUILD_DIR),$(addprefix $(dir)/,dsp408-broker.o dsp408-startup.o)): dsp408-startup.h
+
+$(BUILD_DIR) $(USB_BUILD_DIR):
+	mkdir -p $@
+
+test: $(BUILD_DIR)/dsp408-info $(USB_BUILD_DIR)/dsp408-info $(USB_BUILD_DIR)/test-dsp408-hidraw
+	CC="$(CC)" python3 tests/test_usb_info.py -v
+	DSP408_TEST_RUNNER='./$(BUILD_DIR)/dsp408-info' DSP408_USB_TEST_RUNNER='./$(USB_BUILD_DIR)/test-dsp408-hidraw' python3 tests/test_usb_transport.py -v
+	DSP408_TEST_RUNNER='./$(BUILD_DIR)/dsp408-info' python3 tests/test_info.py -v
+	DSP408_TEST_RUNNER='./$(BUILD_DIR)/dsp408-info' python3 tests/test_web.py -v
+	DSP408_TEST_RUNNER='./$(BUILD_DIR)/dsp408-info' python3 tests/test_meter_service.py -v
+	DSP408_TEST_RUNNER='./$(BUILD_DIR)/dsp408-info' python3 tests/test_dsp_cache.py -v
+	node --experimental-default-type=module --test tests/test_crossover_forms.mjs
+	python3 tests/test_ui_contract.py -v
+	node --experimental-default-type=module --test tests/test_settings_language.mjs tests/test_wlan_language.mjs tests/test_i18n.mjs tests/test_eq_curve.mjs tests/test_level_leds.mjs tests/test_meter_indicators.mjs tests/test_workspace_fullscreen.mjs
+	python3 tests/test_update_c50.py -v
+
+test-c50:
+	python3 tests/run_c50.py --router="$(C50_HOST)" --binary="$(C50_BINARY)"
+
+web-preview:
+	python3 tests/run_web_preview.py --router="$(C50_HOST)" --binary="$(C50_BINARY)"

@@ -1,0 +1,91 @@
+# Use a DSP over USB on Linux
+
+[Project overview](../README.md) · [USB API reference](reference.md#usb-http-mode)
+
+Run these commands from the root of the repository on a Linux host.
+The C50 update package contains the Ethernet build. Build the USB binary
+separately with `make USB=1`.
+
+## Identify the USB device
+
+To identify a directly attached DSP with USB ID `0168:0821`, build and run
+the native USB utility on the Linux host.
+
+```sh
+make usb-info
+./build/dsp408-usb-info
+```
+
+The utility lists the Linux HID device node, the current user's read and
+write access, and the HID report descriptor. It reads kernel metadata
+without opening the device node or sending DSP commands. It shows the name
+reported by Linux.
+
+## Read a DSP over USB
+
+On a Linux or OpenWrt system with a USB host port and Linux hidraw support,
+build the USB variant of `dsp408-info`. Use the device node reported by the
+discovery utility and an account with read and write access to that node.
+Replace `/dev/hidraw6` in the examples with your device node. The read
+commands send HID requests and receive DSP replies.
+
+```sh
+make USB=1
+./build/usb/dsp408-info --usb-device /dev/hidraw6
+./build/usb/dsp408-info --dump --usb-device /dev/hidraw6 > before.json
+./build/usb/dsp408-info --meters-json --usb-device /dev/hidraw6
+```
+
+The CLI verifies the selected USB interface's ID and 64-byte report
+descriptor. Identification prints the DSP's firmware string. FIR408 V0113P
+and DSP408 V0104 support USB reads for configuration dumps, channel settings,
+routing, crossovers and meters. A configuration dump reads 32 blocks on
+FIR408 V0113P and 29 on DSP408 V0104.
+
+DSP204 and DSP206 with V0104 support USB identification, configuration
+dumps and [meter reads](classic-v0104-meters.md) for their physical channels.
+DSP204, DSP206 and DSP408 with V0104P support identification and meter reads.
+
+The exact Mini firmware identities `4x4MINI V010` and
+`4x4MINIPRO V010` support identification and read-only metering.
+Use `--meters` or `--meters-json` to read all eight channels, and
+`--clip` to read the shared input CLIP state. For the level and indicator
+fields, see the [Mini metering reference](mini-usb-meters.md).
+
+## Serve the USB read API
+
+Use the USB binary as a CGI with the local HID path and a lock file. The
+following runs a CGI request directly from a shell. Use a private runtime
+directory writable by the account running the CGI.
+
+```sh
+runtime=$(mktemp -d)
+REQUEST_METHOD=GET PATH_INFO=/v1/status QUERY_STRING= \
+  ./build/usb/dsp408-info --cgi --usb-device /dev/hidraw6 '' "$runtime/dsp.lock"
+```
+
+The `/v1` index lists the USB reads. For persistent live meters, run the
+optional meter process and pass its socket as the last CGI argument.
+Both commands use the same HID device and lock file.
+
+```sh
+./build/usb/dsp408-info --meterd --usb-device /dev/hidraw6 \
+  "$runtime/dsp.lock" "$runtime/meter.sock"
+```
+
+In another shell, set `runtime` to the same directory and request
+`/v1/live-meters` through the CGI.
+
+```sh
+REQUEST_METHOD=GET PATH_INFO=/v1/live-meters QUERY_STRING= \
+  ./build/usb/dsp408-info --cgi --usb-device /dev/hidraw6 '' \
+  "$runtime/dsp.lock" "$runtime/meter.sock"
+```
+
+For Mini and Mini Pro, use `GET /v1/meters` for a snapshot,
+`GET /v1/clip` for the shared input CLIP state, or the meter-only daemon
+with `GET /v1/live-meters` for live samples. The Live Meters view
+shows the physical channels and the shared input indicators.
+
+See the [USB HTTP reference](reference.md#usb-http-mode) for the
+supported routes and the lock handoff.

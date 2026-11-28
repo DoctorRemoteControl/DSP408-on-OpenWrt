@@ -1,0 +1,643 @@
+#include "dsp408.h"
+
+#include <float.h>
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+#include <strings.h>
+
+static const char *const peq_types[] = {
+    "peak", "low-shelf", "high-shelf", "lp6", "lp12", "hp6", "hp12", "allpass1", "allpass2"
+};
+
+enum { FIR_BYPASS = 0 };
+static const unsigned fir_first_tap[CHANNEL_COUNT] = {
+    [IN_A] = 0, [IN_B] = 2048, [OUT_8] = 15360,
+};
+
+static const char *const fir_types[] = {
+    "bypass", "lowpass", "highpass", "bandpass", "external"
+};
+
+static const char *const fir_windows[] = {
+    "rect", "0x01", "0x02", "hamming", "blackman", "sine", "sinc", "nuttall", "kaiser",
+    "blackman-nuttall", "blackman-harris"
+};
+
+enum { FREQUENCY_REFERENCE_RAW = 170 };
+static const double frequency_reference_hz = 1000.0, frequency_step = 1.023373891996775;
+// Accept the rounded lower readback and the editor's displayed 20.16 kHz upper limit.
+static const double frequency_min_hz = 19.686266, frequency_max_hz = 20160.0;
+static const double peq_min_q = 0.4, peq_max_q = 128.0;
+
+static const double peq_q_step = 1.0596;
+
+static const char *const crossover_passes[] = { "HP", "LP" };
+static const char *const crossover_modes[] = {
+    "bypass", "bw6", "bs6", "bw12", "bs12", "lr12", "bw18", "bs18", "bw24", "bs24", "lr24",
+    "bw30", "bs30", "bw36", "bs36", "lr36", "bw42", "bs42", "bw48", "bs48", "lr48"
+};
+enum { CROSSOVER_MODE_COUNT = sizeof(crossover_modes) / sizeof(crossover_modes[0]), CROSSOVER_EDITOR_Q_MAX = 36 };
+
+double frequency_hz(unsigned raw)
+{
+    return frequency_reference_hz * pow(frequency_step, (double)raw - FREQUENCY_REFERENCE_RAW);
+}
+
+static unsigned peq_band_count(unsigned channel)
+{
+    return channel < OUT_1 ? PEQ_INPUT_BANDS : PEQ_OUTPUT_BANDS;
+}
+
+static const char *query_peq(struct session *session, unsigned channel, unsigned first_band,
+                             unsigned count, struct peq_band *bands)
+{
+    // Absolute byte offsets in DspLib-408-fir.json, across 50-byte block payloads.
+    unsigned base = channel < OUT_1 ? 80 + 138 * channel : 604 + 108 * (channel - OUT_1);
+    unsigned address = base + PEQ_RECORD_SIZE * first_band;
+    unsigned mask_address = 1436 + 2 * channel;
+    const uint8_t *data = session->response + HEADER_SIZE + 2;
+    uint8_t records[PEQ_OUTPUT_BANDS * PEQ_RECORD_SIZE];
+    const char *error = query_record(session, address, records, count * PEQ_RECORD_SIZE);
+    if (error != NULL)
+        return error;
+    error = query_block(session, (uint8_t)(mask_address / BLOCK_DATA_SIZE));
+    if (error != NULL)
+        return error;
+    // Both bytes are in one block. Output band 9 uses bit 0 of the high byte.
+    unsigned mask = read_u16(data + mask_address % BLOCK_DATA_SIZE);
+    for (unsigned i = 0; i < count; i++) {
+        const uint8_t *record = records + i * PEQ_RECORD_SIZE;
+        bands[i] = (struct peq_band) {
+            .gain = read_u16(record), .frequency = read_u16(record + 2),
+            .q = record[4], .type = record[5], .bypass = (mask & (1u << (first_band + i))) != 0
+        };
+        if (bands[i].gain > PEQ_GAIN_RAW_MAX || bands[i].frequency > FREQUENCY_RAW_MAX ||
+            bands[i].q > PEQ_Q_RAW_MAX || bands[i].type >= sizeof(peq_types) / sizeof(peq_types[0]))
+            return "invalid raw PEQ value";
+    }
+    return NULL;
+}
+
+static double peq_q(unsigned raw)
+{
+    // Invert the wire selector scale to estimate the displayed quality factor.
+    return fmax(peq_min_q, peq_max_q / pow(peq_q_step, PEQ_Q_RAW_MAX - raw));
+}
+
+static void print_peq(unsigned channel, unsigned band, const struct peq_band *state, const char *suffix)
+{
+    printf("%s PEQ%u Frequency %.2f Hz Q %.3f Gain %.1f dB Type %s Bypass %s%s\n",
+           channels[channel], band + 1, frequency_hz(state->frequency), peq_q(state->q),
+           state->gain / 10.0 + PEQ_GAIN_MIN,
+           peq_types[state->type], state->bypass ? "on" : "off", suffix);
+}
+
+static void print_peq_band_json(unsigned band, const struct peq_band *state)
+{
+    printf("%s{\"band\":%u,\"frequency_hz\":%.6f,\"q\":%.6f,\"gain_db\":%.1f,\"type\":\"%s\",\"bypass\":%s}",
+           band == 0 ? "" : ",", band + 1, frequency_hz(state->frequency), peq_q(state->q),
+           state->gain / 10.0 + PEQ_GAIN_MIN, peq_types[state->type], state->bypass ? "true" : "false");
+}
+
+int read_peq(struct session *session, const char *name, unsigned channel, bool json)
+{
+    struct peq_band bands[PEQ_OUTPUT_BANDS];
+    unsigned count = peq_band_count(channel);
+    const char *error = query_peq(session, channel, 0, count, bands);
+    if (error != NULL) {
+        fprintf(stderr, "%s PEQ: %s\n", channels[channel], error);
+        return 1;
+    }
+    if (json) {
+        printf("{\"firmware\":\"%s\",\"channel\":\"%s\",\"bands\":[", name, channels[channel]);
+        for (unsigned band = 0; band < count; band++)
+            print_peq_band_json(band, &bands[band]);
+        puts("]}");
+    } else {
+        printf("DSP: %s\n", name);
+        for (unsigned band = 0; band < count; band++)
+            print_peq(channel, band, &bands[band], "");
+    }
+    return 0;
+}
+
+static const char *query_crossover(struct session *session, unsigned channel, struct crossover *passes)
+{
+    // The active HP/LP modes and hidden Q selectors follow the two frequencies.
+    uint8_t record[CROSSOVER_RECORD_SIZE];
+    const char *error = query_record(session, 588 + 108 * (channel - OUT_1), record, sizeof(record));
+    if (error != NULL)
+        return error;
+    for (unsigned pass = 0; pass < CROSSOVER_PASS_COUNT; pass++) {
+        passes[pass] = (struct crossover) {
+            .frequency = read_u16(record + 2 * pass), .mode = record[4 + pass],
+            .q_raw = record[6 + pass]
+        };
+    }
+    return NULL;
+}
+
+static const char *query_v0104_crossover(struct session *session, unsigned channel, struct crossover *passes)
+{
+    // The v1.05 input and output records end the filter pair with two active mode bytes.
+    unsigned address = channel < OUT_1 ? 142 + 140 * channel : 594 + 104 * (channel - OUT_1);
+    uint8_t record[6];
+    const char *error = query_v0104_record(session, address, record, sizeof(record));
+    if (error != NULL)
+        return error;
+    for (unsigned pass = 0; pass < CROSSOVER_PASS_COUNT; pass++) {
+        passes[pass] = (struct crossover) {
+            .frequency = read_u16(record + 2 * pass), .mode = record[4 + pass]
+        };
+    }
+    return NULL;
+}
+
+static bool valid_crossover_settings(unsigned channel, const struct crossover *passes)
+{
+    for (unsigned pass = 0; pass < CROSSOVER_PASS_COUNT; pass++) {
+        if (passes[pass].frequency > FREQUENCY_RAW_MAX || passes[pass].mode >= CROSSOVER_MODE_COUNT) {
+            fprintf(stderr, "%s %s: invalid raw crossover value\n", channels[channel], crossover_passes[pass]);
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool can_write_crossover(unsigned channel, unsigned pass, const struct crossover *passes)
+{
+    if (!valid_crossover_settings(channel, passes))
+        return false;
+    if (passes[pass].q_raw <= CROSSOVER_EDITOR_Q_MAX)
+        return true;
+    fprintf(stderr, "%s %s: stored Q index %u is outside the editor range 0..%u.\n",
+            channels[channel], crossover_passes[pass], passes[pass].q_raw, CROSSOVER_EDITOR_Q_MAX);
+    return false;
+}
+
+static void print_crossover(unsigned channel, unsigned pass, const struct crossover *state, const char *suffix)
+{
+    printf("%s %s Frequency %.2f Hz Mode %s%s\n", channels[channel], crossover_passes[pass],
+           frequency_hz(state->frequency), crossover_modes[state->mode], suffix);
+}
+
+static void print_crossover_channel_json(unsigned channel, const struct crossover *passes)
+{
+    const struct crossover hp = passes[CROSSOVER_HP], lp = passes[CROSSOVER_LP];
+    printf("{\"channel\":\"%s\",\"hp\":{\"frequency_hz\":%.2f,\"mode\":\"%s\"},"
+           "\"lp\":{\"frequency_hz\":%.2f,\"mode\":\"%s\"}}",
+           channels[channel], frequency_hz(hp.frequency), crossover_modes[hp.mode],
+           frequency_hz(lp.frequency), crossover_modes[lp.mode]);
+}
+
+int read_crossovers(struct session *session, const char *name, bool json)
+{
+    struct crossover state[CHANNEL_COUNT][CROSSOVER_PASS_COUNT];
+    bool v0104 = strcasecmp(name, dsp408_v0104_firmware) == 0;
+    unsigned first_channel = v0104 ? IN_A : OUT_1;
+    for (unsigned channel = first_channel; channel <= OUT_8; channel++) {
+        struct crossover *passes = state[channel];
+        const char *error = v0104 ? query_v0104_crossover(session, channel, passes)
+                                  : query_crossover(session, channel, passes);
+        if (error != NULL) {
+            fprintf(stderr, "%s Crossover: %s\n", channels[channel], error);
+            return 1;
+        }
+        if (!valid_crossover_settings(channel, passes))
+            return 1;
+    }
+    if (json)
+        printf("{\"firmware\":\"%s\",\"%s\":[", name, v0104 ? "inputs" : "outputs");
+    else
+        printf("DSP: %s\n", name);
+    for (unsigned channel = first_channel; channel <= OUT_8; channel++) {
+        const struct crossover *passes = state[channel];
+        if (json) {
+            if (v0104 && channel == OUT_1)
+                fputs("],\"outputs\":[", stdout);
+            else if (channel != first_channel)
+                putchar(',');
+            print_crossover_channel_json(channel, passes);
+        } else {
+            for (unsigned pass = 0; pass < CROSSOVER_PASS_COUNT; pass++)
+                print_crossover(channel, pass, &passes[pass], "");
+        }
+    }
+    if (json)
+        puts("]}");
+    return 0;
+}
+
+const char *query_fir_record(struct session *session, unsigned output, uint8_t record[FIR_RECORD_SIZE])
+{
+    return query_record(session, FIR_OUTPUT_RECORD_OFFSET + FIR_OUTPUT_RECORD_STRIDE * output, record, FIR_RECORD_SIZE);
+}
+
+static unsigned fir_window_tap_count(unsigned window)
+{
+    return window == FIR_WINDOW_LAST ? FIR_WINDOW_TAIL_TAPS : FIR_WINDOW_TAPS;
+}
+
+static int query_fir_window(struct session *session, unsigned channel, unsigned window,
+                            unsigned first_slot, unsigned count, float *coefficients)
+{
+    _Static_assert(sizeof(float) == 4 && FLT_RADIX == 2 && FLT_MANT_DIG == 24 && FLT_MAX_EXP == 128,
+                   "FIR windows require IEEE 754 binary32");
+    uint8_t body[] = { READ_FIR_WINDOW, IN_A, 0, 0 };
+    write_u16(body + 2, window);
+    const char *error = exchange(session, body, sizeof(body), READ_FIR_WINDOW);
+    if (error != NULL) {
+        fprintf(stderr, "%s FIR window %u: %s\n", channels[channel], window, error);
+        return 1;
+    }
+
+    const uint8_t *data = session->response + HEADER_SIZE + FIR_WINDOW_PREFIX_SIZE;
+    const uint8_t *first = data + 4 * first_slot;
+    unsigned empty_bytes = 0;
+    while (empty_bytes < 4 * count && first[empty_bytes] == 0xff)
+        empty_bytes++;
+    if (empty_bytes == 4 * count) {
+        fprintf(stderr, "%s FIR window %u: no readable coefficients.\n", channels[channel], window);
+        return FIR_COEFFICIENTS_UNAVAILABLE;
+    }
+    for (unsigned tap = 0; tap < count; tap++) {
+        unsigned slot = first_slot + tap;
+        const uint8_t *bytes = data + 4 * slot;
+        uint32_t bits = (uint32_t)read_u16(bytes) | ((uint32_t)read_u16(bytes + 2) << 16);
+        if ((bits & UINT32_C(0x7f800000)) == UINT32_C(0x7f800000)) {
+            fprintf(stderr, "%s FIR window %u: invalid or missing coefficient at position %u.\n",
+                    channels[channel], window, slot);
+            return 1;
+        }
+        memcpy(&coefficients[tap], &bits, sizeof(bits));
+    }
+    if (channel == IN_A) {
+        for (unsigned i = 4 * count; i < 4 * FIR_WINDOW_TAPS; i++) {
+            if (data[i] != 0xff) {
+                fprintf(stderr, "InA FIR window %u: unexpected padding bytes in the last window.\n", window);
+                return 1;
+            }
+        }
+    }
+
+    return 0;
+}
+
+int finish_fir_json(const float *coefficients, unsigned count)
+{
+    fputs(",\"coefficients\":[", stdout);
+    for (unsigned tap = 0; tap < count; tap++) {
+        if (tap != 0)
+            putchar(',');
+        float value = coefficients[tap];
+        // Keep signed zero when a JSON reader distinguishes integers from floats.
+        if (value == 0.0f && signbit(value))
+            fputs("-0.0", stdout);
+        else
+            printf("%.9g", (double)value);
+    }
+    puts("]}");
+    if (fflush(stdout) == EOF || ferror(stdout)) {
+        fputs("FIR window: Failed to write JSON output\n", stderr);
+        return 1;
+    }
+    return 0;
+}
+
+int read_fir_window(struct session *session, unsigned window)
+{
+    float coefficients[FIR_WINDOW_TAPS];
+    unsigned count = fir_window_tap_count(window);
+    if (query_fir_window(session, IN_A, window, 0, count, coefficients) != 0)
+        return 1;
+
+    printf("{\"channel\":\"InA\",\"window\":%u,\"first_tap\":%u", window, window * FIR_WINDOW_TAPS);
+    return finish_fir_json(coefficients, count);
+}
+
+int query_fir_coefficients(struct session *session, unsigned channel, float coefficients[FIR_IMPORT_TAPS])
+{
+    // Selector zero reads a shared array. InB and Out8 start inside a window.
+    if (!fir_import_supported(channel))
+        return 1;
+    unsigned first = fir_first_tap[channel];
+    for (unsigned offset = 0; offset < FIR_IMPORT_TAPS;) {
+        unsigned position = first + offset;
+        unsigned slot = position % FIR_WINDOW_TAPS;
+        unsigned count = FIR_WINDOW_TAPS - slot;
+        if (count > FIR_IMPORT_TAPS - offset)
+            count = FIR_IMPORT_TAPS - offset;
+        int status = query_fir_window(session, channel, position / FIR_WINDOW_TAPS, slot, count, coefficients + offset);
+        // A missing window after readable taps means the backup is incomplete.
+        if (status != 0)
+            return offset == 0 ? status : 1;
+        offset += count;
+    }
+    return 0;
+}
+
+int read_fir_windows(struct session *session, unsigned channel)
+{
+    float coefficients[FIR_IMPORT_TAPS];
+    if (query_fir_coefficients(session, channel, coefficients) != 0)
+        return 1;
+
+    printf("{\"channel\":\"%s\"", channels[channel]);
+    return finish_fir_json(coefficients, FIR_IMPORT_TAPS);
+}
+
+int read_fir(struct session *session, const char *name)
+{
+    struct {
+        uint8_t type, window;
+        unsigned hp, lp, taps;
+    } state[OUTPUT_COUNT];
+    bool has_external = false;
+    for (unsigned output = 0; output < OUTPUT_COUNT; output++) {
+        uint8_t record[FIR_RECORD_SIZE];
+        const char *error = query_fir_record(session, output, record);
+        if (error == NULL) {
+            unsigned type = record[0];
+            state[output].type = record[0];
+            state[output].window = record[1];
+            state[output].hp = read_u16(record + 2);
+            state[output].lp = read_u16(record + 4);
+            state[output].taps = read_u16(record + 6);
+            unsigned taps = state[output].taps;
+            if (type == FIR_EXTERNAL) {
+                has_external = true;
+                if (taps > FIR_TAPS_MAX)
+                    error = "invalid external filter tap count";
+            } else if (type > FIR_BYPASS &&
+                       (type > FIR_EXTERNAL || taps > FIR_TAP_INDEX_MAX ||
+                        state[output].hp > FREQUENCY_RAW_MAX || state[output].lp > FREQUENCY_RAW_MAX)) {
+                error = "invalid raw FIR value";
+            }
+        }
+        if (error != NULL) {
+            fprintf(stderr, "%s FIR: %s\n", channels[OUT_1 + output], error);
+            return 1;
+        }
+    }
+
+    uint8_t files[FIR_FILE_NAME_SIZE * OUTPUT_COUNT];
+    if (has_external) {
+        const char *error = query_record(session, FIR_FILE_NAME_OFFSET, files, sizeof(files));
+        if (error != NULL) {
+            fprintf(stderr, "FIR filenames: %s\n", error);
+            return 1;
+        }
+    }
+
+    printf("DSP: %s\n", name);
+    for (unsigned output = 0; output < OUTPUT_COUNT; output++) {
+        unsigned type = state[output].type;
+        printf("%s FIR Type %s", channels[OUT_1 + output], fir_types[type]);
+        if (type == FIR_EXTERNAL) {
+            char filename[FIR_FILE_NAME_SIZE + 1];
+            decode_name(filename, files + FIR_FILE_NAME_SIZE * output, FIR_FILE_NAME_SIZE);
+            printf(" Taps %u File %s", state[output].taps, filename);
+        } else if (type != FIR_BYPASS) {
+            unsigned window = state[output].window;
+            const char *label = window < sizeof(fir_windows) / sizeof(fir_windows[0]) ? fir_windows[window] : NULL;
+            if (label != NULL)
+                printf(" Window %s", label);
+            else
+                printf(" Window 0x%02X", window);
+            printf(" HP %.2f Hz LP %.2f Hz Taps %u", frequency_hz(state[output].hp),
+                   frequency_hz(state[output].lp), FIR_TAPS_MIN + FIR_TAPS_STEP * state[output].taps);
+        }
+        putchar('\n');
+    }
+    return 0;
+}
+
+int write_fir_generator(struct session *session, unsigned channel, const uint8_t target[FIR_RECORD_SIZE])
+{
+    uint8_t body[2 + FIR_RECORD_SIZE] = { WRITE_FIR_GENERATOR, (uint8_t)channel };
+    memcpy(body + 2, target, FIR_RECORD_SIZE);
+    if (!write_ack(session, SET_FIR_GENERATOR, channel, body))
+        return 1;
+
+    uint8_t actual[FIR_RECORD_SIZE];
+    const char *error = query_fir_record(session, channel - OUT_1, actual);
+    if (error != NULL) {
+        fprintf(stderr, "%s FIR-Generator: DSP ACK received. The readback failed (%s).\n",
+                channels[channel], error);
+        return 1;
+    }
+    if (memcmp(actual, target, sizeof(actual)) != 0) {
+        fprintf(stderr, "%s FIR-Generator: DSP ACK received. The readback returned different raw values.\n",
+                channels[channel]);
+        return 1;
+    }
+    printf("%s FIR-Generator (ACK and readback confirmed)\n", channels[channel]);
+    return 0;
+}
+
+int write_crossover(struct session *session, unsigned channel, unsigned pass, const struct crossover *target, bool json)
+{
+    struct crossover before[CROSSOVER_PASS_COUNT];
+    const char *error = query_crossover(session, channel, before);
+    if (error != NULL) {
+        fprintf(stderr, "%s %s: could not read the previous crossover settings (%s).\n",
+                channels[channel], crossover_passes[pass], error);
+        return 1;
+    }
+    if (!can_write_crossover(channel, pass, before))
+        return session->loan ? CROSSOVER_SETTINGS_UNSUPPORTED : 1;
+
+    uint8_t body[] = {
+        pass == CROSSOVER_HP ? WRITE_CROSSOVER_HP : WRITE_CROSSOVER_LP, (uint8_t)channel,
+        0, 0, (uint8_t)target->mode, before[pass].q_raw
+    };
+    write_u16(body + 2, target->frequency);
+    if (!write_ack(session, SET_CROSSOVER, channel, body))
+        return 1;
+
+    struct crossover actual[CROSSOVER_PASS_COUNT];
+    error = query_crossover(session, channel, actual);
+    if (error != NULL) {
+        fprintf(stderr, "%s %s: DSP ACK received. The readback failed (%s).\n",
+                channels[channel], crossover_passes[pass], error);
+        return 1;
+    }
+    before[pass].frequency = target->frequency;
+    before[pass].mode = target->mode;
+    for (unsigned i = 0; i < CROSSOVER_PASS_COUNT; i++) {
+        if (actual[i].frequency != before[i].frequency || actual[i].mode != before[i].mode ||
+            actual[i].q_raw != before[i].q_raw) {
+            fprintf(stderr, "%s %s: DSP ACK received. The readback returned different raw values.\n",
+                    channels[channel], crossover_passes[i]);
+            return 1;
+        }
+    }
+    if (json) {
+        fputs("{\"ok\":true,\"readback\":", stdout);
+        print_crossover_channel_json(channel, actual);
+        puts("}");
+    } else {
+        print_crossover(channel, pass, &actual[pass], " (ACK and readback confirmed)");
+    }
+    return 0;
+}
+
+int write_peq(struct session *session, unsigned channel, unsigned band, const struct peq_band *target)
+{
+    uint8_t body[4 + PEQ_RECORD_SIZE] = {
+        WRITE_PEQ, (uint8_t)channel, (uint8_t)band,
+        [7] = (uint8_t)target->q, [8] = (uint8_t)target->type, [9] = target->bypass
+    };
+    write_u16(body + 3, target->gain);
+    write_u16(body + 5, target->frequency);
+    if (!write_ack(session, SET_PEQ, channel, body))
+        return 1;
+
+    struct peq_band actual;
+    const char *error = query_peq(session, channel, band, 1, &actual);
+    if (error != NULL) {
+        fprintf(stderr, "%s PEQ%u: DSP ACK received. The readback failed (%s).\n",
+                channels[channel], band + 1, error);
+        return 1;
+    }
+    if (actual.gain != target->gain || actual.frequency != target->frequency || actual.q != target->q ||
+        actual.type != target->type || actual.bypass != target->bypass) {
+        fprintf(stderr, "%s PEQ%u: DSP ACK received. The readback returned different raw values.\n",
+                channels[channel], band + 1);
+        return 1;
+    }
+    print_peq(channel, band, &actual, " (ACK and readback confirmed)");
+    return 0;
+}
+
+bool parse_frequency(const char *text, unsigned *raw)
+{
+    double frequency;
+    if (!parse_decimal(text, &frequency) || !(frequency >= frequency_min_hz && frequency <= frequency_max_hz)) {
+        fputs("Frequency must be a decimal number between 19.686266 and 20160 Hz.\n", stderr);
+        return false;
+    }
+    double position = FREQUENCY_REFERENCE_RAW + log(frequency / frequency_reference_hz) / log(frequency_step);
+    int truncated = (int)position;
+    *raw = (unsigned)(truncated + (position - truncated > 0.5));
+    return true;
+}
+
+static unsigned peq_q_raw(double q)
+{
+    double position = log(peq_max_q / q) / log(peq_q_step);
+    char decimal[16];
+    int length = snprintf(decimal, sizeof(decimal), "%.10f", position);
+    // The editor uses the first fractional digit after formatting to ten places.
+    return PEQ_Q_RAW_MAX - (unsigned)(position + (decimal[length - 10] >= '5'));
+}
+
+bool parse_peq(char *const args[], unsigned channel, unsigned *band, struct peq_band *target)
+{
+    if (!parse_integer(args[1], "PEQ band", 1, peq_band_count(channel), band))
+        return false;
+    (*band)--;
+
+    unsigned frequency;
+    double q, gain;
+    if (!parse_frequency(args[2], &frequency))
+        return false;
+    if (!parse_decimal(args[3], &q) || !(q >= peq_min_q && q <= peq_max_q)) {
+        fputs("Q must be a decimal number between 0.4 and 128.\n", stderr);
+        return false;
+    }
+    if (!parse_decimal(args[4], &gain) || !(gain >= PEQ_GAIN_MIN && gain <= PEQ_GAIN_MAX)) {
+        fputs("Gain must be a decimal number between -12 and +12 dB.\n", stderr);
+        return false;
+    }
+    unsigned type_count = sizeof(peq_types) / sizeof(peq_types[0]);
+    unsigned type = 0;
+    while (type < type_count && strcasecmp(args[5], peq_types[type]) != 0)
+        type++;
+    if (type == type_count) {
+        fputs("Type must be peak, low-shelf, high-shelf, lp6, lp12, hp6, hp12, allpass1, or allpass2.\n", stderr);
+        return false;
+    }
+    if (strcmp(args[6], "on") != 0 && strcmp(args[6], "off") != 0) {
+        fputs("Bypass must be on or off.\n", stderr);
+        return false;
+    }
+
+    *target = (struct peq_band) {
+        .frequency = frequency,
+        .q = peq_q_raw(q),
+        .gain = (unsigned)lround((gain - PEQ_GAIN_MIN) * 10.0),
+        .type = type, .bypass = strcmp(args[6], "on") == 0
+    };
+    return true;
+}
+
+bool parse_crossover(char *const args[], unsigned *channel, unsigned *pass, struct crossover *target)
+{
+    *channel = find_channel(args[0], strlen(args[0]));
+    if (!setting_supports_channel(SET_CROSSOVER, *channel)) {
+        fputs("Invalid output. Use Out1 through Out8.\n", stderr);
+        return false;
+    }
+    if (strcasecmp(args[1], crossover_passes[CROSSOVER_HP]) == 0)
+        *pass = CROSSOVER_HP;
+    else if (strcasecmp(args[1], crossover_passes[CROSSOVER_LP]) == 0)
+        *pass = CROSSOVER_LP;
+    else {
+        fputs("Crossover filter must be hp or lp.\n", stderr);
+        return false;
+    }
+    if (!parse_frequency(args[2], &target->frequency))
+        return false;
+    for (unsigned mode = 0; mode < CROSSOVER_MODE_COUNT; mode++) {
+        if (strcasecmp(args[3], crossover_modes[mode]) == 0) {
+            target->mode = mode;
+            return true;
+        }
+    }
+    fputs("Invalid crossover mode.\n", stderr);
+    return false;
+}
+
+bool parse_fir_generator(char *const args[], unsigned *channel, uint8_t record[FIR_RECORD_SIZE])
+{
+    *channel = find_channel(args[0], strlen(args[0]));
+    if (!setting_supports_channel(SET_FIR_GENERATOR, *channel)) {
+        fputs("The FIR generator can be configured for Out1, Out2, and Out8.\n", stderr);
+        return false;
+    }
+
+    unsigned type = 0;
+    while (type < FIR_EXTERNAL && strcasecmp(args[1], fir_types[type]) != 0)
+        type++;
+    if (type == FIR_EXTERNAL) {
+        fputs("FIR type must be bypass, lowpass, highpass, or bandpass.\n", stderr);
+        return false;
+    }
+
+    unsigned window = 0;
+    size_t window_count = sizeof(fir_windows) / sizeof(fir_windows[0]);
+    while (window < window_count && strcasecmp(args[2], fir_windows[window]) != 0)
+        window++;
+    if (window == window_count) {
+        fputs("Invalid FIR window.\n", stderr);
+        return false;
+    }
+
+    unsigned hp, lp, taps;
+    if (!parse_frequency(args[3], &hp) || !parse_frequency(args[4], &lp) ||
+        !parse_integer(args[5], "Taps", FIR_TAPS_MIN, FIR_TAPS_MAX, &taps))
+        return false;
+    if ((taps - FIR_TAPS_MIN) % FIR_TAPS_STEP != 0) {
+        fputs("Tap count must be a multiple of 32.\n", stderr);
+        return false;
+    }
+
+    record[0] = (uint8_t)type;
+    record[1] = (uint8_t)window;
+    write_u16(record + 2, hp);
+    write_u16(record + 4, lp);
+    write_u16(record + 6, (taps - FIR_TAPS_MIN) / FIR_TAPS_STEP);
+    return true;
+}

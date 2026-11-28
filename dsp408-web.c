@@ -1,0 +1,1069 @@
+#define _GNU_SOURCE
+
+#include "dsp408.h"
+#include "dsp408-broker.h"
+#include "dsp408-cache.h"
+#include "dsp408-daemon.h"
+
+#include <arpa/inet.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <inttypes.h>
+#include <limits.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+#include <sys/file.h>
+#include <sys/mman.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+enum { FORM_LIMIT = 512, RESPONSE_LIMIT = 16 * 1024 };
+enum {
+    FIELD_OP, FIELD_CHANNEL, FIELD_VALUE, FIELD_ARG1, FIELD_SETTINGS_VERSION = FIELD_ARG1 + 7,
+    FIELD_READBACK, FIELD_COUNT
+};
+enum {
+    HAS_OP = 1u << FIELD_OP, HAS_CHANNEL = 1u << FIELD_CHANNEL, HAS_VALUE = 1u << FIELD_VALUE,
+    HAS_ARG1 = 1u << FIELD_ARG1, HAS_SETTINGS_VERSION = 1u << FIELD_SETTINGS_VERSION,
+    HAS_READBACK = 1u << FIELD_READBACK
+};
+enum {
+    CHANNEL_WRITE_FIELDS = HAS_OP | HAS_CHANNEL | HAS_VALUE,
+    PRESET_RECALL_FIELDS = HAS_OP | HAS_VALUE,
+    PRESET_STORE_FIELDS = PRESET_RECALL_FIELDS | (1u << FIELD_ARG1) | (1u << (FIELD_ARG1 + 1)),
+    WLAN_CONNECT_FIELDS = CHANNEL_WRITE_FIELDS | (1u << FIELD_ARG1) | (1u << (FIELD_ARG1 + 1)),
+};
+
+static const char *const form_keys[FIELD_COUNT] = {
+    "op", "channel", "value", "arg1", "arg2", "arg3", "arg4", "arg5", "arg6", "arg7",
+    "settings_version", "readback"
+};
+
+static const struct read_operation {
+    const char *name, *option;
+    unsigned operands;
+    enum { JSON, TEXT, LOCAL_JSON, CACHED_JSON = 4, CACHED_TEXT = CACHED_JSON | TEXT,
+           CACHED_PRESETS = 8, CACHED_PRESETS_TEXT = CACHED_PRESETS | TEXT,
+           VERSIONED_CACHED_JSON = CACHED_JSON | 16, STATUS_WITH_METERS = 32,
+           USB_READ = 64 } response;
+} read_operations[] = {
+    { "status", "--status", 0, STATUS_WITH_METERS | USB_READ },
+    { "channel-status", "--channel-status", 0, CACHED_JSON | USB_READ },
+    { "meters", "--meters-json", 0, JSON | USB_READ },
+    { "capabilities", "--capabilities", 0, LOCAL_JSON | USB_READ },
+    { "matrix", "--matrix", 0, CACHED_TEXT | USB_READ },
+    { "matrix-json", "--matrix-json", 0, VERSIONED_CACHED_JSON | USB_READ },
+    { "gates", "--gates", 0, CACHED_TEXT },
+    { "gates-json", "--gates-json", 0, VERSIONED_CACHED_JSON },
+    { "input-compressors", "--input-compressors", 0, CACHED_TEXT },
+    { "input-compressors-json", "--input-compressors-json", 0, VERSIONED_CACHED_JSON },
+    { "limiters", "--limiters", 0, CACHED_TEXT },
+    { "limiters-json", "--limiters-json", 0, VERSIONED_CACHED_JSON },
+    { "crossovers", "--crossovers", 0, CACHED_TEXT | USB_READ },
+    { "crossovers-json", "--crossovers-json", 0, VERSIONED_CACHED_JSON | USB_READ },
+    { "fir", "--fir", 0, CACHED_TEXT },
+    { "presets", "--presets", 0, CACHED_PRESETS_TEXT },
+    { "presets-json", "--presets-json", 0, CACHED_PRESETS },
+    { "active-preset-slot", "--active-preset-slot", 0, JSON },
+    { "names", "--names", 0, CACHED_TEXT },
+    { "channels", "--channels", 0, CACHED_TEXT | USB_READ },
+    { "clip", "--clip", 0, TEXT | USB_READ },
+    { "peq", "--peq", HAS_CHANNEL, CACHED_TEXT },
+    { "peq-json", "--peq-json", HAS_CHANNEL, VERSIONED_CACHED_JSON },
+    { "fir-mode", "--fir-mode", HAS_CHANNEL, CACHED_TEXT },
+    { "fir-mode-json", "--fir-mode-json", HAS_CHANNEL, VERSIONED_CACHED_JSON },
+    { "preset-name", "--preset-name", HAS_VALUE, TEXT },
+    { "preset-name-json", "--preset-name-json", HAS_VALUE, JSON },
+    { "dump", "--dump", 0, JSON | USB_READ },
+    { "fir-windows", "--fir-windows", HAS_CHANNEL, JSON },
+    { "fir-backup", "--fir-backup", HAS_CHANNEL, JSON },
+    { "fir-file-name", "--fir-file-name", HAS_CHANNEL, CACHED_JSON },
+    { "fir-window", "--fir-window", HAS_CHANNEL | HAS_VALUE, JSON },
+};
+
+// Number of CLI operands after the channel, including the form's value field.
+static const uint8_t write_operand_counts[SET_FIR_MODE + 1] = {
+    [SET_GAIN] = 1, [SET_MUTE] = 1, [SET_DELAY] = 1, [SET_PHASE] = 1,
+    [SET_ROUTE] = 1, [SET_MATRIX_GAIN] = 2, [SET_LIMITER] = 5, [SET_PEQ] = 6,
+    [SET_CROSSOVER] = 3, [SET_GATE] = 4, [SET_INPUT_COMPRESSOR] = 7,
+    [SET_NAME] = 1, [SET_FIR_GENERATOR] = 5, [SET_FIR_MODE] = 1,
+};
+
+static void response_headers(const char *status)
+{
+    printf("Status: %s\r\nContent-Type: application/json; charset=utf-8\r\nCache-Control: no-store\r\n", status);
+}
+
+static int response_error(const char *status, const char *message)
+{
+    response_headers(status);
+    printf("\r\n{\"ok\":false,\"error\":\"%s\"}\n", message);
+    return 0;
+}
+
+static int method_not_allowed(bool usb)
+{
+    response_headers("405 Method Not Allowed");
+    printf("Allow: %s\r\n\r\n{\"ok\":false,\"error\":\"HTTP method not allowed.\"}\n",
+           usb ? "GET" : "GET, POST");
+    return 0;
+}
+
+static bool operation_token(const char *operation)
+{
+    return *operation != '\0' && strspn(operation, "abcdefghijklmnopqrstuvwxyz0123456789-") == strlen(operation);
+}
+
+static int hex_digit(unsigned char byte)
+{
+    if (byte >= '0' && byte <= '9')
+        return byte - '0';
+    if (byte >= 'A' && byte <= 'F')
+        return byte - 'A' + 10;
+    if (byte >= 'a' && byte <= 'f')
+        return byte - 'a' + 10;
+    return -1;
+}
+
+static bool decode_form_component(char *component)
+{
+    char *decoded = component;
+    for (const char *input = component; *input; input++) {
+        unsigned char byte = (unsigned char)*input;
+        if (byte == '+') {
+            byte = ' ';
+        } else if (byte == '%') {
+            if (input[1] == '\0' || input[2] == '\0')
+                return false;
+            int high = hex_digit((unsigned char)input[1]);
+            int low = hex_digit((unsigned char)input[2]);
+            if (high < 0 || low < 0)
+                return false;
+            byte = (unsigned char)(high * 16 + low);
+            input += 2;
+        }
+        if (byte < ' ' || byte == 0x7f)
+            return false;
+        *decoded++ = (char)byte;
+    }
+    *decoded = '\0';
+    return true;
+}
+
+static bool utf8_content_type(const char *type, const char *media_type)
+{
+    if (!type)
+        return false;
+    type += strspn(type, " \t");
+    size_t length = strlen(media_type);
+    if (strncasecmp(type, media_type, length) != 0)
+        return false;
+    type += length;
+    type += strspn(type, " \t");
+    if (*type == '\0')
+        return true;
+    if (*type++ != ';')
+        return false;
+
+    type += strspn(type, " \t");
+    static const char charset[] = "charset=";
+    if (strncasecmp(type, charset, sizeof(charset) - 1) != 0)
+        return false;
+    type += sizeof(charset) - 1;
+
+    const char *utf8 = *type == '"' ? "\"UTF-8\"" : "UTF-8";
+    length = strlen(utf8);
+    if (strncasecmp(type, utf8, length) != 0)
+        return false;
+    type += length;
+    return type[strspn(type, " \t")] == '\0';
+}
+
+static bool read_post_form(char body[FORM_LIMIT + 1])
+{
+    const char *type = getenv("CONTENT_TYPE");
+    const char *length_text = getenv("CONTENT_LENGTH");
+    unsigned length;
+    if (!utf8_content_type(type, "application/x-www-form-urlencoded") || !length_text ||
+        !parse_integer(length_text, "Content-Length", 1, FORM_LIMIT, &length) ||
+        fread(body, 1, length, stdin) != length || memchr(body, '\0', length))
+        return false;
+    body[length] = '\0';
+    return true;
+}
+
+static bool read_fir_post(struct fir_import *import, const char *name)
+{
+    const char *type = getenv("CONTENT_TYPE");
+    const char *length = getenv("CONTENT_LENGTH");
+    unsigned size;
+    if (!utf8_content_type(type, "text/plain") || !length ||
+        !parse_integer(length, "FIR file size", 1, FIR_IMPORT_FILE_LIMIT, &size))
+        return false;
+    return parse_fir_import(import, name, "-", size);
+}
+
+static unsigned parse_form(char *body, const char *operation, const char *values[FIELD_COUNT])
+{
+    values[FIELD_OP] = operation;
+    unsigned fields = operation ? HAS_OP : 0;
+    if (*body == '\0')
+        return fields;
+    for (char *field = body; field;) {
+        char *next = strchr(field, '&');
+        if (next)
+            *next++ = '\0';
+        char *value = strchr(field, '=');
+        if (!value)
+            return 0;
+        *value++ = '\0';
+        if (!decode_form_component(field) || !decode_form_component(value))
+            return 0;
+
+        unsigned i = 0;
+        while (i < FIELD_COUNT && strcmp(field, form_keys[i]) != 0)
+            ++i;
+        if (i == FIELD_COUNT || values[i])
+            return 0;
+        values[i] = value;
+        fields |= 1u << i;
+        field = next;
+    }
+    return values[FIELD_OP] && operation_token(values[FIELD_OP]) ? fields : 0;
+}
+
+static const struct read_operation *find_read(const char *operation)
+{
+    for (size_t i = 0; i < sizeof(read_operations) / sizeof(read_operations[0]); i++)
+        if (strcmp(operation, read_operations[i].name) == 0)
+            return &read_operations[i];
+    return NULL;
+}
+
+static const char *write_operation_name(enum mode mode)
+{
+    return settings[mode].option + sizeof("--set-") - 1;
+}
+
+static unsigned write_fields(enum mode mode)
+{
+    return (1u << (FIELD_VALUE + write_operand_counts[mode])) - 1u;
+}
+
+static bool accepts_settings_version(enum mode mode)
+{
+    return mode == SET_ROUTE || mode == SET_MATRIX_GAIN || mode == SET_PEQ ||
+           mode == SET_CROSSOVER || mode == SET_GATE || mode == SET_INPUT_COMPRESSOR ||
+           mode == SET_LIMITER || mode == SET_FIR_MODE || setting_readback_option(mode) != NULL;
+}
+
+static enum mode find_write(const char *operation)
+{
+    for (enum mode mode = SET_GAIN; mode <= SET_FIR_MODE; mode++)
+        if (write_operand_counts[mode] && strcmp(operation, write_operation_name(mode)) == 0)
+            return mode;
+    return IDENTIFY;
+}
+
+static void print_api_parameters(unsigned fields)
+{
+    putchar('[');
+    const char *separator = "";
+    for (unsigned field = FIELD_CHANNEL; field < FIELD_COUNT; field++) {
+        if (fields & (1u << field)) {
+            printf("%s\"%s\"", separator, form_keys[field]);
+            separator = ",";
+        }
+    }
+    putchar(']');
+}
+
+static int respond_api_index(bool write_enabled, bool has_meter_socket, bool usb)
+{
+    response_headers("200 OK");
+    printf("\r\n{\"version\":1,\"openapi\":\"/openapi.json\",\"write_enabled\":%s,\"read\":{",
+           write_enabled ? "true" : "false");
+    const char *separator = "";
+    for (size_t i = 0; i < sizeof(read_operations) / sizeof(read_operations[0]); i++) {
+        const struct read_operation *read = &read_operations[i];
+        if (usb && !(read->response & USB_READ))
+            continue;
+        printf("%s\"%s\":{\"query\":", separator, read->name);
+        separator = ",";
+        print_api_parameters(read->operands);
+        printf(",\"response\":\"%s\"}", read->response & TEXT ? "text" : "json");
+    }
+    if (has_meter_socket)
+        fputs(",\"live-meters\":{\"query\":[],\"response\":\"json\"}", stdout);
+    if (has_meter_socket && !usb)
+        fputs(",\"cached-status\":{\"query\":[],\"response\":\"json\"},"
+              "\"refresh-status\":{\"query\":[],\"response\":\"json\"}", stdout);
+    if (write_enabled)
+        fputs(",\"wlan-status\":{\"query\":[],\"response\":\"json\"},"
+              "\"wlan-scan\":{\"query\":[],\"response\":\"json\"}", stdout);
+    fputs("},\"write\":{", stdout);
+    if (write_enabled) {
+        for (enum mode mode = SET_GAIN; mode <= SET_FIR_MODE; mode++) {
+            if (!write_operand_counts[mode])
+                continue;
+            printf("%s\"%s\":{\"form\":", mode == SET_GAIN ? "" : ",", write_operation_name(mode));
+            print_api_parameters(write_fields(mode));
+            unsigned optional = (accepts_settings_version(mode) ? HAS_SETTINGS_VERSION : 0) |
+                                (setting_readback_option(mode) ? HAS_READBACK : 0);
+            if (optional) {
+                fputs(",\"optional_form\":", stdout);
+                print_api_parameters(optional);
+            }
+            putchar('}');
+        }
+        fputs(",\"preset-recall\":{\"form\":", stdout);
+        print_api_parameters(PRESET_RECALL_FIELDS);
+        fputs(",\"optional_form\":[\"arg1\",\"settings_version\"]},\"preset-store\":{\"form\":", stdout);
+        print_api_parameters(PRESET_STORE_FIELDS);
+        fputs(",\"optional_form\":[\"settings_version\"]},\"fir-upload\":{\"query\":", stdout);
+        print_api_parameters(CHANNEL_WRITE_FIELDS);
+        fputs(",\"optional_query\":[\"settings_version\"],\"content_type\":\"text/plain\"},"
+              "\"wlan-connect\":{\"form\":", stdout);
+        print_api_parameters(WLAN_CONNECT_FIELDS);
+        putchar('}');
+    }
+    puts("}}");
+    return 0;
+}
+
+static int capture_cli(const char *args[], const char *input, char output[RESPONSE_LIMIT + 1], size_t *length,
+                       const struct dsp_loan *loan, struct dsp_capture *capture, const uint8_t *cached_config)
+{
+    int input_fd = -1;
+    if (input) {
+        int pipe_fds[2];
+        size_t size = strlen(input);
+        if (size > _POSIX_PIPE_BUF || pipe(pipe_fds) < 0)
+            return -1;
+        ssize_t written = write(pipe_fds[1], input, size);
+        close(pipe_fds[1]);
+        input_fd = pipe_fds[0];
+        if (written < 0 || (size_t)written != size) {
+            close(input_fd);
+            return -1;
+        }
+    }
+    int output_pipe[2];
+    if (pipe(output_pipe) < 0) {
+        if (input_fd >= 0)
+            close(input_fd);
+        return -1;
+    }
+
+    pid_t child = fork();
+    if (child == 0) {
+        close(output_pipe[0]);
+        if (input_fd >= 0 && input_fd != STDIN_FILENO) {
+            if (dup2(input_fd, STDIN_FILENO) < 0)
+                _exit(1);
+            close(input_fd);
+        }
+        if (output_pipe[1] != STDOUT_FILENO) {
+            if (dup2(output_pipe[1], STDOUT_FILENO) < 0)
+                _exit(1);
+            close(output_pipe[1]);
+        }
+        if (loan || cached_config) {
+            int argc = 0;
+            while (args[argc])
+                argc++;
+            int status = run_dsp_command(argc, (char **)args, loan, capture, cached_config);
+            _exit(fflush(stdout) == EOF ? 1 : status);
+        }
+        execv(args[0], (char *const *)args);
+        _exit(1);
+    }
+    if (input_fd >= 0)
+        close(input_fd);
+    close(output_pipe[1]);
+    if (child < 0) {
+        close(output_pipe[0]);
+        return -1;
+    }
+
+    size_t captured = 0;
+    ssize_t count = 0;
+    while (captured <= RESPONSE_LIMIT) {
+        count = read(output_pipe[0], output + captured, RESPONSE_LIMIT + 1 - captured);
+        if (count < 0 && errno == EINTR)
+            continue;
+        if (count <= 0)
+            break;
+        captured += (size_t)count;
+    }
+    close(output_pipe[0]);
+
+    int status;
+    pid_t result;
+    do {
+        result = waitpid(child, &status, 0);
+    } while (result < 0 && errno == EINTR);
+    if (result < 0 || !WIFEXITED(status) || count < 0 || captured > RESPONSE_LIMIT)
+        return -1;
+    *length = captured;
+    return WEXITSTATUS(status);
+}
+
+static void print_text_response(const char *output, size_t length)
+{
+    fputs("{\"text\":\"", stdout);
+    for (size_t i = 0; i < length; i++) {
+        unsigned char byte = (unsigned char)output[i];
+        if (byte == '"' || byte == '\\') {
+            putchar('\\');
+            putchar(byte);
+        } else if (byte < ' ') {
+            printf("\\u%04x", (unsigned)byte);
+        } else {
+            putchar(byte);
+        }
+    }
+    puts("\"}");
+}
+
+static bool json_space(unsigned char byte)
+{
+    return byte == ' ' || byte == '\t' || byte == '\n' || byte == '\r';
+}
+
+static bool json_object_complete(const char *output, size_t length)
+{
+    if (length < 2 || output[0] != '{')
+        return false;
+
+    // Check the structure of responses generated by the local helpers.
+    char closing[32] = { '}' };
+    size_t depth = 1;
+    bool in_string = false;
+    for (size_t index = 1; index < length; index++) {
+        unsigned char byte = (unsigned char)output[index];
+        if (in_string) {
+            if (byte == '\\') {
+                if (++index == length || (unsigned char)output[index] < ' ')
+                    return false;
+            } else if (byte == '"') {
+                in_string = false;
+            } else if (byte < ' ') {
+                return false;
+            }
+        } else if (byte == '"') {
+            in_string = true;
+        } else if (byte == '{' || byte == '[') {
+            if (depth == sizeof(closing))
+                return false;
+            closing[depth++] = byte == '{' ? '}' : ']';
+        } else if (byte == '}' || byte == ']') {
+            if (byte != closing[--depth])
+                return false;
+            if (depth == 0) {
+                while (++index < length && json_space((unsigned char)output[index])) {
+                }
+                return index == length;
+            }
+        } else if (byte < ' ' && !json_space(byte)) {
+            return false;
+        }
+    }
+    return false;
+}
+
+static const char *wlan_action(const char *operation)
+{
+    if (!operation || strncmp(operation, "wlan-", 5) != 0)
+        return NULL;
+    const char *action = operation + 5;
+    return strcmp(action, "status") == 0 || strcmp(action, "scan") == 0 || strcmp(action, "connect") == 0
+         ? action : NULL;
+}
+
+static bool valid_wlan_settings(const char *const values[])
+{
+    const char *band = values[FIELD_CHANNEL], *ssid = values[FIELD_VALUE];
+    const char *key = values[FIELD_ARG1], *channel = values[FIELD_ARG1 + 1];
+    size_t ssid_length = strlen(ssid), key_length = strlen(key);
+    if (ssid_length < 1 || ssid_length > 32 || strlen(channel) > 3 ||
+        (key_length != 0 && (key_length < 8 || key_length > 63)))
+        return false;
+    for (size_t index = 0; index < key_length; index++)
+        if (!printable_ascii((uint8_t)key[index]))
+            return false;
+    unsigned number;
+    if (strcmp(band, "2g") == 0)
+        return parse_integer(channel, "Wi-Fi channel", 1, 14, &number);
+    return strcmp(band, "5g") == 0 && parse_integer(channel, "Wi-Fi channel", 32, 177, &number);
+}
+
+static int respond_wlan(const char *binary, const char *action, bool write, unsigned fields, const char *const values[])
+{
+    bool connect = strcmp(action, "connect") == 0;
+    if (connect != write)
+        return method_not_allowed(false);
+    if (fields != (connect ? WLAN_CONNECT_FIELDS : HAS_OP) || (connect && !valid_wlan_settings(values)))
+        return response_error("400 Bad Request", "Invalid Wi-Fi uplink request.");
+
+    char helper[PATH_MAX];
+    const char *slash = strrchr(binary, '/');
+    size_t prefix_length = slash ? (size_t)(slash - binary + 1) : 0;
+    static const char file[] = "dsp408-wlan.sh";
+    if (prefix_length > sizeof(helper) - sizeof(file))
+        return response_error("503 Service Unavailable", "Wi-Fi uplink helper is unavailable.");
+    memcpy(helper, binary, prefix_length);
+    memcpy(helper + prefix_length, file, sizeof(file));
+    if (access(helper, X_OK) != 0)
+        return response_error("503 Service Unavailable", "Wi-Fi uplink helper is unavailable.");
+
+    char input[112];
+    if (connect)
+        snprintf(input, sizeof(input), "%s\n%s\n%s\n%s\n", values[FIELD_CHANNEL], values[FIELD_VALUE],
+                 values[FIELD_ARG1], values[FIELD_ARG1 + 1]);
+    const char *args[] = { helper, action, NULL };
+    char output[RESPONSE_LIMIT + 1];
+    size_t length = 0;
+    int status = capture_cli(args, connect ? input : NULL, output, &length, NULL, NULL, NULL);
+    if (status != 0 || !json_object_complete(output, length))
+        return response_error("503 Service Unavailable", "The Wi-Fi uplink request failed or the helper is busy.");
+    response_headers(connect ? "202 Accepted" : "200 OK");
+    fputs("\r\n", stdout);
+    fwrite(output, 1, length, stdout);
+    return 0;
+}
+
+static bool legacy_meter_path(const char *socket_path, int error)
+{
+    if (error == EOPNOTSUPP)
+        return true;
+    if (error != ENOENT && error != ECONNREFUSED)
+        return false;
+    struct dsp_cache cache;
+    return load_dsp_cache(socket_path, &cache) != 0 && errno == ENOENT;
+}
+
+static int respond_live_sample(const char *meter_socket, bool with_settings)
+{
+    char output[RESPONSE_LIMIT + 1];
+    size_t length = 0;
+    enum meter_result result = with_settings
+        ? read_status_service(meter_socket, output, sizeof(output), &length)
+        : read_meter_service(meter_socket, output, sizeof(output), &length);
+    if (with_settings && result == METER_UNAVAILABLE) {
+        // An older meters-only daemon reports the combined request as unavailable.
+        int error = errno == EIO ? ENOENT : errno;
+        if (legacy_meter_path(meter_socket, error))
+            return -1;
+    }
+    if (result == METER_BUSY)
+        return response_error("503 Service Unavailable", "The level meter service is busy.");
+    if (result == METER_UNAVAILABLE && errno == ETIMEDOUT)
+        return response_error("503 Service Unavailable", "The level meter service timed out.");
+    if (result != METER_OK || length > RESPONSE_LIMIT || !json_object_complete(output, length))
+        return response_error("503 Service Unavailable", "The level meter service is unavailable.");
+
+    response_headers("200 OK");
+    fputs("\r\n", stdout);
+    fwrite(output, 1, length, stdout);
+    return 0;
+}
+
+static bool local_dsp_operation(const char *operation, bool usb)
+{
+    return strcmp(operation, "live-meters") == 0 ||
+           (!usb && (strcmp(operation, "cached-status") == 0 || strcmp(operation, "refresh-status") == 0));
+}
+
+static int load_web_dsp_cache(const char *socket_path, struct dsp_cache *cache)
+{
+    // Read the pending flag first. It is cleared after the refreshed snapshot is published.
+    int pending = dsp_refresh_pending(socket_path);
+    if (pending < 0 || load_dsp_cache(socket_path, cache) != 0)
+        return -1;
+    if (cache->state != DSP_CACHE_OFFLINE && !dsp_broker_running(socket_path))
+        cache->state = DSP_CACHE_OFFLINE;
+    else if (cache->state == DSP_CACHE_READY && pending)
+        cache->state = DSP_CACHE_SYNCING;
+    return 0;
+}
+
+static int respond_cached_status(const char *socket_path)
+{
+    struct dsp_cache cache = { .state = DSP_CACHE_SYNCING };
+    if (load_web_dsp_cache(socket_path, &cache) != 0 && errno != ENOENT)
+        cache = (struct dsp_cache){ .state = DSP_CACHE_OFFLINE };
+    char json[RESPONSE_LIMIT + 1];
+    FILE *output = fmemopen(json, sizeof(json), "w");
+    if (!output)
+        return response_error("503 Service Unavailable", "The DSP status is unavailable.");
+    int status = write_cached_status_json(output, &cache);
+    long length = ftell(output);
+    int closed = fclose(output);
+    if (status != 0 || closed == EOF || length <= 0 || length > RESPONSE_LIMIT ||
+        !json_object_complete(json, (size_t)length))
+        return response_error("503 Service Unavailable", "The DSP status is unavailable.");
+    response_headers("200 OK");
+    fputs("\r\n", stdout);
+    fwrite(json, 1, (size_t)length, stdout);
+    return 0;
+}
+
+static int respond_local_dsp(const char *socket_path, const char *operation)
+{
+    if (strcmp(operation, "live-meters") == 0)
+        return respond_live_sample(socket_path, false);
+    if (strcmp(operation, "cached-status") == 0)
+        return respond_cached_status(socket_path);
+    if (request_dsp_refresh(socket_path) != 0)
+        return response_error("503 Service Unavailable", "Could not request an update from the DSP.");
+    response_headers("202 Accepted");
+    fputs("\r\n{\"ok\":true}\n", stdout);
+    return 0;
+}
+
+static int respond_cached_presets(const struct dsp_cache *cache, bool text)
+{
+    char active[PRESET_NAME_SIZE + 1];
+    decode_name(active, cache->config + ACTIVE_PRESET_NAME_OFFSET, PRESET_NAME_SIZE);
+    if (!text) {
+        response_headers("200 OK");
+        fputs("\r\n", stdout);
+        write_preset_directory(stdout, supported_firmware, active, &cache->presets, true);
+        return 0;
+    }
+
+    char report[PRESET_COUNT * (PRESET_NAME_SIZE + 5) + 64];
+    FILE *out = fmemopen(report, sizeof(report), "w");
+    if (!out)
+        return response_error("503 Service Unavailable", "The preset directory is unavailable.");
+    write_preset_directory(out, supported_firmware, active, &cache->presets, false);
+    long length = ftell(out);
+    if (fclose(out) == EOF || length <= 0 || (size_t)length >= sizeof(report))
+        return response_error("503 Service Unavailable", "The preset directory is unavailable.");
+    response_headers("200 OK");
+    fputs("\r\n", stdout);
+    print_text_response(report, (size_t)length);
+    return 0;
+}
+
+static int run_service_request(const char *binary, const char *address, const char *port,
+                               const char *lock_path, const char *meter_socket, const char *usb_device,
+                               bool write, bool upload, const char *upload_file,
+                               unsigned fields, const char *const values[]);
+
+int run_web_cgi(const char *binary, const char *address, const char *port,
+                const char *origin, const char *lock_path, const char *meter_socket,
+                const char *usb_device)
+{
+    bool usb = usb_device != NULL;
+    const char *method = getenv("REQUEST_METHOD");
+    const char *query = getenv("QUERY_STRING");
+    const char *path = getenv("PATH_INFO");
+    const char *path_operation = NULL;
+    bool versioned = path && strcmp(path, "/v1") == 0;
+    if (path && *path && !versioned) {
+        if (strncmp(path, "/v1/", 4) != 0 || !operation_token(path + 4))
+            return response_error("404 Not Found", "Unknown API path.");
+        path_operation = path + 4;
+    }
+    if (!query)
+        query = "";
+
+    char form[FORM_LIMIT + 1];
+    bool write = method && strcmp(method, "POST") == 0;
+    if (usb && write)
+        return response_error("403 Forbidden", "The USB API is read-only.");
+    const char *wlan = wlan_action(path_operation);
+    if (usb && wlan)
+        return response_error("404 Not Found", "Unknown API operation.");
+    if (wlan && *origin == '\0')
+        return response_error("403 Forbidden", "Sign in over HTTPS to use Wi-Fi uplink settings.");
+    bool upload = write && (path_operation ? strcmp(path_operation, "fir-upload") == 0 : *query != '\0');
+    if (write) {
+        const char *request_origin = getenv("HTTP_ORIGIN");
+        if (*origin == '\0' || !request_origin || strcmp(request_origin, origin) != 0)
+            return response_error("403 Forbidden", "Request origin not allowed.");
+    } else if (!method || strcmp(method, "GET") != 0) {
+        return method_not_allowed(usb);
+    } else if (versioned && *query == '\0') {
+        return respond_api_index(!usb && *origin != '\0', meter_socket != NULL, usb);
+    }
+    if (path_operation && !write && !wlan && !find_read(path_operation) &&
+        !(meter_socket && local_dsp_operation(path_operation, usb)))
+        return response_error("404 Not Found", "Unknown API operation.");
+    if (write && !upload) {
+        if (*query != '\0' || !read_post_form(form))
+            return response_error("400 Bad Request", "Invalid request.");
+    } else {
+        size_t length = strnlen(query, FORM_LIMIT + 1);
+        if (length > FORM_LIMIT)
+            return response_error("400 Bad Request", "Invalid request.");
+        memcpy(form, query, length + 1);
+    }
+
+    const char *values[FIELD_COUNT] = { 0 };
+    unsigned fields = parse_form(form, path_operation, values);
+    if (!fields)
+        return response_error("400 Bad Request", "Invalid request.");
+    if (wlan)
+        return respond_wlan(binary, wlan, write, fields, values);
+
+    return run_service_request(binary, address, port, lock_path, meter_socket, usb_device,
+                               write, upload, NULL, fields, values);
+}
+
+static int run_service_request(const char *binary, const char *address, const char *port,
+                               const char *lock_path, const char *meter_socket, const char *usb_device,
+                               bool write, bool upload, const char *upload_file,
+                               unsigned fields, const char *const values[])
+{
+    bool usb = usb_device != NULL;
+    bool broker_only = !usb && address == NULL;
+    const char *args[FIELD_COUNT + 4] = { binary };
+    size_t next_arg = 2;
+    struct fir_import fir_upload;
+    unsigned fir_channel = CHANNEL_COUNT;
+    bool local = false, text = false, readback = false, preset_directory = false;
+    bool include_settings_version = false, direct_status = false;
+    struct dsp_cache cache;
+    const uint8_t *cached_config = NULL;
+    const char *settings_version = values[FIELD_SETTINGS_VERSION];
+    bool recall = write && strcmp(values[FIELD_OP], "preset-recall") == 0;
+    bool store = write && strcmp(values[FIELD_OP], "preset-store") == 0;
+    if (upload) {
+        if ((fields & ~HAS_SETTINGS_VERSION) != CHANNEL_WRITE_FIELDS || strcmp(values[FIELD_OP], "fir-upload") != 0)
+            return response_error("400 Bad Request", "Invalid FIR upload.");
+        const char *target = values[FIELD_CHANNEL];
+        fir_channel = find_channel(target, strlen(target));
+        if (!fir_import_supported(fir_channel) || strcmp(target, channels[fir_channel]) != 0)
+            return response_error("400 Bad Request", "Invalid FIR channel.");
+        bool valid = upload_file ? parse_fir_import(&fir_upload, values[FIELD_VALUE], upload_file, 0)
+                                 : read_fir_post(&fir_upload, values[FIELD_VALUE]);
+        if (!valid)
+            return response_error("400 Bad Request", "Invalid filter name or coefficient file.");
+    } else if (recall || store) {
+        bool guarded_recall = recall && (fields & HAS_ARG1);
+        unsigned required = store ? PRESET_STORE_FIELDS : PRESET_RECALL_FIELDS;
+        if (guarded_recall)
+            required |= HAS_ARG1;
+        if ((fields & ~HAS_SETTINGS_VERSION) != required)
+            return response_error("400 Bad Request", "Invalid preset request.");
+        args[1] = store ? "--store-preset" : guarded_recall ? "--recall-preset-if-name" : "--recall-preset";
+        args[next_arg++] = values[FIELD_VALUE];
+        if (store || guarded_recall)
+            args[next_arg++] = values[FIELD_ARG1];
+        if (store)
+            args[next_arg++] = values[FIELD_ARG1 + 1];
+    } else if (write) {
+        if ((fields & CHANNEL_WRITE_FIELDS) != CHANNEL_WRITE_FIELDS)
+            return response_error("400 Bad Request", "Invalid request.");
+        enum mode mode = find_write(values[FIELD_OP]);
+        if (mode == IDENTIFY)
+            return response_error("404 Not Found", "Unknown API operation.");
+        unsigned field_end = FIELD_VALUE + write_operand_counts[mode];
+        unsigned operands = write_fields(mode);
+        const char *readback_option = setting_readback_option(mode);
+        bool form_readback = (fields & HAS_READBACK) != 0;
+        if (form_readback) {
+            if (!readback_option || strcmp(values[FIELD_READBACK], "1") != 0)
+                return response_error("400 Bad Request", "Invalid readback request.");
+            operands |= HAS_READBACK;
+        }
+        if (accepts_settings_version(mode))
+            operands |= fields & HAS_SETTINGS_VERSION;
+        if (fields != operands)
+            return response_error("400 Bad Request", "Invalid request.");
+
+        const char *target = values[FIELD_CHANNEL];
+        unsigned channel = find_channel(target, strlen(target));
+        if (!setting_supports_channel(mode, channel) || strcmp(target, channels[channel]) != 0)
+            return response_error("400 Bad Request", "Invalid channel or value.");
+        const char *requested_readback = broker_only ? NULL : getenv("HTTP_X_DSP408_READBACK");
+        readback = readback_option &&
+                   (form_readback || (requested_readback && strcmp(requested_readback, "1") == 0));
+        args[1] = readback ? readback_option : settings[mode].option;
+        args[next_arg++] = channels[channel];
+        for (unsigned field = FIELD_VALUE; field < field_end; field++)
+            args[next_arg++] = values[field];
+    } else if (meter_socket && local_dsp_operation(values[FIELD_OP], usb)) {
+        if (fields != HAS_OP)
+            return response_error("400 Bad Request", "Invalid request.");
+        return respond_local_dsp(meter_socket, values[FIELD_OP]);
+    } else {
+        const struct read_operation *read = find_read(values[FIELD_OP]);
+        if (!read || (usb && !(read->response & USB_READ)))
+            return response_error("404 Not Found", "Unknown API operation.");
+        if (fields != (HAS_OP | read->operands))
+            return response_error("400 Bad Request", "Invalid request.");
+        local = (read->response & LOCAL_JSON) != 0;
+        if (usb && local) {
+            response_headers("200 OK");
+            printf("\r\n{\"firmware\":\"%s\",\"preset_write\":false,\"fir_import_channels\":[],"
+                   "\"write_channels\":{\"--set-gain\":[],\"--set-mute\":[]}}\n", supported_firmware);
+            return 0;
+        }
+        text = (read->response & TEXT) != 0;
+        preset_directory = (read->response & CACHED_PRESETS) != 0;
+        if (!usb && meter_socket && (read->response & STATUS_WITH_METERS)) {
+            int response = respond_live_sample(meter_socket, true);
+            if (response >= 0)
+                return response;
+            if (broker_only)
+                return response_error("503 Service Unavailable", "The DSP status is unavailable.");
+            direct_status = true;
+        }
+        if (!usb && meter_socket && (read->response & (CACHED_JSON | CACHED_PRESETS))) {
+            if (load_web_dsp_cache(meter_socket, &cache) == 0) {
+                if (cache.state != DSP_CACHE_READY)
+                    return response_error("503 Service Unavailable", "The DSP is not ready. Waiting for synchronization.");
+                if (preset_directory) {
+                    if (cache.presets.slots == PRESET_ALL_SLOTS)
+                        return respond_cached_presets(&cache, text);
+                } else {
+                    cached_config = cache.config;
+                    include_settings_version = (read->response & VERSIONED_CACHED_JSON) == VERSIONED_CACHED_JSON;
+                }
+            } else if (broker_only || errno != ENOENT) {
+                return response_error("503 Service Unavailable", "The DSP status is unavailable.");
+            }
+        }
+        args[1] = read->option;
+        if (read->operands & HAS_CHANNEL)
+            args[next_arg++] = values[FIELD_CHANNEL];
+        if (read->operands & HAS_VALUE)
+            args[next_arg++] = values[FIELD_VALUE];
+    }
+
+    if (settings_version) {
+        size_t length = strlen(settings_version);
+        if (length == 0 || length > 19 || settings_version[0] == '0' ||
+            strspn(settings_version, "0123456789") != length)
+            return response_error("400 Bad Request", "Invalid settings version.");
+        if (!meter_socket)
+            return response_error("503 Service Unavailable", "The DSP settings snapshot is unavailable.");
+    }
+
+    int lock = -1, priority = -1;
+    struct dsp_loan loan;
+    bool borrowed = false;
+    struct sockaddr_in destination = { .sin_family = AF_INET };
+    if (usb) {
+        args[next_arg++] = "--usb-device";
+        args[next_arg] = usb_device;
+    } else if (!local && !broker_only) {
+        unsigned numeric_port;
+        if (inet_pton(AF_INET, address, &destination.sin_addr) != 1 ||
+            !parse_integer(port, "DSP port", 1, UINT16_MAX, &numeric_port))
+            return response_error("503 Service Unavailable", "Invalid DSP configuration.");
+        destination.sin_port = htons((uint16_t)numeric_port);
+        args[next_arg++] = address;
+        args[next_arg] = port;
+    }
+    if (!local && !cached_config) {
+        if (meter_socket) {
+            priority = lock_meter_priority(lock_path);
+            if (priority < 0)
+                return response_error("503 Service Unavailable", "The DSP is currently unavailable.");
+            if (!usb && !direct_status) {
+                // The nonblocking check keeps requests responsive while the broker is synchronizing.
+                close(priority);
+                priority = -1;
+                borrowed = borrow_dsp_session(meter_socket, &loan) == 0;
+                if (!borrowed && (broker_only || settings_version || !legacy_meter_path(meter_socket, errno)))
+                    return response_error("503 Service Unavailable", "The DSP is not ready. Waiting for synchronization.");
+            }
+            if (borrowed && settings_version) {
+                if (load_dsp_cache(meter_socket, &cache) != 0 || cache.state != DSP_CACHE_READY) {
+                    finish_dsp_session(&loan, true, NULL, false);
+                    return response_error("503 Service Unavailable", "The DSP settings snapshot is unavailable.");
+                }
+                char current[21];
+                snprintf(current, sizeof(current), "%" PRId64, cache.recorded_at_ms);
+                if (strcmp(settings_version, current) != 0) {
+                    finish_dsp_session(&loan, true, NULL, false);
+                    return response_error("409 Conflict", "DSP settings changed. Review the current values before applying again.");
+                }
+            }
+            // Another request may have filled the directory while this request was acquiring its loan.
+            if (borrowed && preset_directory && load_web_dsp_cache(meter_socket, &cache) == 0 &&
+                cache.state == DSP_CACHE_READY && cache.presets.slots == PRESET_ALL_SLOTS) {
+                finish_dsp_session(&loan, true, NULL, false);
+                return respond_cached_presets(&cache, text);
+            }
+            if (!borrowed) {
+                if (priority < 0)
+                    priority = lock_meter_priority(lock_path);
+                if (priority < 0)
+                    return response_error("503 Service Unavailable", "The DSP is currently unavailable.");
+                if (pause_meter_service(meter_socket) < 0) {
+                    const char *error = errno == ETIMEDOUT ? "Timed out while pausing the level meter service."
+                                                          : "Could not pause the level meter service.";
+                    close(priority);
+                    return response_error("503 Service Unavailable", error);
+                }
+            }
+        }
+        if (!borrowed) {
+            // The child inherits the locks while it uses its own DSP session.
+            lock = usb ? lock_file(lock_path, 0) : open(lock_path, O_CREAT | O_WRONLY | O_NOFOLLOW, 0600);
+            if (lock < 0 || (!usb && flock(lock, LOCK_EX | LOCK_NB) < 0)) {
+                if (lock >= 0)
+                    close(lock);
+                if (priority >= 0)
+                    close(priority);
+                return response_error("503 Service Unavailable", "The DSP is currently unavailable.");
+            }
+        }
+    }
+
+    char output[RESPONSE_LIMIT + 1];
+    size_t length = 0;
+    struct dsp_capture *capture = NULL;
+    if (borrowed && (write || preset_directory)) {
+        capture = mmap(NULL, sizeof(*capture), PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+        if (capture == MAP_FAILED) {
+            finish_dsp_session(&loan, true, NULL, false);
+            return response_error("503 Service Unavailable", "Could not prepare the DSP write.");
+        }
+    }
+    int status;
+    if (upload && borrowed) {
+        struct session session = { .fd = loan.fd, .loan = &loan, .capture = capture };
+        status = write_fir_import(&session, fir_channel, &fir_upload);
+    } else if (upload) {
+        status = run_fir_import(&destination, fir_channel, &fir_upload);
+    } else {
+        status = capture_cli(args, NULL, output, &length, borrowed ? &loan : NULL, capture, cached_config);
+    }
+    if (borrowed) {
+        bool preset_conflict = (store || recall) && status == PRESET_SLOT_CHANGED;
+        bool healthy = status == 0 || status == 2 || preset_conflict || status == CROSSOVER_SETTINGS_UNSUPPORTED ||
+                       (!write && (status == FIR_COEFFICIENTS_UNAVAILABLE || status == DSP_SYSTEM_INFO_UNAVAILABLE));
+        const struct dsp_capture *verified = status == 0 || preset_conflict ? capture : NULL;
+        if (finish_dsp_session(&loan, healthy, verified, recall && status == 0) != 0 &&
+            (status == 0 || verified))
+            status = 1;
+    }
+    if (capture)
+        munmap(capture, sizeof(*capture));
+    if (lock >= 0)
+        close(lock);
+    if (priority >= 0)
+        close(priority);
+    if ((store || recall) && status == PRESET_SLOT_CHANGED)
+        return response_error("409 Conflict", "The name in the preset slot has changed. Reload the preset list.");
+    if ((recall || store) && status != 0)
+        return status == 2 ? response_error("400 Bad Request", "Invalid preset slot or name.") :
+               response_error("502 Bad Gateway", "Could not verify the preset operation. Reload the channel status and preset list.");
+    if (upload && status != 0)
+        return response_error("502 Bad Gateway", "Could not fully verify the FIR import.");
+    if (write && status == CROSSOVER_SETTINGS_UNSUPPORTED)
+        return response_error("409 Conflict", "The DSP reports crossover settings outside the supported editor range.");
+    if (!write && status == FIR_COEFFICIENTS_UNAVAILABLE)
+        return response_error("409 Conflict", "The DSP has no readable FIR coefficients for this channel.");
+    if (!write && status == DSP_SYSTEM_INFO_UNAVAILABLE)
+        return response_error("502 Bad Gateway", "The DSP system info needed for the export is unavailable.");
+    if (status == 2)
+        return response_error("400 Bad Request", "Invalid channel or value.");
+    if (status != 0 || ((!write || readback) && (text ? length == 0 : !json_object_complete(output, length))))
+        return response_error("502 Bad Gateway", "The DSP request failed.");
+
+    response_headers("200 OK");
+    fputs("\r\n", stdout);
+    if (write && !readback)
+        puts("{\"ok\":true}");
+    else if (text)
+        print_text_response(output, length);
+    else if (include_settings_version) {
+        printf("{\"settings_version\":\"%" PRId64 "\",", cache.recorded_at_ms);
+        fwrite(output + 1, 1, length - 1, stdout);
+    } else
+        fwrite(output, 1, length, stdout);
+    return 0;
+}
+
+int run_local_control(const char *binary, const char *lock_path, const char *meter_socket,
+                      int argc, char *argv[])
+{
+    const char *command = *argv++;
+    argc--;
+    const char *operation = command;
+    bool write = false;
+    if (strcmp(command, "get") == 0) {
+        if (argc == 0)
+            return response_error("400 Bad Request", "Specify a read operation after get.");
+        operation = *argv++;
+        argc--;
+    } else if (strcmp(command, "status") == 0) {
+        operation = "channel-status";
+    } else if (strcmp(command, "connection") == 0) {
+        operation = "cached-status";
+    } else if (strcmp(command, "meters") == 0) {
+        operation = "live-meters";
+    } else if (strcmp(command, "presets") == 0) {
+        operation = "presets-json";
+    } else {
+        write = true;
+    }
+
+    static const char confirm[] = "1";
+    const char *values[FIELD_COUNT] = { [FIELD_OP] = operation };
+    unsigned fields = HAS_OP;
+    const char *upload_file = NULL;
+    if (!write) {
+        const struct read_operation *read = find_read(operation);
+        if (!read && !local_dsp_operation(operation, false))
+            return response_error("404 Not Found", "Unknown read operation. See dspctl --help.");
+        unsigned operands = read ? read->operands : 0;
+        int count = !!(operands & HAS_CHANNEL) + !!(operands & HAS_VALUE);
+        if (argc != count)
+            return response_error("400 Bad Request", "Invalid number of operands. See dspctl --help.");
+        if (operands & HAS_CHANNEL)
+            values[FIELD_CHANNEL] = *argv++;
+        if (operands & HAS_VALUE)
+            values[FIELD_VALUE] = *argv;
+        fields |= operands;
+    } else if (strcmp(operation, "preset-recall") == 0 || strcmp(operation, "preset-store") == 0) {
+        bool store = strcmp(operation, "preset-store") == 0;
+        if (store ? argc != 3 : argc < 1 || argc > 2)
+            return response_error("400 Bad Request", "Invalid preset operands. See dspctl --help.");
+        values[FIELD_VALUE] = argv[0];
+        fields = PRESET_RECALL_FIELDS;
+        if (argc >= 2) {
+            values[FIELD_ARG1] = argv[1];
+            fields |= HAS_ARG1;
+        }
+        if (store) {
+            values[FIELD_ARG1 + 1] = argv[2];
+            fields = PRESET_STORE_FIELDS;
+        }
+    } else if (strcmp(operation, "fir-upload") == 0) {
+        if (argc != 3)
+            return response_error("400 Bad Request", "Specify the FIR channel, name and file or - for stdin.");
+        values[FIELD_CHANNEL] = argv[0];
+        values[FIELD_VALUE] = argv[1];
+        upload_file = argv[2];
+        fields = CHANNEL_WRITE_FIELDS;
+    } else {
+        enum mode mode = find_write(operation);
+        if (mode == IDENTIFY)
+            return response_error("404 Not Found", "Unknown command. See dspctl --help.");
+        if (argc != 1 + write_operand_counts[mode])
+            return response_error("400 Bad Request", "Invalid number of operands. See dspctl --help.");
+        for (int index = 0; index < argc; index++)
+            values[FIELD_CHANNEL + index] = argv[index];
+        fields = write_fields(mode);
+        if (setting_readback_option(mode)) {
+            values[FIELD_READBACK] = confirm;
+            fields |= HAS_READBACK;
+        }
+    }
+
+    if (!dsp_broker_running(meter_socket))
+        return response_error("503 Service Unavailable", "The DSP service is unavailable.");
+    return run_service_request(binary, NULL, NULL, lock_path, meter_socket, NULL,
+                               write, upload_file != NULL, upload_file, fields, values);
+}

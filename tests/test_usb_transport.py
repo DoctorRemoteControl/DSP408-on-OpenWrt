@@ -1,0 +1,401 @@
+"""Exercise the normal CLI against simulated hidraw system calls and DSP reports."""
+
+import json
+import fcntl
+import os
+from pathlib import Path
+import shlex
+import socket
+import subprocess
+import tempfile
+import time
+import unittest
+
+from api_contract import validate_response
+from test_info import (
+    BLOCKS, METER_REQUEST, METER_RESPONSE, REQUESTS, RESPONSES, RUNNER as TCP_RUNNER, STATUS_BLOCK_INDICES,
+    V0104_BLOCKS, V0104_CROSSOVER_INDICES, V0104_METER_RESPONSE, V0104_RESPONSES, block_request,
+    compact_v0104_handshake, v0104_crossover_blocks, configuration_frame, with_checksum,
+)
+
+
+RUNNER = shlex.split(os.environ.get("DSP408_USB_TEST_RUNNER", "./build/usb/test-dsp408-hidraw"))
+DEVICE = "/dev/hidraw999999991"
+ORIGIN = "http://192.0.2.1:8080"
+
+
+class UsbTransportTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory(prefix="dsp408-usb-test-")
+        self.addCleanup(directory.cleanup)
+        self.lock = Path(directory.name) / "dsp.lock"
+        self.meter_socket = Path(directory.name) / "meter.sock"
+
+    def run_usb(self, options=(), exchanges=(), bad_descriptor=False, *, suffix=(), env_extra=None, body=None):
+        host, device = socket.socketpair(type=socket.SOCK_DGRAM)
+        with host, device:
+            device.settimeout(2)
+            env = dict(os.environ, DSP408_TEST_HIDRAW_FD=str(host.fileno()))
+            env.update(env_extra or {})
+            if bad_descriptor:
+                env["DSP408_TEST_HIDRAW_BAD_DESCRIPTOR"] = "1"
+            with subprocess.Popen(
+                [*RUNNER, *options, "--usb-device", DEVICE, *suffix],
+                env=env, pass_fds=(host.fileno(),),
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            ) as process:
+                try:
+                    self.exchange(device, exchanges)
+                    out, err = process.communicate(input=body, timeout=2)
+                    device.setblocking(False)
+                    with self.assertRaises(BlockingIOError, msg="Unexpected USB request"):
+                        device.recv(256)
+                    return process.returncode, out, err
+                except BaseException:
+                    process.kill()
+                    raise
+
+    def exchange(self, device, exchanges):
+        for request, responses in exchanges:
+            self.assertEqual(device.recv(256), b"\0" + request.ljust(64, b"\0"))
+            for response in responses:
+                device.send(response.ljust(64, b"\xa5"))
+
+    def cgi_args(self, has_meter_socket=False):
+        args = [ORIGIN, str(self.lock)]
+        if has_meter_socket:
+            args.append(str(self.meter_socket))
+        return args
+
+    def cgi_environment(self, operation, body=None, query=""):
+        env = dict(PATH_INFO=operation, QUERY_STRING=query, REQUEST_METHOD="GET")
+        if body is not None:
+            env.update(REQUEST_METHOD="POST", HTTP_ORIGIN=ORIGIN,
+                       CONTENT_TYPE="application/x-www-form-urlencoded", CONTENT_LENGTH=str(len(body)))
+        return env
+
+    def cgi(self, operation, expected=200, exchanges=(), *, has_meter_socket=False, body=None, query=""):
+        status, out, err = self.run_usb(("--cgi",), exchanges, suffix=self.cgi_args(has_meter_socket),
+                                        env_extra=self.cgi_environment(operation, body, query), body=body)
+        self.assertEqual(status, 0, err)
+        return self.assert_cgi_response(out, expected)
+
+    def assert_cgi_response(self, output, expected):
+        headers, separator, body = output.partition("\n\n")
+        self.assertTrue(separator, output)
+        self.assertIn(f"Status: {expected} ", headers, output)
+        return json.loads(body)
+
+    def test_identifies_firmware_with_report_padding(self):
+        status, out, err = self.run_usb(exchanges=handshake())
+        self.assertEqual(status, 0, err)
+        self.assertEqual(out, "DSP: FIR408 V0113P\n")
+
+    def test_dump_uses_the_declared_report_length_and_checks_reply_identity(self):
+        exchanges = handshake()
+        for index, frame in BLOCKS.items():
+            replies = [frame]
+            if index == 0:
+                replies = [b"unrelated", BLOCKS[1], frame[:-1] + bytes([frame[-1] ^ 1]), frame]
+            exchanges.append((block_request(index), replies))
+        status, out, err = self.run_usb(("--dump",), exchanges)
+        self.assertEqual(status, 0, err)
+        blocks = json.loads(out)["blocks"]
+        self.assertEqual([bytes.fromhex(block["raw_hex"]) for block in blocks], list(BLOCKS.values()))
+
+    def test_reads_meters_as_json(self):
+        status, out, err = self.run_usb(("--meters-json",), handshake() + [(METER_REQUEST, [METER_RESPONSE])])
+        self.assertEqual(status, 0, err)
+        self.assertEqual(len(json.loads(out)["channels"]), 12)
+
+    def test_dumps_all_v0104_blocks_including_the_short_final_block(self):
+        exchanges = handshake(V0104_RESPONSES)
+        exchanges += [(block_request(index), [frame]) for index, frame in enumerate(V0104_BLOCKS)]
+        status, out, err = self.run_usb(("--dump",), exchanges)
+        self.assertEqual(status, 0, err)
+        blocks = json.loads(out)["blocks"]
+        self.assertEqual(tuple(bytes.fromhex(block["raw_hex"]) for block in blocks), V0104_BLOCKS)
+
+    def test_reads_v0104_meters_with_the_classic_level_scale(self):
+        for identity in ("DSP408 V0104", "DSP408 V0104P"):
+            with self.subTest(firmware=identity):
+                exchanges = handshake(compact_v0104_handshake(identity)) + [
+                    (METER_REQUEST, [V0104_METER_RESPONSE]), (block_request(27), [V0104_BLOCKS[27]]),
+                ]
+                status, out, err = self.run_usb(("--meters-json",), exchanges)
+                self.assertEqual(status, 0, err)
+                result = json.loads(out)
+                self.assertEqual(result["firmware"], identity)
+                self.assertEqual([row["level_db"] for row in result["channels"]],
+                                 [-31.88, -140.0, None, None, 0.0] + [-140.0] * 7)
+                self.assertIs(result["channels"][-1]["output_dynamics"]["overview_indicator"], True)
+
+    def test_v0104p_usb_allows_identity_but_stops_before_config_dump(self):
+        exchanges = handshake(compact_v0104_handshake("DSP204 V0104P"))
+        status, out, err = self.run_usb(exchanges=exchanges)
+        self.assertEqual(status, 0, err)
+        self.assertEqual(out, "DSP: DSP204 V0104P\n")
+        status, out, err = self.run_usb(("--dump",), exchanges)
+        self.assertNotEqual(status, 0, err)
+        self.assertEqual(out, "")
+
+    def test_mini_usb_meters_use_unsigned_q27_and_aggregate_indicators(self):
+        for name in ("4x4MINI V010", "4x4MINIPRO V010"):
+            with self.subTest(firmware=name):
+                setup = mini_handshake(name)
+                meter = mini_meter(0x8b, 0, 1)
+                blocks = []
+                for block, offset, ratio in ((3, 20, 7), (4, 44, 0), (7, 42, 2)):
+                    values = bytearray(50)
+                    values[offset] = ratio
+                    blocks.append((block_request(block), [configuration_frame(block, values)]))
+                exchanges = handshake(setup) + [(METER_REQUEST, [meter]), *blocks]
+                status, output, error = self.run_usb(("--meters-json",), exchanges)
+                self.assertEqual(status, 0, error)
+                reading = json.loads(output)
+                self.assertEqual(reading["firmware"], name)
+                self.assertIs(reading["input_signal"], False)
+                self.assertIs(reading["input_clip"], True)
+                rows = reading["channels"]
+                self.assertEqual([row["id"] for row in rows],
+                                 ["InA", "InB", "InC", "InD", "Out1", "Out2", "Out3", "Out4"])
+                self.assertEqual([row["level_db"] for row in rows],
+                                 [-16.94, 0.0, -30.10, -282.56, -42.14, -282.56, 25.11, 6.09])
+                self.assertEqual([row["editor_level_db"] for row in rows], [row["level_db"] for row in rows])
+                self.assertTrue(all(row["clip"] is None and row["limiter_active"] is None for row in rows))
+                self.assertEqual([row["output_dynamics"]["compressor_active"] for row in rows[4:]],
+                                 [True, True, False, True])
+                self.assertEqual([row["output_dynamics"]["overview_indicator"] for row in rows[4:]],
+                                 [True, False, False, True])
+                self.assertTrue(all(row["output_dynamics"]["limiter_indicator"] is None for row in rows[4:]))
+
+                status, output, error = self.run_usb(("--clip",), handshake(setup) + [(METER_REQUEST, [meter])])
+                self.assertEqual(status, 0, error)
+                self.assertEqual(output.splitlines(), [f"DSP: {name}", "Inputs CLIP on"])
+                status, output, error = self.run_usb(("--meters",), exchanges)
+                self.assertEqual(status, 0, error)
+                self.assertIn("25.11 dB", output)
+                self.assertIn("Inputs SIGNAL off", output)
+                self.assertIn("Inputs CLIP on", output)
+
+    def test_mini_usb_preserves_levels_when_optional_fields_are_unavailable(self):
+        setup = mini_handshake("4x4MINI V010")
+        meter = mini_meter(1, 255, 0)
+        wrong_size = configuration_frame(3, bytes(49))
+        response = self.cgi("/v1/meters", exchanges=handshake(setup) + [
+            (METER_REQUEST, [meter]), (block_request(3), [wrong_size]),
+        ])
+        self.assertIsNone(response["input_signal"])
+        self.assertIs(response["input_clip"], False)
+        self.assertIsNone(response["channels"][4]["output_dynamics"]["overview_indicator"])
+        self.assertEqual(response["channels"][4]["level_db"], -42.14)
+
+    def test_mini_usb_meter_profiles_reject_dump_and_channel_status(self):
+        exchanges = handshake(mini_handshake("4x4MINIPRO V010"))
+        for command in ("--dump", "--status", "--channel-status"):
+            with self.subTest(command=command):
+                status, output, error = self.run_usb((command,), exchanges)
+                self.assertNotEqual(status, 0, error)
+                self.assertEqual(output, "")
+
+    def test_reads_crossovers_over_cli_and_http_usb_transport(self):
+        blocks = v0104_crossover_blocks()
+        exchanges = handshake(V0104_RESPONSES)
+        exchanges += [(block_request(index), [blocks[index]]) for index in V0104_CROSSOVER_INDICES]
+        status, output, error = self.run_usb(("--crossovers-json",), exchanges)
+        self.assertEqual(status, 0, error)
+        cli = json.loads(output)
+        self.assertEqual(cli["inputs"][0]["hp"]["mode"], "bypass")
+        self.assertEqual(cli["outputs"][1]["hp"]["frequency_hz"], 1000.0)
+        self.assertEqual(self.cgi("/v1/crossovers-json", exchanges=exchanges), cli)
+
+    def test_refuses_configuration_for_firmware_without_usb_evidence(self):
+        init, identity, system = V0104_RESPONSES
+        unknown_identity = with_checksum(identity[:-1].replace(b"V0104", b"V0103"))
+        status, _, err = self.run_usb(("--dump",), handshake((init, unknown_identity, system)))
+        self.assertEqual(status, 1)
+        self.assertIn("require FIR408 V0113P or DSP408 V0104", err)
+
+    def test_refuses_mismatched_hid_report_descriptor(self):
+        status, _, err = self.run_usb(bad_descriptor=True)
+        self.assertEqual(status, 1)
+        self.assertIn("HID report descriptor", err)
+
+    def test_refuses_setting_writes(self):
+        status, _, err = self.run_usb(("--set-gain", "Out8", "-0.5"))
+        self.assertEqual(status, 2)
+        self.assertIn("USB supports", err)
+
+    def test_default_build_has_no_usb_transport(self):
+        result = subprocess.run([*TCP_RUNNER, "--help"], capture_output=True, text=True, check=True)
+        self.assertNotIn("--usb-device", result.stdout)
+        for options, suffix in (([], []), (["--cgi"], self.cgi_args()),
+                                (["--meterd"], [str(self.lock), str(self.meter_socket)])):
+            with self.subTest(options=options):
+                env = dict(os.environ, **self.cgi_environment("/v1"))
+                result = subprocess.run([*TCP_RUNNER, *options, "--usb-device", DEVICE, *suffix],
+                                        capture_output=True, text=True, env=env, timeout=2)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn("make USB=1", result.stderr)
+
+    def test_usb_cgi_index_lists_only_supported_reads_and_no_writes(self):
+        result = self.cgi("/v1", has_meter_socket=True)
+        self.assertFalse(result["write_enabled"])
+        self.assertEqual(result["write"], {})
+        self.assertEqual(set(result["read"]), {
+            "capabilities", "status", "channel-status", "channels", "matrix", "matrix-json",
+            "dump", "meters", "clip", "live-meters", "crossovers", "crossovers-json",
+        })
+        result = self.cgi("/v1/capabilities")
+        self.assertFalse(result["preset_write"])
+        self.assertFalse(result["fir_import_channels"])
+        self.assertTrue(all(not channels for channels in result["write_channels"].values()))
+
+    def test_usb_cgi_refuses_writes_and_unavailable_reads_without_usb_traffic(self):
+        self.cgi("/v1/gain", 403, body="channel=Out8&value=-0.5")
+        self.cgi("", 403, body="op=preset-recall&value=U01")
+        self.cgi("/v1/fir-upload", 403, body="unsafe body")
+        self.cgi("/v1/cached-status", 404, has_meter_socket=True)
+        self.cgi("/v1/presets", 404)
+        self.cgi("", 404, query="op=presets")
+        self.cgi("/v1/live-meters", 404)
+
+    def test_usb_cgi_reports_get_as_its_only_allowed_method(self):
+        env = self.cgi_environment("/v1/meters")
+        env["REQUEST_METHOD"] = "PUT"
+        status, out, err = self.run_usb(("--cgi",), suffix=self.cgi_args(), env_extra=env)
+        self.assertEqual(status, 0, err)
+        self.assert_cgi_response(out, 405)
+        self.assertIn("Allow: GET", out.partition("\n\n")[0].splitlines())
+
+    def test_usb_cgi_refuses_a_fifo_as_the_lock_file_without_waiting(self):
+        os.mkfifo(self.lock)
+        self.cgi("/v1/meters", 503)
+
+    def test_usb_cgi_reads_meters_under_the_shared_lock(self):
+        with self.lock.open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.cgi("/v1/meters", 503)
+        reply = self.cgi("/v1/meters", exchanges=handshake() + [(METER_REQUEST, [METER_RESPONSE])])
+        self.assertEqual(reply["firmware"], "FIR408 V0113P")
+        self.assertEqual(len(reply["channels"]), 12)
+
+    def test_usb_cgi_reads_status_without_the_ethernet_settings_snapshot(self):
+        exchanges = handshake() + [(block_request(index), [BLOCKS[index]]) for index in STATUS_BLOCK_INDICES]
+        result = self.cgi("/v1/status", exchanges=exchanges + [(METER_REQUEST, [METER_RESPONSE])],
+                          has_meter_socket=True)
+        self.assertNotIn("settings_version", result)
+        self.assertEqual(result["firmware"], "FIR408 V0113P")
+        self.assertEqual(len(result["channels"]), 12)
+        self.assertIn("level_db", result["channels"][0])
+
+    def test_usb_meter_daemon_reuses_one_session_and_pauses_for_cgi_reads(self):
+        host, device = socket.socketpair(type=socket.SOCK_DGRAM)
+        with host, device, tempfile.TemporaryFile() as errors:
+            device.settimeout(2)
+            env = dict(os.environ, DSP408_TEST_HIDRAW_FD=str(host.fileno()))
+            passed = (host.fileno(),)
+            worker_args = [*RUNNER, "--meterd", "--usb-device", DEVICE, str(self.lock), str(self.meter_socket)]
+            with subprocess.Popen(worker_args, env=env, pass_fds=passed,
+                                  stdout=subprocess.DEVNULL, stderr=errors) as worker:
+                try:
+                    deadline = time.monotonic() + 2
+                    while worker.poll() is None and not self.meter_socket.is_socket() and time.monotonic() < deadline:
+                        time.sleep(0.01)
+                    errors.seek(0)
+                    self.assertTrue(self.meter_socket.is_socket(), errors.read().decode())
+                    self.assertIsNone(worker.poll())
+
+                    def read(operation, exchanges, firmware="DSP408 V0104", channel_count=12):
+                        args = [*RUNNER, "--cgi", "--usb-device", DEVICE, *self.cgi_args(True)]
+                        extra = self.cgi_environment(f"/v1/{operation}")
+                        with subprocess.Popen(args, env=dict(env, **extra), pass_fds=passed,
+                                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as cgi:
+                            try:
+                                self.exchange(device, exchanges)
+                                out, err = cgi.communicate(timeout=2)
+                                self.assertEqual(cgi.returncode, 0, err)
+                                payload = self.assert_cgi_response(out, 200)
+                                self.assertEqual(payload["firmware"], firmware)
+                                self.assertEqual(len(payload["channels"]), channel_count)
+                                validate_response("get", operation, 200, payload)
+                                return payload
+                            except BaseException:
+                                cgi.kill()
+                                raise
+
+                    meters = [(METER_REQUEST, [V0104_METER_RESPONSE]), (block_request(27), [V0104_BLOCKS[27]])]
+                    read("live-meters", handshake(V0104_RESPONSES) + meters)
+                    time.sleep(0.3)
+                    read("live-meters", meters)
+                    read("meters", handshake(V0104_RESPONSES) + meters)
+                    read("live-meters", handshake(V0104_RESPONSES) + meters)
+
+                    for firmware in ("4x4MINI V010", "4x4MINIPRO V010"):
+                        with self.subTest(firmware=firmware):
+                            # The unused high compressor bits require no block queries.
+                            mini = handshake(mini_handshake(firmware)) + [(METER_REQUEST, [mini_meter(0x80, 1, 0)])]
+                            direct = read("meters", mini, firmware, 8)
+                            self.assertEqual(read("live-meters", mini, firmware, 8), direct)
+                            self.assertIs(direct["input_signal"], True)
+                            self.assertIs(direct["input_clip"], False)
+                            self.assertIs(direct["channels"][-1]["output_dynamics"]["overview_indicator"], False)
+                finally:
+                    worker.terminate()
+                    try:
+                        worker.wait(timeout=3)
+                    except subprocess.TimeoutExpired:
+                        worker.kill()
+                        worker.wait(timeout=3)
+            self.assertEqual(worker.returncode, 0)
+            self.assertFalse(self.meter_socket.exists())
+
+    def test_usb_meter_daemon_stops_during_an_unanswered_handshake(self):
+        host, device = socket.socketpair(type=socket.SOCK_DGRAM)
+        with host, device:
+            device.settimeout(2)
+            env = dict(os.environ, DSP408_TEST_HIDRAW_FD=str(host.fileno()))
+            args = [*RUNNER, "--meterd", "--usb-device", DEVICE, str(self.lock), str(self.meter_socket)]
+            with subprocess.Popen(args, env=env, pass_fds=(host.fileno(),), stderr=subprocess.DEVNULL) as worker:
+                try:
+                    deadline = time.monotonic() + 2
+                    while worker.poll() is None and not self.meter_socket.is_socket() and time.monotonic() < deadline:
+                        time.sleep(0.01)
+                    self.assertTrue(self.meter_socket.is_socket())
+                    with socket.socket(socket.AF_UNIX) as client:
+                        client.connect(str(self.meter_socket))
+                        client.sendall(b"M")
+                        self.assertEqual(device.recv(256), b"\0" + REQUESTS[0].ljust(64, b"\0"))
+                        worker.terminate()
+                        self.assertEqual(worker.wait(timeout=1), 0)
+                    self.assertFalse(self.meter_socket.exists())
+                    with self.lock.open("a") as lock:
+                        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                finally:
+                    if worker.poll() is None:
+                        worker.kill()
+                        worker.wait(timeout=2)
+
+
+def mini_handshake(firmware):
+    model = firmware.encode("ascii")
+    init_reply = bytes.fromhex("10 02 01 00 02 10 1E 10 03 0C")
+    device_reply = with_checksum(b"\x10\x02\x01\x00" + bytes((len(model) + 1, 0x13)) + model + b"\x10\x03")
+    system_reply = bytes.fromhex("10 02 01 00 08 2C 00 00 00 00 00 00 01 10 03 25")
+    return init_reply, device_reply, system_reply
+
+
+def mini_meter(compressor, signal, clip):
+    # The eight slots are from the original Mini dispatcher fixture.
+    header_and_slots = bytes.fromhex(
+        "10 02 01 00 1C 40 23 01 45 00 08 00 40 00 00 00 00 00 10 00 00 FF FF FF 00 90 00 20 10 30"
+    )
+    return with_checksum(header_and_slots + bytes((compressor, signal, clip)) + b"\x10\x03")
+
+
+def handshake(responses=RESPONSES):
+    return [(request, [reply]) for request, reply in zip(REQUESTS, responses, strict=True)]
+
+
+if __name__ == "__main__":
+    unittest.main()

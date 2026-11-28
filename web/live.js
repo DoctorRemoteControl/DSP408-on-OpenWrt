@@ -1,0 +1,193 @@
+import { initLanguage, locale, t } from "./i18n.js";
+import { createMeterIndicators } from "./meter-indicators.js";
+import { createLevelLeds, displayedMeterLevel } from "./level-leds.js";
+
+initLanguage();
+
+const inputIds = ["InA", "InB", "InC", "InD"];
+const outputIds = ["Out1", "Out2", "Out3", "Out4", "Out5", "Out6", "Out7", "Out8"];
+const miniFirmware = new Set(["4x4MINI V010", "4x4MINIPRO V010"]);
+const minimumLevel = -60;
+const maximumLevel = 40;
+const levelFormat = new Intl.NumberFormat(locale, {
+  minimumFractionDigits: 1,
+  maximumFractionDigits: 1,
+  signDisplay: "exceptZero",
+});
+const timeFormat = new Intl.DateTimeFormat(locale, {
+  dateStyle: "medium",
+  timeStyle: "medium",
+});
+const channelTemplate = document.querySelector("#channel-template");
+const readButton = document.querySelector("#read-meters");
+const feedback = document.querySelector("#meter-feedback");
+const firmware = document.querySelector("#firmware");
+const lastReading = document.querySelector("#last-reading");
+const cards = new Map();
+const ledContainer = document.getElementById("level-leds");
+const inputs = document.querySelector("#inputs");
+const outputs = document.querySelector("#outputs");
+const inputIndicators = document.querySelector("#input-indicators");
+const inputSignal = document.querySelector("#input-signal");
+const inputClip = document.querySelector("#input-clip");
+let levelLeds;
+
+function createChannels(ids, container) {
+  for (const id of ids) {
+    const article = channelTemplate.content.firstElementChild.cloneNode(true);
+    const name = article.querySelector(".channel-name");
+    article.dataset.channel = id;
+    name.textContent = id;
+    name.id = `channel-${id}`;
+    article.setAttribute("aria-labelledby", name.id);
+    cards.set(id, {
+      level: article.querySelector(".level"),
+      meter: article.querySelector(".meter"),
+      showIndicators: createMeterIndicators(article.querySelector(".indicators")),
+    });
+    container.append(article);
+  }
+}
+
+function configureChannels(physicalInputs, physicalOutputs) {
+  const physicalChannels = [...physicalInputs, ...physicalOutputs];
+  if (cards.size === physicalChannels.length && physicalChannels.every((id) => cards.has(id))) return;
+  levelLeds?.setCurrent(false);
+  cards.clear();
+  inputs.replaceChildren();
+  outputs.replaceChildren();
+  ledContainer.replaceChildren();
+  createChannels(physicalInputs, inputs);
+  createChannels(physicalOutputs, outputs);
+  levelLeds = createLevelLeds(ledContainer, physicalInputs, physicalOutputs);
+}
+
+function renderMeter(card, channel) {
+  const level = displayedMeterLevel(channel);
+  const editorScale = channel.editor_level_db !== undefined;
+  const boundedLevel = level === null ? minimumLevel : Math.min(maximumLevel, Math.max(minimumLevel, level));
+  const percentage = 100 * (boundedLevel - minimumLevel) / (maximumLevel - minimumLevel);
+  if (level === null) {
+    card.level.textContent = t("Unavailable");
+  } else {
+    card.level.textContent = !editorScale && level <= minimumLevel
+      ? "≤ −60 dB"
+      : `${levelFormat.format(level).replace("-", "−")} dB`;
+  }
+  card.level.title = editorScale ? t("Firmware meter scale") : "";
+  card.meter.style.setProperty("--level", `${percentage}%`);
+  card.showIndicators(channel);
+  levelLeds.update(channel.id, level, channel.clip);
+}
+
+function setFeedback(state, message) {
+  const overview = document.getElementById("view-overview");
+  if (state === "online") overview.removeAttribute("data-meters-stale");
+  if (state === "error" && lastReading.dateTime) overview.setAttribute("data-meters-stale", "");
+  feedback.dataset.state = state;
+  feedback.textContent = message;
+}
+
+function isIndicator(value) {
+  return value === null || typeof value === "boolean";
+}
+
+function formatIndicator(value) {
+  return value === null ? t("Unknown") : value ? t("On") : t("Off");
+}
+
+function renderSample(sample, recordedAt) {
+  const date = new Date(recordedAt);
+  const outputCounts = {
+    "DSP204 V0104": 4, "DSP204 V0104P": 4,
+    "DSP206 V0104": 6, "DSP206 V0104P": 6,
+  };
+  const compactOutputs = Object.hasOwn(outputCounts, sample?.firmware) ? outputCounts[sample.firmware] : null;
+  const mini = miniFirmware.has(sample?.firmware);
+  const physicalInputs = compactOutputs ? inputIds.slice(0, 2) : inputIds;
+  const physicalOutputs = outputIds.slice(0, mini ? 4 : compactOutputs ?? outputIds.length);
+  const physicalChannels = [...physicalInputs, ...physicalOutputs];
+  if (typeof recordedAt !== "string" || !Number.isFinite(date.getTime())
+      || typeof sample?.firmware !== "string" || !sample.firmware.trim()
+      || !Array.isArray(sample.channels) || sample.channels.length !== physicalChannels.length
+      || (mini && (!isIndicator(sample.input_signal) || !isIndicator(sample.input_clip)))) {
+    throw new Error(t("The meter reading is incomplete."));
+  }
+  const channels = new Map(sample.channels.map((channel) => [channel?.id, channel]));
+  for (const id of physicalChannels) {
+    const channel = channels.get(id);
+    const editor = channel?.editor_level_db;
+    if (!channel || (channel.level_db !== null && !Number.isFinite(channel.level_db))
+        || (editor !== undefined && editor !== null && !Number.isFinite(editor))
+        || !isIndicator(channel.clip) || !isIndicator(channel.limiter_active)
+        || (channel.output_dynamics !== undefined && !isIndicator(channel.output_dynamics?.overview_indicator))) {
+      throw new Error(t("Invalid meter reading for {0}.", id));
+    }
+  }
+
+  configureChannels(physicalInputs, physicalOutputs);
+  for (const [id, card] of cards) {
+    renderMeter(card, channels.get(id));
+  }
+  inputIndicators.hidden = !mini;
+  if (mini) {
+    inputSignal.textContent = formatIndicator(sample.input_signal);
+    inputClip.textContent = formatIndicator(sample.input_clip);
+  }
+  firmware.textContent = `Firmware ${sample.firmware}`;
+  lastReading.dateTime = recordedAt;
+  lastReading.textContent = timeFormat.format(date);
+}
+
+async function readJson(url, options) {
+  let response;
+  try {
+    response = await fetch(url, { cache: "no-store", redirect: "error", ...options });
+  } catch (error) {
+    if (error instanceof TypeError) throw new Error(t("Could not reach the router"));
+    throw error;
+  }
+  const data = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw new Error(typeof data?.error === "string" ? t(data.error) : `HTTP ${response.status}`);
+  }
+  return data;
+}
+
+readButton.addEventListener("click", async () => {
+  if (readButton.disabled) return;
+  readButton.disabled = true;
+  levelLeds.setCurrent(false);
+  setFeedback("loading", t("Reading levels …"));
+  try {
+    const sample = await readJson("./cgi-bin/dsp/v1/meters", {
+      method: "GET",
+      headers: { "X-HTTP-Method-Override": "GET" },
+    });
+    renderSample(sample, new Date().toISOString());
+    if (!document.hidden) levelLeds.setCurrent(true, 2000);
+    setFeedback("online", t("Levels updated"));
+  } catch (error) {
+    setFeedback("error", t("DSP request failed · {0}", error.message));
+  } finally {
+    readButton.disabled = false;
+  }
+});
+
+async function loadInitialSample() {
+  try {
+    const sample = await readJson("./initial-meters.json");
+    renderSample(sample, sample?.recorded_at);
+    setFeedback("online", t("Saved meter reading"));
+  } catch (error) {
+    setFeedback("error", t("Could not load saved meter reading · {0}", error.message));
+  } finally {
+    readButton.disabled = false;
+  }
+}
+
+configureChannels(inputIds, outputIds);
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) levelLeds.setCurrent(false);
+});
+void loadInitialSample();

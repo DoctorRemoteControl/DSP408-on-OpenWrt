@@ -1,0 +1,316 @@
+import fcntl
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+from threading import Event, Thread
+import unittest
+from unittest.mock import patch
+
+from install_web_service import service_access, verify_service
+from run_web_preview import PROJECT
+
+sys.path.insert(0, str(PROJECT / "tools"))
+from update_c50 import build_release, package_release, receive, run_update
+
+
+class UpdateTest(unittest.TestCase):
+    def setUp(self):
+        root = tempfile.TemporaryDirectory(prefix="dsp408-update-test-")
+        self.addCleanup(root.cleanup)
+        self.root = Path(root.name)
+
+    def test_accepts_existing_credentials_and_prefers_the_english_access_file(self):
+        (self.root / "DSP408-Zugang.txt").write_text("Passwort: example1\n")
+        with patch("install_web_service.ssl.create_default_context", return_value=object()):
+            _, authorization = service_access(self.root)
+            self.assertEqual(authorization, "Basic ZHNwOmV4YW1wbGUx")
+            (self.root / "DSP408-access.txt").write_text("Password: example2\n")
+            _, authorization = service_access(self.root)
+            self.assertEqual(authorization, "Basic ZHNwOmV4YW1wbGUy")
+
+    def test_build_uses_only_the_requested_git_commit(self):
+        project = self.root / "source"
+        project.mkdir()
+        web = project / "web"
+        web.mkdir()
+        for name in ("index.html", "app.js", "settings.js", "style.css", "openapi.json"):
+            (web / name).write_text("<body></body>" if name == "index.html" else name)
+        (project / "dsp408-wlan.sh").write_text("#!/bin/sh\n")
+        (project / "Makefile").write_text(
+            'test:\n\ttrue\n'
+            'all:\n\tmkdir -p $(BUILD_DIR)\n\tprintf built > $(BUILD_DIR)/dsp408-info\n'
+            '.DEFAULT_GOAL := all\n')
+        git = ["git", "-C", str(project), "-c", "user.name=Test", "-c", "user.email=test@localhost"]
+        for command in (["init", "-q"], ["add", "."], ["commit", "-qm", "baseline"]):
+            subprocess.run(git + command, check=True)
+        (web / "app.js").write_text("uncommitted")
+        compiler = self.root / "bin" / "mipsel-openwrt-linux-musl-gcc"
+        compiler.parent.mkdir()
+        compiler.touch(mode=0o700)
+        revision = subprocess.check_output(git + ["rev-parse", "HEAD"], text=True).strip()
+        module = web / "settings-routing.js"
+        module.write_text("export const routes = [];")
+        wlan = web / "wlan"
+        wlan.mkdir()
+        (wlan / "index.html").write_text("<body>Wi-Fi</body>")
+        (wlan / "wlan.css").write_text("/* Wi-Fi */")
+        (wlan / "wlan.js").write_text("// Wi-Fi")
+        launcher = project / "dspctl"
+        launcher.write_text("#!/bin/sh\n")
+        subprocess.run(git + ["add", str(module), str(launcher), str(wlan)], check=True)
+        subprocess.run(git + ["commit", "-qm", "modular console"], check=True)
+
+        release = build_release(project, "HEAD", self.root, 8443)
+        self.assertEqual(release.files["www/wlan.html"][0], b'<body data-live-edit-port="8443">Wi-Fi</body>')
+        self.assertEqual(release.files["www/wlan.css"], (b"/* Wi-Fi */", 0o644))
+        self.assertEqual(release.files["www/wlan.js"], (b"// Wi-Fi", 0o644))
+        self.assertEqual(release.files["www/app.js"][0], b"app.js")
+        self.assertEqual(release.files["dsp408-info"][0], b"built")
+        self.assertEqual(release.files["www/settings-routing.js"][0], b"export const routes = [];")
+        self.assertEqual(release.files["dspctl"], (b"#!/bin/sh\n", 0o700))
+
+        previous = build_release(project, revision, self.root, 8443)
+        self.assertNotIn("www/wlan.html", previous.files)
+        self.assertNotIn("www/settings-routing.js", previous.files)
+        self.assertNotIn("dspctl", previous.files)
+        self.assertEqual(json.loads(previous.files["www/release.json"][0])["git_commit"], revision)
+
+    def service(self):
+        base = self.root / "service"
+        (base / "www").mkdir(parents=True)
+        (base / "www/app.js").write_bytes(b"old")
+        (base / "www/initial-status.json").write_bytes(b"snapshot")
+        (base / "server.key").write_bytes(b"local fixture")
+        init = self.root / "init"
+        init.write_text("#!/bin/sh\nprintf '%s\\n' \"$1\" >> " + str(self.root / "events") + "\n")
+        init.chmod(0o700)
+        return base, init
+
+    def transaction(self, base, init, launcher=None, *, legacy=False):
+        new = b'#!/bin/sh\nprintf "{}\\n"\n'
+        files = {"www/app.js": (b"new", 0o644), "dsp408-info": (new, 0o700)}
+        if launcher and not legacy:
+            files["dspctl"] = ((PROJECT / "dspctl").read_bytes(), 0o700)
+        archive = package_release(files)
+        payload = self.root / "update.tar"
+        payload.write_bytes(archive)
+        command = ["busybox", "sh", str(PROJECT / "tools/update_c50.sh"), str(base), str(init),
+                   str(self.root / "dsp.lock"), str(payload)]
+        if launcher:
+            command.append(str(launcher))
+        return command
+
+    def apply(self, base, init, verify, launcher=None, *, legacy=False):
+        run_update(self.transaction(base, init, launcher, legacy=legacy), verify)
+
+    def test_update_installs_dspctl_on_path_and_removes_new_link_on_rollback(self):
+        base, init = self.service()
+        launcher = self.root / "dspctl"
+
+        def check():
+            self.assertEqual(launcher.readlink(), base / "dspctl")
+            subprocess.run([str(launcher), "--help"], check=True, stdout=subprocess.DEVNULL)
+
+        def reject():
+            check()
+            raise ValueError("readiness failed")
+
+        with self.assertRaisesRegex(ValueError, "readiness failed"):
+            self.apply(base, init, reject, launcher)
+        self.assertFalse(launcher.is_symlink())
+        self.assertFalse((base / "dspctl").exists())
+        self.apply(base, init, check, launcher)
+        check()
+
+        with self.assertRaisesRegex(ValueError, "readiness failed"):
+            self.apply(base, init, reject, launcher)
+        check()
+
+    def test_downgrade_retires_dspctl_transactionally(self):
+        base, init = self.service()
+        launcher = self.root / "dspctl"
+        self.apply(base, init, lambda: None, launcher)
+
+        def check():
+            self.assertFalse(launcher.is_symlink())
+            self.assertFalse((base / "dspctl").exists())
+
+        def reject():
+            check()
+            raise ValueError("readiness failed")
+
+        with self.assertRaisesRegex(ValueError, "readiness failed"):
+            self.apply(base, init, reject, launcher, legacy=True)
+        self.assertEqual(launcher.readlink(), base / "dspctl")
+        self.assertTrue((base / "dspctl").is_file())
+        self.apply(base, init, check, launcher, legacy=True)
+        check()
+
+    def test_downgrade_retires_only_owned_wlan_assets_and_restores_on_rollback(self):
+        base, init = self.service()
+        web = base / "www"
+        source = PROJECT / "web/wlan"
+        assets = {"wlan.html": "index.html", "wlan.css": "wlan.css", "wlan.js": "wlan.js"}
+        for name, original in assets.items():
+            (web / name).write_bytes((source / original).read_bytes())
+        (web / "custom.js").write_text("local")
+
+        def reject():
+            self.assertFalse(any((web / name).exists() for name in assets))
+            raise ValueError("readiness failed")
+
+        with self.assertRaisesRegex(ValueError, "readiness failed"):
+            self.apply(base, init, reject)
+        for name, original in assets.items():
+            self.assertEqual((web / name).read_bytes(), (source / original).read_bytes())
+
+        self.apply(base, init, lambda: None)
+        self.assertFalse(any((web / name).exists() for name in assets))
+        (web / "wlan.html").write_bytes((source / "index.html").read_bytes())
+        (web / "wlan.css").write_text("locally maintained style")
+        (web / "wlan.js").symlink_to("custom.js")
+        self.apply(base, init, lambda: None)
+        self.assertFalse((web / "wlan.html").exists())
+        self.assertEqual((web / "wlan.css").read_text(), "locally maintained style")
+        self.assertTrue((web / "wlan.js").is_symlink())
+        self.assertEqual((web / "custom.js").read_text(), "local")
+
+    def test_failed_health_check_restores_original_files(self):
+        base, init = self.service()
+
+        def reject():
+            self.assertEqual((base / "www/app.js").read_bytes(), b"new")
+            raise ValueError("readiness failed")
+
+        with self.assertRaisesRegex(ValueError, "readiness failed"):
+            self.apply(base, init, reject)
+        self.assertEqual((base / "www/app.js").read_bytes(), b"old")
+        self.assertFalse((base / "dsp408-info").exists())
+        self.assertEqual((base / "server.key").read_bytes(), b"local fixture")
+        self.assertEqual((self.root / "events").read_text().splitlines(), ["stop", "start", "stop", "start"])
+
+    def test_disconnected_update_restores_service_even_with_init_output(self):
+        base, init = self.service()
+        with init.open("a") as script:
+            script.write('printf "Service %s\\n" "$1" >&2\n')
+
+        with subprocess.Popen(self.transaction(base, init), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, bufsize=0) as process:
+            try:
+                self.assertEqual(receive(process.stdout, 5), "READY")
+                self.assertEqual((base / "www/app.js").read_bytes(), b"new")
+                process.stdout.close()
+                process.stderr.close()
+                process.stdin.close()
+                self.assertNotEqual(process.wait(timeout=5), 0)
+            finally:
+                if process.poll() is None:
+                    process.kill()
+
+        self.assertEqual((base / "www/app.js").read_bytes(), b"old")
+        self.assertFalse((base / "dsp408-info").exists())
+        self.assertEqual((base / "www/initial-status.json").read_bytes(), b"snapshot")
+        self.assertEqual((self.root / "events").read_text().splitlines(), ["stop", "start", "stop", "start"])
+
+    def test_verified_update_keeps_new_release_and_preserves_status(self):
+        base, init = self.service()
+        self.apply(base, init, lambda: self.assertEqual((base / "www/app.js").read_bytes(), b"new"))
+        self.assertEqual((base / "www/app.js").read_bytes(), b"new")
+        self.assertEqual((base / "www/initial-status.json").read_bytes(), b"snapshot")
+        self.assertEqual((self.root / "events").read_text().splitlines(), ["stop", "start"])
+
+    def test_update_acquires_a_short_window_in_the_settings_lock(self):
+        base, init = self.service()
+        lock = self.root / "dsp.lock.manual"
+        started = Event()
+        stop = Event()
+
+        def simulate_sync():
+            with lock.open("a+b") as handle:
+                fcntl.flock(handle, fcntl.LOCK_EX)
+                started.set()
+                while not stop.wait(0.23):
+                    fcntl.flock(handle, fcntl.LOCK_UN)
+                    if stop.wait(0.035):
+                        break
+                    fcntl.flock(handle, fcntl.LOCK_EX)
+                    if stop.wait(0.735):
+                        break
+
+        holder = Thread(target=simulate_sync)
+        holder.start()
+        try:
+            self.assertTrue(started.wait(2))
+            self.apply(base, init, lambda: self.assertEqual((base / "www/app.js").read_bytes(), b"new"))
+        finally:
+            stop.set()
+            holder.join(2)
+        self.assertFalse(holder.is_alive())
+        self.assertEqual((self.root / "events").read_text().splitlines(), ["stop", "start"])
+
+    def test_busy_settings_lock_expires_before_stopping_service(self):
+        base, init = self.service()
+        with (self.root / "dsp.lock.manual").open("a+b") as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX)
+            with self.assertRaisesRegex(RuntimeError, "waiting for the DSP408 settings lock"):
+                self.apply(base, init, lambda: self.fail("Update should be blocked"))
+            with (self.root / "dsp.lock.update").open("a+b") as update_lock:
+                fcntl.flock(update_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        self.assertEqual((base / "www/app.js").read_bytes(), b"old")
+        self.assertFalse((self.root / "events").exists())
+        with (self.root / "dsp.lock.manual").open("a+b") as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+    def test_update_stops_persistent_dsp_session_before_acquiring_its_lock(self):
+        base, init = self.service()
+        lock = self.root / "dsp.lock"
+        holder = subprocess.Popen(
+            [sys.executable, "-c", "import fcntl, signal, sys; f = open(sys.argv[1], 'w'); "
+             "fcntl.flock(f, fcntl.LOCK_EX); print('locked', flush=True); signal.pause()", str(lock)],
+            stdout=subprocess.PIPE, text=True)
+
+        def stop_holder():
+            if holder.poll() is None:
+                holder.terminate()
+            holder.communicate(timeout=5)
+
+        self.addCleanup(stop_holder)
+        self.assertEqual(holder.stdout.readline().strip(), "locked")
+        with init.open("a") as script:
+            script.write(f'if [ "$1" = stop ]; then kill {holder.pid}; fi\n')
+        self.apply(base, init, lambda: self.assertEqual((base / "www/app.js").read_bytes(), b"new"))
+        self.assertEqual((self.root / "events").read_text().splitlines(), ["stop", "start"])
+
+    def test_readiness_waits_for_https_after_http_is_already_up(self):
+        https_attempts = 0
+
+        def fetch(path, *, context=None, method="GET", **_):
+            nonlocal https_attempts
+            if path == "/" and context is not None:
+                https_attempts += 1
+                if https_attempts == 1:
+                    raise ConnectionRefusedError()
+                return 401, b""
+            if path == "/":
+                return 200, b'<body data-live-edit-port="18447">'
+            if path == "/initial-status.json":
+                return 200, b"snapshot"
+            if path == "/cgi-bin/dsp/v1":
+                if method == "POST":
+                    return 405, b""
+                return 200, json.dumps({"write_enabled": context is not None}).encode()
+            if path == "/cgi-bin/dsp/v1/capabilities":
+                return 200, b"{}"
+            if path == "/openapi.json":
+                return 200, b"spec"
+            raise AssertionError(path)
+
+        with patch("install_web_service.fetch", side_effect=fetch), patch("install_web_service.time.sleep"):
+            verify_service(b"snapshot", object(), "local-test", https_port=18447, expected_spec=b"spec")
+        self.assertEqual(https_attempts, 2)
+
+
+if __name__ == "__main__":
+    unittest.main()

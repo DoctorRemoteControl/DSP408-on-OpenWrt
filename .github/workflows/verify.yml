@@ -1,0 +1,33 @@
+name: Verify
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - name: Install Linux test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential busybox python3-venv
+          python3 -m venv "$RUNNER_TEMP/dsp408-test"
+          "$RUNNER_TEMP/dsp408-test/bin/python" -m pip install -r tests/requirements.txt
+          echo "$RUNNER_TEMP/dsp408-test/bin" >> "$GITHUB_PATH"
+      - name: Verify with the local simulators
+        run: make test

@@ -1,0 +1,11 @@
+/build/
+__pycache__/
+DSP408-Zugang.txt
+DSP408-access.txt
+password.hash
+ca-key.pem
+ca.key
+server-key.pem
+server.key
+initial-status.json
+original-flash.bin

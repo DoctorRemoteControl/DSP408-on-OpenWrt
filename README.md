@@ -1,0 +1,107 @@
+# DSP408 on OpenWrt
+
+Control a t.racks FIR408 from a phone, over SSH, or through an HTTP API. A
+small C service on the TP-Link Archer C50 v6 keeps one Ethernet connection
+to the DSP and shares the synchronized settings across all three interfaces.
+
+| Interface | What you can do |
+| --- | --- |
+| Web console | View levels, CLIP and LIMIT. Edit channel settings, routing, EQ, crossovers, dynamics and presets on supported firmware. |
+| SSH | Use `dspctl` to read the synchronized settings and make confirmed changes on the configured FIR408. |
+| HTTP API | Integrate the console's read and write operations using the [OpenAPI specification](web/openapi.json). |
+
+## Get started
+
+1. If the C50 still runs TP-Link firmware, follow the [OpenWrt setup for the Archer C50 (EU) v6](docs/archer-c50-openwrt.md).
+2. Connect the FIR408 to a LAN port. Build the MIPS binary and install the service and its HTTPS credentials. [Installation guide](docs/installation.md)
+3. Connect your phone to the C50's LAN Wi-Fi. Open [the HTTPS console](https://192.168.0.2:8443/) and sign in as `dsp` with the password generated during setup. If you configured the local DNS name, use [dsp408.lan](https://dsp408.lan:8443/).
+4. Open **Soundcheck meters** for all twelve channels. For monitoring without signing in, use [the read-only HTTP console](http://192.168.0.2:8080/).
+
+The reference setup uses an Archer C50 (EU) v6 with OpenWrt 25.12.6
+(`ramips/mt76x8`). The first-install script expects the router at
+`192.168.0.2` and one DSP at `192.168.0.166:9761`. The certificate setup
+and these addresses are covered in the [installation guide](docs/installation.md).
+
+<a name="firmware-support-over-ethernet"></a>
+
+## Firmware support
+
+| Device and firmware | Ethernet | USB HID |
+| --- | --- | --- |
+| FIR408 V0113P | Persistent configuration sync, live levels, and verified writes on the supported channels. External FIR files can be backed up and imported on `InA`, `InB` and `Out8`. | Read-only configuration and meter access. |
+| FIR408 V0115P | Read-only meter access with editor-scale levels and CLIP. Verified with firmware emulation and simulated replies. | Read-only meter access. |
+| DSP408 V0104 | Read-only channel settings, routing, crossovers, presets, configuration dumps and meters. | Read-only channel settings, routing, crossovers, configuration dumps and meters. |
+| DSP204 V0104 and DSP206 V0104 | Identification, raw configuration dumps and meters for the physical 2×4 or 2×6 channels. | Identification, raw configuration dumps and meters. |
+| DSP204, DSP206 and DSP408 V0104P | Identification, native editor levels, CLIP and panel LIMIT. | Identification and read-only meters. |
+| `4x4MINI V010` and `4x4MINIPRO V010` | — | Identification and read-only USB meters for four inputs and four outputs. |
+
+The persistent C50 console and `dspctl` are designed for FIR408 V0113P.
+Use the [operation reference](docs/reference.md) and the `capabilities`
+API operation for channel and firmware requirements. For meter data on
+the three classic models, see [V0104 and V0104P metering](docs/classic-v0104-meters.md).
+
+The optional [USB HID build](docs/usb.md) exposes Mini and Mini Pro
+meter readings through the CLI, USB HTTP API and Live Meters view.
+The [Mini metering reference](docs/mini-usb-meters.md) describes the editor
+level scale, shared input signal and CLIP, and output LIMIT indicators.
+
+## Control a FIR408 over SSH
+
+```sh
+ssh archer-c50 dspctl connection
+ssh archer-c50 dspctl status
+ssh archer-c50 dspctl meters
+ssh archer-c50 dspctl gain Out8 -6
+```
+
+The first three commands read state or levels. The last command sets
+output 8 gain to −6 dB. `dspctl` reports the confirmed value after readback.
+[SSH command reference](docs/reference.md#control-the-configured-fir408-over-ssh)
+
+The `capabilities` endpoint works even when the configured DSP is offline.
+
+```sh
+curl -fsS -H 'X-HTTP-Method-Override: GET' \
+  'http://192.168.0.2:8080/cgi-bin/dsp/v1/capabilities'
+```
+
+## Build and test on Linux
+
+Use a C11 compiler, Make, Git, BusyBox, Python 3.12 or newer with `venv`,
+and Node.js 22. Run the following from the repository root.
+
+```sh
+make
+python3 -m venv build/test-venv
+. build/test-venv/bin/activate
+python -m pip install -r tests/requirements.txt
+make test
+```
+
+The tests use bundled Ethernet and USB simulators. GitHub Actions runs
+the same suite without a router or DSP. [Verify workflow](.github/workflows/verify.yml)
+
+- [Cross-compile for the Archer C50 v6](docs/reference.md#build-for-the-archer-c50-v6)
+- [Build and apply a C50 update](docs/installation.md#build-an-update-or-update-the-installed-service)
+- [Protocol and hardware verification](docs/protocol.md)
+
+## Contributing
+
+Use English for documentation, source comments, command-line output and
+change descriptions. The browser supports English and German. Include
+both translations for changes to browser labels or messages.
+
+Run `make test` before submitting a change. For device issues, include the
+DSP firmware string, router model, OpenWrt version and steps to reproduce
+the issue. Keep credentials, router backups and unredacted captures
+outside the repository.
+
+## License
+
+The DSP408 on OpenWrt source is available under the [MIT License](LICENSE).
+
+The EQ plot implements formulas from Robert Bristow-Johnson's
+[Audio EQ Cookbook](https://www.w3.org/TR/audio-eq-cookbook/), published by
+W3C in 2021 under its [permissive document license](https://www.w3.org/Consortium/Legal/2015/doc-license).
+OpenWrt and device manufacturer downloads are provided by their respective
+publishers under their own terms. This is an independent project.

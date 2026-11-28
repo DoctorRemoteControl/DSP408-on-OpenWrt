@@ -1,0 +1,1065 @@
+import { initLanguage, languageLink, locale, t } from "./i18n.js";
+import { createMeterIndicators } from "./meter-indicators.js";
+import { createLevelLeds, displayedMeterLevel } from "./level-leds.js";
+import { mountSettings } from "./settings.js";
+import { gainRange } from "./settings-fields.js";
+import { showWorkspaceDialog } from "./workspace-fullscreen.js";
+
+const endpoint = "./cgi-bin/dsp/v1";
+
+function operationUrl(operation, params) {
+  const path = `${endpoint}/${operation}`;
+  return params ? `${path}?${new URLSearchParams(params)}` : path;
+}
+const intervalMs = 1000;
+const requestTimeoutMs = 15000;
+const liveMeterIntervalMs = 650;
+const liveMeterTimeoutMs = 3500;
+const cachedStatusIntervalMs = 2000;
+const minimumLevel = -60;
+const maximumLevel = 40;
+const inputIds = ["InA", "InB", "InC", "InD"];
+const outputIds = ["Out1", "Out2", "Out3", "Out4", "Out5", "Out6", "Out7", "Out8"];
+const meterFormat = new Intl.NumberFormat(locale, {
+  minimumFractionDigits: 1,
+  maximumFractionDigits: 1,
+  signDisplay: "exceptZero",
+});
+const phases = new Map([["normal", "0°"], ["inverted", "180°"]]);
+const readbackKeys = new Map([
+  ["gain", "gain_db"], ["mute", "muted"], ["delay", "delay_ms"], ["phase", "phase"], ["name", "name"],
+]);
+const delayFormat = new Intl.NumberFormat(locale, { maximumFractionDigits: 3 });
+const readingFormat = new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "medium" });
+const template = document.querySelector("#channel-template");
+const previewMode = document.body.dataset.preview === "true";
+const liveConsole = document.body.dataset.liveConsole === "true";
+const liveMetering = liveConsole && document.body.dataset.liveMetering === "true";
+const configuredEditPort = document.body.dataset.liveEditPort ?? "";
+const liveEditPort = /^[0-9]{1,5}$/.test(configuredEditPort) ? Number(configuredEditPort) : 0;
+const validEditPort = liveEditPort > 0 && liveEditPort <= 65535;
+const liveWrites = liveConsole && validEditPort && location.protocol === "https:" &&
+  Number(location.port || "443") === liveEditPort;
+const connection = document.querySelector("#connection");
+const firmware = document.querySelector("#firmware");
+const preset = document.querySelector("#preset");
+const liveReading = document.querySelector("#live-reading");
+const liveMeterReading = document.querySelector("#live-meter-reading");
+const liveMeterStatus = document.querySelector("#live-meter-status");
+const levelLeds = createLevelLeds(document.querySelector("#level-leds"), inputIds, outputIds);
+
+const cards = new Map();
+let currentChannels = new Map();
+let liveStatusReady = Promise.resolve();
+let capabilities;
+let statusValid = false;
+let deviceFirmware;
+let writing = false;
+let activeView = "overview";
+let settingsTask;
+let overviewWrite;
+let requestTail;
+let readInFlight;
+let pollTimer;
+let lastFeedback;
+let liveMeterTimer;
+let liveMeterInFlight = false;
+let liveMeterRevision = 0;
+let liveMeterFailures = 0;
+let cachedReadInFlight;
+let cachedReadingKey;
+let cachedRecordedAt;
+let cachedSettingsVersion;
+let replacedAfter;
+let pageIsAway = false;
+let syncSettings = () => {};
+
+function formatDb(value) {
+  return Number.isFinite(value) ? `${meterFormat.format(value)} dB` : "— dB";
+}
+
+function createChannel(id, container) {
+  const article = template.content.firstElementChild.cloneNode(true);
+  const get = (selector) => article.querySelector(selector);
+  const card = {
+    id,
+    name: get(".channel-name button"),
+    nameText: get(".name-text"),
+    channelId: get(".channel-id"),
+    level: get(".level"),
+    meter: get(".meter"),
+    showIndicators: createMeterIndicators(get(".indicators"), liveMetering || !liveConsole ? 2000 : 0,
+      (clip) => levelLeds.update(id, card.levelDb, clip)),
+    gainNow: get(".gain-now"),
+    disclosure: get(".strip-disclosure"),
+    details: get(".strip-details"),
+    form: get(".gain-form"),
+    slider: get("input"),
+    gainDraft: get(".gain-draft"),
+    apply: get(".apply"),
+    muteRow: get(".mute-row"),
+    muteState: get(".mute-state"),
+    mute: get(".mute"),
+    phase: get(".phase"),
+    delay: get(".delay"),
+    feedback: get(".feedback"),
+  };
+
+  article.dataset.channel = id;
+  card.nameText.textContent = id;
+  card.name.setAttribute("aria-label", t("Open settings for {0}", id));
+  get(".channel-name").id = `channel-${id}`;
+  article.setAttribute("aria-labelledby", `channel-${id}`);
+  if (previewMode) get(".meter-label").textContent = t("Test level");
+  card.channelId.textContent = id;
+  card.details.id = `strip-details-${id}`;
+  card.disclosure.setAttribute("aria-controls", card.details.id);
+  card.disclosure.setAttribute("aria-label", t("Gain and details for {0}", id));
+  card.disclosure.addEventListener("click", () => {
+    card.details.hidden = !card.details.hidden;
+    card.disclosure.setAttribute("aria-expanded", String(!card.details.hidden));
+  });
+  const { min, max, step } = gainRange;
+  Object.assign(card.slider, { min, max, step });
+  card.slider.setAttribute("aria-label", t("Target gain for {0}", id));
+  card.apply.setAttribute("aria-label", t("Apply gain to {0}", id));
+  card.mute.setAttribute("aria-label", t("Mute {0}", id));
+
+  card.slider.addEventListener("input", () => {
+    card.draft = card.slider.valueAsNumber;
+    renderControls(card);
+  });
+  card.form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    if (!card.apply.disabled) {
+      void writeChange(card, "gain", String(card.draft));
+    }
+  });
+  card.mute.addEventListener("click", () => {
+    if (!card.mute.disabled) {
+      void writeChange(card, "mute", card.muted ? "off" : "on");
+    }
+  });
+
+  cards.set(id, card);
+  container.append(article);
+}
+
+function bindSoundcheck() {
+  const dialog = document.querySelector("#soundcheck");
+  const openButton = document.querySelector("#open-soundcheck");
+  const closeButton = document.querySelector("#close-soundcheck");
+  const actions = closeButton.parentElement;
+  const manualRead = liveConsole && !liveMetering ? document.querySelector("#read-live-meters") : null;
+  const legacyReads = manualRead?.parentElement;
+  const meterInfo = document.querySelector("#meter-info");
+  const inputBank = document.querySelector("#soundcheck-inputs");
+  const outputBank = document.querySelector("#soundcheck-outputs");
+  const readingLabel = document.querySelector("#meter-reading-label");
+  if (previewMode) readingLabel.textContent = t("Last test reading");
+  else if (liveConsole && !liveMetering) readingLabel.textContent = t("Recorded levels");
+
+  const strips = [];
+  for (const card of cards.values()) {
+    const strip = document.createElement("div");
+    strip.className = "soundcheck-channel";
+    strip.dataset.channel = card.id;
+    const heading = document.createElement("h4");
+    strip.append(heading);
+    strips.push({ card, heading, strip, bank: inputIds.includes(card.id) ? inputBank : outputBank });
+  }
+  openButton.addEventListener("click", () => {
+    // Moving the meters preserves the exact sample and any active hold timers.
+    for (const { card, heading, strip, bank } of strips) {
+      heading.append(card.channelId, card.nameText);
+      strip.append(card.meter.closest(".strip-meter"));
+      bank.append(strip);
+    }
+    actions.before(meterInfo);
+    if (manualRead) closeButton.before(manualRead);
+    showWorkspaceDialog(dialog, { fullscreen: true });
+  });
+  closeButton.addEventListener("click", () => dialog.close());
+  dialog.addEventListener("close", () => {
+    if (dialog.open) return;
+    for (const card of cards.values()) {
+      card.name.append(card.channelId, card.nameText);
+      card.details.before(card.meter.closest(".strip-meter"));
+    }
+    inputBank.replaceChildren();
+    outputBank.replaceChildren();
+    if (manualRead) legacyReads.append(manualRead);
+    openButton.before(meterInfo);
+    openButton.focus({ preventScroll: true });
+  });
+}
+
+function writableStatus() {
+  return (!liveConsole || liveWrites) && statusValid && deviceFirmware === capabilities?.firmware;
+}
+
+function invalidateStatus() {
+  if (liveMetering) {
+    setCachedAvailability(false, "stale", t("Waiting for current channel settings"));
+    return;
+  }
+  if (liveWrites && statusValid && connection.dataset.state === "online") {
+    setConnection("idle", t("Read channel status again"));
+  }
+  statusValid = false;
+  for (const card of cards.values()) renderControls(card);
+}
+
+function handleWriteError(error) {
+  if (!liveWrites) return;
+  if (liveMetering) {
+    // These responses reject the operation before it can change the DSP.
+    if ([400, 403, 404, 405, 409, 415, 503].includes(error.httpStatus)) return;
+    replacedAfter = cachedRecordedAt;
+  }
+  invalidateStatus();
+}
+
+function renderControls(card) {
+  const editable = writableStatus() && !writing && !settingsTask && (!liveConsole || !readInFlight);
+  const readOnly = liveConsole && !liveWrites;
+  const gainKnown = Number.isFinite(card.gain);
+  const gainInRange = gainKnown && card.gain >= gainRange.min && card.gain <= gainRange.max;
+  const nextGain = card.draft ?? card.gain;
+  const validDraft = Number.isFinite(nextGain) && nextGain >= gainRange.min && nextGain <= gainRange.max;
+  const muteKnown = typeof card.muted === "boolean";
+
+  card.form.hidden = readOnly || !card.canGain;
+  card.gainNow.textContent = formatDb(card.gain);
+  card.disclosure.setAttribute("aria-label", t("Gain {0} and channel details for {1}", card.gainNow.textContent, card.id));
+  card.slider.disabled = !editable || !card.canGain || !gainInRange;
+  if (validDraft && card.slider.valueAsNumber !== nextGain) {
+    card.slider.value = String(nextGain);
+  }
+  card.gainDraft.textContent = formatDb(validDraft ? nextGain : undefined);
+  card.slider.setAttribute("aria-valuetext", card.gainDraft.textContent);
+  card.apply.disabled = card.slider.disabled || !validDraft || nextGain === card.gain;
+
+  card.mute.hidden = readOnly || !card.canMute;
+  card.muteRow.hidden = card.mute.hidden && !muteKnown;
+  card.mute.disabled = !editable || !card.canMute || !muteKnown;
+  card.mute.setAttribute("aria-pressed", String(card.muted === true));
+  card.mute.textContent = card.muted ? t("Muted") : t("Mute");
+  card.muteState.hidden = !card.mute.hidden;
+  card.muteRow.dataset.muted = String(card.muted === true);
+  card.muteState.textContent = muteKnown
+    ? (card.muted ? t("Muted") : t("Unmuted"))
+    : t("Mute status unknown");
+}
+
+function renderMeter(card, sample) {
+  const value = displayedMeterLevel(sample);
+  const editorScale = sample?.editor_level_db !== undefined;
+  card.levelDb = value;
+  const percentage = Number.isFinite(value)
+    ? 100 * (Math.min(maximumLevel, Math.max(minimumLevel, value)) - minimumLevel) / (maximumLevel - minimumLevel)
+    : 0;
+  card.level.textContent = !editorScale && Number.isFinite(value) && value <= minimumLevel
+    ? `≤ ${formatDb(minimumLevel)}`
+    : formatDb(value);
+  card.level.title = editorScale ? t("Firmware meter scale") : "";
+  card.meter.style.setProperty("--level", `${percentage}%`);
+  card.showIndicators(sample);
+}
+
+function renderChannelSettings(card, item) {
+  if (liveMetering && card.draft !== undefined && card.gain !== item.gain_db) {
+    card.draft = undefined;
+    if (!writing) setFeedback(card, "error", t("Gain changed on the DSP · Review the current value"));
+  }
+  const name = typeof item.name === "string" && item.name.trim() ? item.name : card.id;
+  card.channelId.hidden = name === card.id;
+  if (card.nameText.textContent !== name) {
+    card.nameText.textContent = name;
+    const label = name === card.id ? name : `${name} (${card.id})`;
+    card.name.setAttribute("aria-label", t("Open settings for {0}", label));
+  }
+  card.gain = item.gain_db;
+  card.muted = item.muted;
+  card.phase.textContent = phases.get(item.phase) ?? "—";
+  card.delay.textContent = Number.isFinite(item.delay_ms) ? `${delayFormat.format(item.delay_ms)} ms` : "— ms";
+  renderControls(card);
+}
+
+function setConnection(state, message) {
+  connection.dataset.state = state;
+  if (connection.textContent !== message) {
+    connection.textContent = message;
+  }
+}
+
+function setFeedback(card, state, message) {
+  card.feedback.dataset.state = state;
+  card.feedback.textContent = message;
+}
+
+function request(url, options, meterIsCurrent, timeoutMs = requestTimeoutMs) {
+  // An automatic meter sample must never wait behind an ordinary request.
+  if (meterIsCurrent && requestTail) return Promise.resolve();
+
+  let method;
+  if (liveConsole) {
+    method = options?.method?.toUpperCase() ?? "GET";
+    if (method !== "GET" && (method !== "POST" || !liveWrites)) {
+      return Promise.reject(new Error(t("Sign in over HTTPS to make changes")));
+    }
+    const headers = new Headers(options?.headers);
+    headers.set("X-HTTP-Method-Override", method);
+    options = { ...options, method, headers, credentials: "same-origin", redirect: "error" };
+  }
+  const send = () => {
+    if (meterIsCurrent && !meterIsCurrent()) return;
+    if (method === "POST" && !writableStatus()) {
+      throw new Error(t("Channel settings are not ready"));
+    }
+    return fetchDsp(url, options, meterIsCurrent ? liveMeterTimeoutMs : timeoutMs);
+  };
+  const dispatch = () => {
+    if (!navigator.locks) return send();
+    if (meterIsCurrent) {
+      return navigator.locks.request("dsp408-cgi", { ifAvailable: true }, (lock) => {
+        if (lock) return send();
+      });
+    }
+    return navigator.locks.request("dsp408-cgi", send);
+  };
+  const result = Promise.resolve(requestTail).then(dispatch);
+  const tail = result.catch(() => {});
+  requestTail = tail;
+  void tail.then(() => {
+    if (requestTail === tail) requestTail = undefined;
+  });
+  return result;
+}
+
+async function fetchDsp(url, options, timeoutMs = requestTimeoutMs) {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetch(url, { ...options, cache: "no-store", signal: controller.signal });
+    let data;
+    try {
+      data = await response.json();
+    } catch (error) {
+      if (controller.signal.aborted) {
+        throw error;
+      }
+      throw new Error(response.ok ? t("Invalid response from the router") : `HTTP ${response.status}`);
+    }
+    const message = typeof data?.error === "string" ? data.error : "";
+    if (!response.ok || message) {
+      const error = new Error(message ? t(message) : `HTTP ${response.status}`);
+      error.httpStatus = response.status;
+      throw error;
+    }
+    return data;
+  } catch (error) {
+    if (controller.signal.aborted) {
+      throw new Error(t("The router took too long to respond"));
+    }
+    if (error instanceof TypeError) {
+      throw new Error(t("Could not reach the router"));
+    }
+    throw error;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+function channelsById(data) {
+  if (typeof data?.firmware !== "string" || !data.firmware.trim() ||
+      !Array.isArray(data.channels) || data.channels.length !== cards.size) {
+    throw new Error(t("Incomplete response from the DSP"));
+  }
+  const channels = new Map(data.channels.map((item) => [item?.id, item]));
+  if (channels.size !== cards.size || Array.from(cards.keys()).some((id) => !channels.has(id))) {
+    throw new Error(t("The response is missing DSP channels"));
+  }
+  return channels;
+}
+
+const isIndicator = (value) => value === null || typeof value === "boolean";
+
+function validateMeters(channels, includeClip = true) {
+  for (const [id, item] of channels) {
+    const validLevel = Number.isFinite(item.level_db) || (includeClip && item.level_db === null);
+    const editor = item.editor_level_db;
+    const validEditorLevel = editor === undefined || editor === null || Number.isFinite(editor);
+    if (!validLevel || !validEditorLevel || !isIndicator(item.limiter_active) ||
+      (item.output_dynamics !== undefined && !isIndicator(item.output_dynamics?.overview_indicator)) ||
+      (includeClip && !isIndicator(item.clip))) {
+      throw new Error(t("Invalid meter reading for {0}", id));
+    }
+  }
+}
+
+function validateChannelSettings(item) {
+  if (typeof item.name !== "string" || !Number.isFinite(item.gain_db) ||
+    !Number.isFinite(item.delay_ms) || !phases.has(item.phase) || !isIndicator(item.muted)) {
+    throw new Error(t("Invalid channel status for {0}", item.id));
+  }
+}
+
+function setLiveReading(element, recordedAt) {
+  if (element.dateTime === recordedAt) return;
+  element.dateTime = recordedAt;
+  element.textContent = readingFormat.format(new Date(recordedAt));
+}
+
+function setLiveMeterStatus(state, message, manualSample = false) {
+  const current = state === "online" && canMonitorMeters() && (!liveConsole || liveMetering || manualSample);
+  levelLeds.setCurrent(current, manualSample ? 2000 : undefined);
+  const overview = document.getElementById("view-overview");
+  if (state === "online") overview.removeAttribute("data-meters-stale");
+  else if ((state === "error" || state === "stale") && liveMeterReading.dateTime) {
+    overview.setAttribute("data-meters-stale", "");
+  }
+  liveMeterStatus.dataset.state = state;
+  liveMeterStatus.hidden = !message;
+  if (liveMeterStatus.textContent !== message) liveMeterStatus.textContent = message;
+}
+
+function clearPreviewMeters(message) {
+  for (const card of cards.values()) renderMeter(card);
+  liveMeterReading.removeAttribute("datetime");
+  liveMeterReading.textContent = "—";
+  setLiveMeterStatus("error", message);
+}
+
+function canMonitorMeters() {
+  return !pageIsAway && !document.hidden && !writing && !settingsTask;
+}
+
+function canReadLiveMeters() {
+  return statusValid && canMonitorMeters() && !readInFlight;
+}
+
+function pauseLiveMeters() {
+  clearTimeout(liveMeterTimer);
+  liveMeterTimer = undefined;
+  ++liveMeterRevision;
+  levelLeds.setCurrent(false);
+}
+
+function markSkippedMeter() {
+  // A brief collision with a cache read can skip one still-fresh sample.
+  if (Date.now() - Date.parse(liveMeterReading.dateTime) < liveMeterTimeoutMs) return;
+  setLiveMeterStatus("stale", liveMeterReading.dateTime ? t("Metering paused · Showing last known levels") : t("Waiting for the DSP"));
+}
+
+function scheduleLiveMeters(delay = liveMeterIntervalMs * 2 ** liveMeterFailures) {
+  if (!liveMetering) return;
+  if (!canReadLiveMeters()) {
+    pauseLiveMeters();
+    if (liveMeterReading.dateTime) {
+      setLiveMeterStatus("stale", statusValid ? t("Metering paused · Showing last known levels") : t("Showing last known levels"));
+    } else if (!statusValid) {
+      const offline = connection.dataset.state === "error";
+      setLiveMeterStatus(offline ? "error" : "idle", offline
+        ? t("Levels unavailable · {0}", connection.textContent)
+        : t("Waiting for channel settings before reading levels"));
+    }
+    return;
+  }
+  // Status polling must not postpone an already scheduled meter retry.
+  if (liveMeterInFlight || (liveMeterTimer !== undefined && delay !== 0)) return;
+  clearTimeout(liveMeterTimer);
+  liveMeterTimer = setTimeout(readLiveMeters, delay);
+}
+
+async function readLiveMeters() {
+  liveMeterTimer = undefined;
+  if (!canReadLiveMeters() || liveMeterInFlight) return;
+  const revision = liveMeterRevision;
+  const isCurrent = () => revision === liveMeterRevision && canReadLiveMeters();
+  liveMeterInFlight = true;
+  try {
+    const data = await request(operationUrl("live-meters"), undefined, isCurrent);
+    if (!isCurrent()) return;
+    if (data === undefined) {
+      markSkippedMeter();
+      return;
+    }
+    const channels = channelsById(data);
+    validateMeters(channels);
+    if (deviceFirmware !== undefined && data.firmware !== deviceFirmware) {
+      throw new Error(t("The DSP firmware has changed"));
+    }
+    for (const card of cards.values()) renderMeter(card, channels.get(card.id));
+    setLiveReading(liveMeterReading, new Date().toISOString());
+    liveMeterFailures = 0;
+    setLiveMeterStatus("online", "");
+  } catch (error) {
+    if (!isCurrent()) return;
+    liveMeterFailures = Math.min(liveMeterFailures + 1, 2);
+    const lastReading = liveMeterReading.dateTime ? t(" · Last reading is out of date") : "";
+    if (error.httpStatus === 503) {
+      setLiveMeterStatus("stale", t("Waiting for the DSP") + lastReading);
+    } else {
+      setLiveMeterStatus("error", t("Live meters unavailable · {0}", error.message) + lastReading);
+    }
+  } finally {
+    liveMeterInFlight = false;
+    scheduleLiveMeters();
+  }
+}
+
+async function getCapabilities() {
+  const data = await request(operationUrl("capabilities"));
+  const gain = data?.write_channels?.["--set-gain"];
+  const mute = data?.write_channels?.["--set-mute"];
+  if (typeof data?.firmware !== "string" || !data.firmware.trim() ||
+      !Array.isArray(gain) || !Array.isArray(mute) || [...gain, ...mute].some((id) => !cards.has(id))) {
+    throw new Error(t("Could not read which DSP settings can be changed"));
+  }
+  capabilities = data;
+  for (const card of cards.values()) {
+    card.canGain = gain.includes(card.id);
+    card.canMute = mute.includes(card.id);
+    renderControls(card);
+  }
+}
+
+function applyStatus(data, recordedAt, { enableLiveWrites = false, includeMeters = true } = {}) {
+  const channels = channelsById(data);
+  const writable = liveWrites && !liveMetering && (statusValid || enableLiveWrites);
+  if (liveConsole) {
+    for (const item of channels.values()) validateChannelSettings(item);
+    if (includeMeters) validateMeters(channels, false);
+    if (writable && data.firmware !== capabilities?.firmware) {
+      throw new Error(t("The router's write capabilities do not match the DSP firmware"));
+    }
+    if (typeof recordedAt !== "string" || !Number.isFinite(Date.parse(recordedAt))) {
+      throw new Error(t("The channel status timestamp is missing or invalid"));
+    }
+    setLiveReading(liveReading, recordedAt);
+  }
+  if (includeMeters) {
+    setLiveReading(liveMeterReading, liveConsole ? recordedAt : new Date().toISOString());
+    setLiveMeterStatus("online", "");
+  }
+  currentChannels = channels;
+  deviceFirmware = data.firmware;
+  firmware.textContent = deviceFirmware;
+  preset.textContent = typeof data.preset_name === "string" && data.preset_name.trim()
+    ? data.preset_name
+    : "—";
+  statusValid = !liveConsole || writable;
+  for (const card of cards.values()) {
+    const item = channels.get(card.id);
+    renderChannelSettings(card, item);
+    if (includeMeters) renderMeter(card, item);
+  }
+  return channels;
+}
+
+function setCachedAvailability(ready, state, message) {
+  statusValid = ready;
+  setConnection(state, message);
+  const hint = document.querySelector("#live-edit-hint");
+  hint.hidden = !liveWrites || writableStatus();
+  if (!hint.hidden) {
+    const text = ready
+      ? t("Editing is unavailable for this DSP firmware.")
+      : t("Editing becomes available when channel settings are up to date.");
+    if (hint.textContent !== text) hint.textContent = text;
+  }
+  for (const card of cards.values()) renderControls(card);
+  syncSettings();
+}
+
+async function readCachedStatus() {
+  const data = await request(operationUrl("cached-status"));
+  if (!["ready", "syncing", "offline"].includes(data?.state) ||
+      (data.status === null && (data.recorded_at !== null || data.state === "ready"))) {
+    throw new Error(t("Invalid cached channel settings"));
+  }
+  if (data.status !== null) {
+    if (typeof data.settings_version !== "string" || !/^[1-9][0-9]{0,18}$/.test(data.settings_version)) {
+      throw new Error(t("The DSP settings snapshot version is unavailable"));
+    }
+    const readingKey = JSON.stringify([data.recorded_at, data.status]);
+    // A repeated cache reading must not undo a value verified by a basic write.
+    if (readingKey !== cachedReadingKey) {
+      applyStatus(data.status, data.recorded_at, { includeMeters: false });
+      cachedReadingKey = readingKey;
+      cachedRecordedAt = data.recorded_at;
+    }
+    cachedSettingsVersion = data.settings_version;
+  }
+  if (liveWrites && (!capabilities || (deviceFirmware && capabilities.firmware !== deviceFirmware))) {
+    await getCapabilities();
+  }
+  const ready = data.state === "ready" && data.recorded_at !== replacedAfter;
+  if (ready) {
+    replacedAfter = undefined;
+    const mode = liveWrites && deviceFirmware === capabilities?.firmware ? t("Editing enabled") : t("Read-only");
+    setCachedAvailability(true, "online", t("Channel settings up to date · {0}", mode));
+  } else {
+    const lastKnown = liveReading.dateTime ? t(" · Showing last known settings") : "";
+    if (data.state === "offline") {
+      setCachedAvailability(false, "error", t("DSP offline") + lastKnown);
+    } else {
+      setCachedAvailability(false, "loading", t("Syncing channel settings …") + lastKnown);
+    }
+  }
+  return ready;
+}
+
+async function pollCachedStatus() {
+  if (!canPollCachedStatus()) return;
+  cachedReadInFlight = readCachedStatus();
+  try {
+    await cachedReadInFlight;
+  } catch (error) {
+    showCachedReadError(error);
+  } finally {
+    cachedReadInFlight = undefined;
+    scheduleRead();
+  }
+}
+
+function canPollCachedStatus() {
+  return !pageIsAway && !document.hidden && !writing && !settingsTask && !readInFlight && !cachedReadInFlight;
+}
+
+function showCachedReadError(error) {
+  const lastKnown = liveReading.dateTime ? t(" · Showing last known settings") : "";
+  setCachedAvailability(false, "error", t("Channel settings unavailable · {0}", error.message) + lastKnown);
+}
+
+async function refreshStatus({ enableLiveWrites = false, requireNewCache = false, meterIsCurrent } = {}) {
+  if (liveMetering) {
+    if (requireNewCache) {
+      replacedAfter = cachedRecordedAt;
+      invalidateStatus();
+    }
+    try {
+      if (await readCachedStatus()) return currentChannels;
+    } catch (error) {
+      showCachedReadError(error);
+      throw error;
+    }
+    throw new Error(t("Waiting for current channel settings"));
+  }
+  const data = await request(operationUrl(liveConsole ? "channel-status" : "status"));
+  const channels = applyStatus(data, liveConsole ? new Date().toISOString() : undefined, {
+    enableLiveWrites, includeMeters: !liveConsole && (!meterIsCurrent || meterIsCurrent()),
+  });
+  const connectionMessage = liveConsole
+    ? t("Channel status updated · {0}", writableStatus() ? t("Editing enabled") : t("Read-only"))
+    : writableStatus() ? t("DSP connected") : t("DSP connected · Read-only");
+  setConnection("online", connectionMessage);
+  return channels;
+}
+
+async function refreshMeters(meterIsCurrent) {
+  const data = await request(operationUrl("meters"), undefined, meterIsCurrent);
+  if (meterIsCurrent && !meterIsCurrent()) return;
+  if (data === undefined) {
+    markSkippedMeter();
+    return;
+  }
+  const channels = channelsById(data);
+  validateMeters(channels);
+  if (deviceFirmware === undefined) {
+    deviceFirmware = data.firmware;
+    firmware.textContent = deviceFirmware;
+  }
+  if (data.firmware !== deviceFirmware) {
+    if (liveConsole) throw new Error(t("The DSP firmware has changed. Read channel status again."));
+    statusValid = false;
+    for (const card of cards.values()) {
+      renderControls(card);
+    }
+    clearPreviewMeters(t("Waiting for current levels"));
+    setConnection("loading", t("Updating DSP status …"));
+    return;
+  }
+  for (const card of cards.values()) {
+    renderMeter(card, channels.get(card.id));
+  }
+  setLiveReading(liveMeterReading, new Date().toISOString());
+  setLiveMeterStatus("online", "", liveConsole && !liveMetering);
+  if (liveConsole) {
+    setConnection("online", t("Levels updated · {0}", writableStatus() ? t("Editing enabled") : t("Read-only")));
+  }
+}
+
+function bindLegacyOverviewReads() {
+  document.querySelector("#legacy-live-reads").hidden = false;
+  const statusButton = document.querySelector("#read-live-status");
+  const metersButton = document.querySelector("#read-live-meters");
+  statusButton.setAttribute("aria-describedby", "live-edit-hint");
+  const enableReads = (enabled) => {
+    statusButton.disabled = !enabled;
+    metersButton.disabled = !enabled;
+  };
+  async function readOnce(read, message) {
+    if (statusButton.disabled || writing || settingsTask || readInFlight) return;
+    enableReads(false);
+    levelLeds.setCurrent(false);
+    setConnection("loading", message);
+    readInFlight = read();
+    for (const card of cards.values()) renderControls(card);
+    try {
+      await readInFlight;
+    } catch (error) {
+      showReadError(error);
+    } finally {
+      readInFlight = undefined;
+      for (const card of cards.values()) renderControls(card);
+      enableReads(true);
+      scheduleRead(0);
+    }
+  }
+
+  statusButton.addEventListener("click", () => readOnce(async () => {
+    if (liveWrites) {
+      invalidateStatus();
+      await getCapabilities();
+    }
+    await refreshStatus({ enableLiveWrites: liveWrites });
+  }, t("Reading channel status …")));
+  metersButton.addEventListener("click", () => readOnce(async () => {
+    try {
+      await refreshMeters();
+    } catch (error) {
+      setLiveMeterStatus(liveMeterReading.dateTime ? "stale" : "error", liveMeterReading.dateTime
+        ? t("Level reading failed · Showing last known levels")
+        : t("Levels unavailable · {0}", error.message));
+      throw error;
+    }
+  }, t("Reading levels …")));
+  return () => enableReads(true);
+}
+
+async function startLiveOverview() {
+  const enableLegacyReads = liveMetering ? undefined : bindLegacyOverviewReads();
+  if (validEditPort) {
+    const login = new URL("./", location.href);
+    login.protocol = "https:";
+    login.port = String(liveEditPort);
+    const wlan = document.querySelector("#router-wlan");
+    wlan.href = languageLink(new URL("wlan.html", login));
+    wlan.hidden = false;
+    document.querySelector("#live-access").hidden = false;
+    if (liveWrites) {
+      const hint = document.querySelector("#live-edit-hint");
+      hint.hidden = false;
+      if (liveMetering) hint.textContent = t("Editing becomes available when channel settings are up to date.");
+    } else {
+      const link = document.querySelector("#live-edit-login");
+      link.href = languageLink(login);
+      link.hidden = false;
+    }
+  }
+  document.querySelector("#channel-reading").hidden = false;
+  firmware.textContent = "Firmware —";
+  setConnection("loading", t("Loading saved channel status …"));
+  if (liveMetering) scheduleRead(0);
+  try {
+    const data = await fetchDsp("./initial-status.json", { redirect: "error" });
+    if (!cachedReadingKey) {
+      applyStatus(data, data?.recorded_at, { includeMeters: !liveMetering });
+      if (!liveMetering || connection.textContent === t("Loading saved channel status …")) {
+        setConnection("online", t("Saved channel status · Read-only"));
+      }
+      if (liveMetering) syncSettings();
+    }
+  } catch (error) {
+    if (!liveMetering) {
+      setConnection("error", t("Could not load saved channel status · {0}", error.message));
+      setLiveMeterStatus("error", t("Saved levels unavailable · {0}", error.message));
+    }
+  } finally {
+    enableLegacyReads?.();
+  }
+}
+
+function showReadError(error) {
+  invalidateStatus();
+  if (!liveConsole) {
+    clearPreviewMeters(t("Levels unavailable · {0}", error.message));
+  }
+  setConnection("error", t("DSP request failed · {0}", error.message));
+}
+
+function scheduleRead(delay = liveMetering ? cachedStatusIntervalMs : intervalMs) {
+  if (!canMonitorMeters() && !liveMetering) pauseLiveMeters();
+  if (liveConsole) {
+    if (liveMetering) {
+      clearTimeout(pollTimer);
+      if (canPollCachedStatus()) pollTimer = setTimeout(pollCachedStatus, delay);
+    }
+    scheduleLiveMeters();
+    return;
+  }
+  clearTimeout(pollTimer);
+  if (canMonitorMeters() && !readInFlight) {
+    pollTimer = setTimeout(startRead, delay);
+  }
+}
+
+async function startRead() {
+  if (liveConsole || !canMonitorMeters() || readInFlight) return;
+  const revision = liveMeterRevision;
+  const isCurrent = () => revision === liveMeterRevision && canMonitorMeters();
+  readInFlight = (async () => {
+    if (activeView !== "overview" || statusValid) {
+      await refreshMeters(isCurrent);
+    } else {
+      if (!capabilities) await getCapabilities();
+      if (activeView === "overview" && isCurrent()) await refreshStatus({ meterIsCurrent: isCurrent });
+    }
+  })();
+  try {
+    await readInFlight;
+  } catch (error) {
+    if (isCurrent()) {
+      if (activeView === "overview") showReadError(error);
+      else clearPreviewMeters(t("Levels unavailable · {0}", error.message));
+    }
+  } finally {
+    readInFlight = undefined;
+    scheduleRead();
+  }
+}
+
+function writeChange(card, operation, value) {
+  if (activeView !== "overview" || writing || settingsTask || !writableStatus() || (liveConsole && readInFlight)) {
+    return;
+  }
+  const settingsVersion = liveMetering ? cachedSettingsVersion : undefined;
+  overviewWrite = applyOverviewChange(card, operation, value, settingsVersion).finally(() => {
+    overviewWrite = undefined;
+  });
+  return overviewWrite;
+}
+
+async function applyOverviewChange(card, operation, value, settingsVersion) {
+  writing = true;
+  scheduleRead();
+  for (const channel of cards.values()) {
+    renderControls(channel);
+  }
+  if (lastFeedback && lastFeedback !== card) {
+    setFeedback(lastFeedback, "", "");
+  }
+  lastFeedback = card;
+  setFeedback(card, "pending", t("Sending change …"));
+
+  // Let the current status request finish before starting the write.
+  if (cachedReadInFlight) await cachedReadInFlight.catch(() => {});
+  if (readInFlight) {
+    try {
+      await readInFlight;
+    } catch {
+      // startRead handles this error and invalidates the last confirmed status.
+    }
+  }
+
+  try {
+    let writeError;
+    let confirmed;
+    if (writableStatus()) {
+      try {
+        confirmed = await postSetting(operation, card.id, [value], settingsVersion);
+        if (operation === "gain") {
+          card.draft = undefined;
+        }
+      } catch (error) {
+        writeError = error;
+      }
+    } else {
+      writeError = new Error(t("Could not read DSP status before sending the change"));
+    }
+
+    // Reconcile uncertain and older responses when the POST has no confirmed channel value.
+    if (!liveWrites) invalidateStatus();
+    if (writeError) handleWriteError(writeError);
+    try {
+      if (!confirmed) await refreshStatus();
+    } catch (error) {
+      showReadError(error);
+      setFeedback(card, "error", writeError
+        ? t("Change unconfirmed · {0}", writeError.message)
+        : t("DSP acknowledged the change · Verification failed"));
+      return;
+    }
+    if (writeError) {
+      setFeedback(card, "error", t("Change unconfirmed · {0}", writeError.message));
+    } else if (operation === "gain" && Number.isFinite(card.gain)) {
+      setFeedback(card, "success", t("Gain confirmed · {0}", formatDb(card.gain)));
+    } else if (operation === "mute" && card.muted === (value === "on")) {
+      setFeedback(card, "success", t("Mute setting confirmed"));
+    } else {
+      if (liveWrites) invalidateStatus();
+      setFeedback(card, "error", t("Could not verify the change on the DSP"));
+    }
+  } finally {
+    writing = false;
+    for (const channel of cards.values()) {
+      renderControls(channel);
+    }
+    scheduleRead();
+  }
+}
+
+function queueTask(work) {
+  const previous = settingsTask;
+  const task = (async () => {
+    if (previous) await previous.catch(() => {});
+    if (overviewWrite) await overviewWrite;
+    if (readInFlight) await readInFlight.catch(() => {});
+    if (cachedReadInFlight) await cachedReadInFlight.catch(() => {});
+    return work();
+  })();
+  settingsTask = task;
+  scheduleRead(0);
+  for (const card of cards.values()) renderControls(card);
+  const release = () => {
+    if (settingsTask === task) {
+      settingsTask = undefined;
+      for (const card of cards.values()) renderControls(card);
+      if (liveMetering) syncSettings();
+      scheduleRead(0);
+    }
+  };
+  task.then(release, release);
+  return task;
+}
+
+async function postSetting(operation, channel, [value, ...args], settingsVersion) {
+  const body = new URLSearchParams({ channel, value });
+  args.forEach((arg, index) => body.set(`arg${index + 1}`, arg));
+  if (settingsVersion) body.set("settings_version", settingsVersion);
+  const key = liveConsole && readbackKeys.get(operation);
+  const crossoverReadback = liveMetering && operation === "crossover";
+  if (key || crossoverReadback) body.set("readback", "1");
+  const data = await request(operationUrl(operation), {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body,
+  });
+  if (data?.ok !== true) {
+    throw new Error(t("The response did not confirm the change"));
+  }
+  if (crossoverReadback) {
+    const confirmed = data.readback;
+    const filtersValid = (filter) => Number.isFinite(filter?.frequency_hz) && typeof filter.mode === "string";
+    if (confirmed?.channel !== channel || !filtersValid(confirmed.hp) || !filtersValid(confirmed.lp) ||
+        confirmed[value]?.mode !== args[1]) {
+      throw new Error(t("The response did not confirm the requested crossover"));
+    }
+    return confirmed;
+  }
+  if (!key) return undefined;
+  if (!liveMetering && data.readback === undefined) return undefined;
+  const patch = data.readback;
+  const previous = currentChannels.get(channel);
+  if (!previous || patch?.id !== channel || !Object.hasOwn(patch, key) ||
+      (operation === "mute" && patch.muted !== (value === "on"))) {
+    throw new Error(t("The response did not confirm the requested channel value"));
+  }
+  const updated = { ...previous, [key]: patch[key] };
+  validateChannelSettings(updated);
+  currentChannels.set(channel, updated);
+  renderChannelSettings(cards.get(channel), updated);
+  if (liveMetering) {
+    try {
+      await readCachedStatus();
+      return currentChannels.get(channel);
+    } catch (error) {
+      showCachedReadError(error);
+    }
+  }
+  return updated;
+}
+
+initLanguage({ canSwitch: () => {
+  if (writing || overviewWrite || settingsTask) {
+    window.alert(t("Wait for the current DSP request to finish before switching language."));
+    return false;
+  }
+  const hasDrafts = Array.from(cards.values()).some((card) => card.draft !== undefined) || syncSettings.hasDrafts?.();
+  return !hasDrafts || window.confirm(t("Discard unapplied changes and switch language?"));
+} });
+
+for (const [ids, selector] of [[inputIds, "#inputs"], [outputIds, "#outputs"]]) {
+  const container = document.querySelector(selector);
+  for (const id of ids) {
+    createChannel(id, container);
+  }
+}
+const bankFilter = document.querySelector(".bank-filter");
+bindSoundcheck();
+const mixerBanks = document.querySelector("#mixer-banks");
+const viewNav = document.querySelector(".view-nav");
+new ResizeObserver(() => {
+  bankFilter.style.setProperty("--view-nav-height", `${viewNav.getBoundingClientRect().height}px`);
+}).observe(viewNav);
+for (const button of bankFilter.querySelectorAll("button")) {
+  button.addEventListener("click", () => {
+    const pinned = bankFilter.getBoundingClientRect().top <= viewNav.getBoundingClientRect().bottom + 1;
+    mixerBanks.dataset.bank = button.dataset.bank;
+    for (const choice of bankFilter.querySelectorAll("button")) {
+      choice.setAttribute("aria-pressed", String(choice === button));
+    }
+    if (pinned) bankFilter.scrollIntoView({ block: "start" });
+  });
+}
+document.querySelector(".preview").hidden = !previewMode;
+document.addEventListener("visibilitychange", () => scheduleRead(0));
+window.addEventListener("pagehide", () => {
+  pageIsAway = true;
+  scheduleRead(0);
+});
+window.addEventListener("pageshow", () => {
+  pageIsAway = false;
+  scheduleRead(0);
+});
+if (liveConsole) {
+  document.title = "DSP408 · Live";
+  liveStatusReady = startLiveOverview();
+} else {
+  scheduleRead(0);
+}
+
+syncSettings = mountSettings({
+  inputIds, outputIds, liveConsole, liveWrites, previewMode, cachedSettings: liveMetering,
+  operationUrl, request, queueTask, getCapabilities, refreshStatus,
+  writableStatus, postSetting, invalidateStatus, handleWriteError, showReadError,
+  get activeView() { return activeView; },
+  get capabilities() { return capabilities; },
+  get channels() { return currentChannels; },
+  get cachedReady() { return liveMetering && statusValid; },
+  get cachedRecordedAt() { return cachedRecordedAt; },
+  get cachedSettingsVersion() { return cachedSettingsVersion; },
+  get firmware() { return deviceFirmware; },
+  get ready() { return liveStatusReady; },
+  get busy() { return Boolean(settingsTask); },
+  get pendingWork() { return [settingsTask, overviewWrite, readInFlight, cachedReadInFlight].filter(Boolean); },
+  get presetName() { return preset.textContent; },
+  selectView(view) {
+    activeView = view;
+  },
+  refreshPreview() {
+    if (liveConsole || activeView !== "overview") return;
+    statusValid = false;
+    scheduleRead(0);
+    for (const card of cards.values()) renderControls(card);
+  },
+  discardGainDrafts() {
+    for (const card of cards.values()) {
+      card.draft = undefined;
+      setFeedback(card, "", "");
+      renderControls(card);
+    }
+  },
+});

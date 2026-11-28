@@ -1,0 +1,193 @@
+#!/bin/sh
+set -eu
+umask 077
+
+base=$1
+init=$2
+lock=$3
+archive=$4
+cli_link=${5-}
+cli_target="$base/dspctl"
+
+[ -d "$base/www" ] && [ ! -L "$base" ] && [ ! -L "$base/www" ] && [ -x "$init" ]
+exec 9>>"$lock.update"
+if ! flock -xn 9; then
+    printf '%s\n' 'Another DSP408 update holds the update lock.'
+    exit 1
+fi
+stage="$(mktemp -d "$base/.update.XXXXXXXX")"
+changed=0
+linked=0
+retire_cli=0
+wlan_assets='wlan.html wlan.js wlan.css'
+lock_waiter=
+
+stop_lock_wait() {
+    if [ -n "$lock_waiter" ]; then
+        kill "$lock_waiter" 2>/dev/null || :
+        wait "$lock_waiter" || :
+        lock_waiter=
+    fi
+}
+
+restore() {
+    "$init" stop >&2 || return
+    while IFS= read -r file; do
+        if [ -f "$stage/old/$file" ]; then
+            mv -f "$stage/old/$file" "$base/$file" || return
+        else
+            rm -f -- "$base/$file" || return
+        fi
+    done < "$stage/new/UPDATE_FILES"
+    for name in $wlan_assets; do
+        if [ -f "$stage/retired/$name" ]; then
+            mv "$stage/retired/$name" "$base/www/$name" || return
+        fi
+    done
+    if [ "$linked" -eq 1 ]; then
+        rm -f -- "$cli_link" || return
+    fi
+    if [ "$retire_cli" -eq 1 ] && [ -f "$stage/old/dspctl" ]; then
+        mv -f "$stage/old/dspctl" "$cli_target" || return
+    fi
+    if [ -L "$stage/old/dspctl.link" ]; then
+        mv -T "$stage/old/dspctl.link" "$cli_link" || return
+    fi
+    "$init" start >&2
+}
+
+finish() {
+    result=$?
+    trap - EXIT
+    trap '' HUP INT TERM PIPE
+    stop_lock_wait
+    if [ "$changed" -eq 1 ]; then
+        # Rollback must run even if the SSH client has closed both output streams.
+        if restore >&5 2>&1; then
+            printf 'ROLLED_BACK\n' || :
+        else
+            cat "$stage/rollback.log" >&2 || :
+            printf 'ROLLBACK_FAILED %s\n' "$stage" || :
+            exit 1
+        fi
+    fi
+    rm -rf -- "$stage"
+    exit "$result"
+}
+trap finish EXIT
+trap 'exit 1' HUP INT TERM PIPE
+
+mkdir "$stage/new" "$stage/old" "$stage/old/www" "$stage/retired"
+exec 5>"$stage/rollback.log"
+tar -xf "$archive" -C "$stage/new"
+(
+    cd "$stage/new"
+    sha256sum -c SHA256SUMS >&2
+)
+
+while IFS= read -r file; do
+    case "$file" in
+        www/*/*|www/initial-status.json|*[!a-zA-Z0-9/._-]*) exit 1 ;;
+        dsp408-info|dsp408-wlan.sh|dspctl) chmod 700 "$stage/new/$file" ;;
+        www/[a-zA-Z0-9]*) chmod 644 "$stage/new/$file" ;;
+        *) exit 1 ;;
+    esac
+    [ ! -L "$base/$file" ]
+    if [ -e "$base/$file" ]; then
+        [ -f "$base/$file" ]
+        cp -p "$base/$file" "$stage/old/$file"
+    fi
+done < "$stage/new/UPDATE_FILES"
+
+("$stage/new/dsp408-info" --capabilities >/dev/null)
+if [ -f "$stage/new/dsp408-wlan.sh" ]; then sh -n "$stage/new/dsp408-wlan.sh"; fi
+if [ -f "$stage/new/dspctl" ]; then
+    sh -n "$stage/new/dspctl"
+    "$stage/new/dspctl" --help >/dev/null
+    if [ -n "$cli_link" ] && { [ -e "$cli_link" ] || [ -L "$cli_link" ]; }; then
+        if [ ! -L "$cli_link" ] || [ "$(readlink -- "$cli_link")" != "$cli_target" ]; then
+            printf 'The DSP408 command path %s is already in use.\n' "$cli_link"
+            exit 1
+        fi
+        cli_link=
+    fi
+elif [ -f "$cli_target" ] && [ ! -L "$cli_target" ]; then
+    retire_cli=1
+else
+    cli_link=
+fi
+
+lock_with_timeout() {
+    # Defer interruption until the waiter PID is available for cleanup.
+    interrupted=0
+    trap 'interrupted=1' HUP INT TERM PIPE
+    # The inherited descriptor keeps the lock in this shell after flock exits.
+    (
+        cancel_flock() {
+            kill "$flock_pid" 2>/dev/null || :
+            wait "$flock_pid" 2>/dev/null || :
+            exit 1
+        }
+        cancelled=0
+        trap 'cancelled=1' HUP INT TERM
+        flock -x "$1" &
+        flock_pid=$!
+        trap cancel_flock HUP INT TERM
+        if [ "$cancelled" -eq 1 ]; then cancel_flock; fi
+        status=0
+        wait "$flock_pid" || status=$?
+        printf '%s\n' "$status"
+    ) >&6 &
+    lock_waiter=$!
+    trap 'exit 1' HUP INT TERM PIPE
+    if [ "$interrupted" -eq 1 ]; then exit 1; fi
+    if ! IFS= read -r -t 12 status <&6; then
+        stop_lock_wait
+        return 1
+    fi
+    wait "$lock_waiter" || status=1
+    lock_waiter=
+    [ "$status" = 0 ]
+}
+
+mkfifo "$stage/lock-result"
+exec 6<>"$stage/lock-result"
+exec 8>>"$lock.manual"
+if ! lock_with_timeout 8; then
+    printf '%s\n' 'Stopped waiting for the DSP408 settings lock.'
+    exit 1
+fi
+changed=1
+"$init" stop >&2
+exec 7>>"$lock"
+if ! lock_with_timeout 7; then
+    printf '%s\n' 'Stopped waiting for the DSP408 session lock after stopping the service.' >&2
+    exit 1
+fi
+exec 6>&-
+for name in $wlan_assets; do
+    installed="$base/www/$name"
+    if [ ! -e "$stage/new/www/$name" ] && [ ! -L "$installed" ] && [ -f "$installed" ] &&
+        grep -Fq 'DSP408 C50 managed WLAN asset' "$installed"; then
+        mv "$installed" "$stage/retired/$name"
+    fi
+done
+while IFS= read -r file; do
+    mv -f "$stage/new/$file" "$base/$file"
+done < "$stage/new/UPDATE_FILES"
+if [ "$retire_cli" -eq 1 ]; then
+    if [ -n "$cli_link" ] && [ -L "$cli_link" ] && [ "$(readlink -- "$cli_link")" = "$cli_target" ]; then
+        mv "$cli_link" "$stage/old/dspctl.link"
+    fi
+    mv "$cli_target" "$stage/old/dspctl"
+elif [ -n "$cli_link" ]; then
+    ln -sT "$cli_target" "$cli_link"
+    linked=1
+fi
+"$init" start >&2
+
+printf 'READY\n'
+IFS= read -r -t 60 decision
+[ "$decision" = COMMIT ]
+changed=0
+printf 'COMMITTED\n'

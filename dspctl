@@ -1,0 +1,60 @@
+#!/bin/sh
+set -eu
+
+if [ "$#" -eq 0 ] || [ "$1" = --help ]; then
+    cat <<'HELP'
+Usage: dspctl <command> [operands]
+
+Read the configured DSP
+  status                                    Synchronized channel settings
+  connection                                Synchronization state and snapshot
+  meters                                    One live level sample
+  presets                                   Preset directory
+  get <read-operation> [channel] [value]    Detailed read, e.g. get peq-json Out1
+
+Change settings
+  gain <channel> <dB>
+  mute <channel> <on|off>
+  delay <channel> <ms>
+  phase <channel> <normal|inverted>
+  name <channel> <name>
+  route <output> <InA+InD|off>
+  matrix-gain <output> <input> <dB>
+  peq <channel> <band> <Hz> <Q> <dB> <type> <on|off>
+  crossover <output> <hp|lp> <Hz> <mode>
+  gate <input> <threshold-dB> <attack-ms> <release-ms> <hold-ms>
+  input-compressor <input> <threshold-dB> <ratio-index> <attack-ms>
+                   <release-ms> <knee-dB> <Hz> <type-index>
+  limiter <output> <threshold-dB> <ratio-index> <attack-ms> <release-ms> <knee-dB>
+  preset-recall <slot> [expected-name]
+  preset-store <slot> <name> <previous-name>
+  fir-mode <output> <iir|fir>
+  fir-upload <channel> <filter-name> <file|->
+
+Inputs are InA through InD. Outputs are Out1 through Out8.
+Successful commands print JSON. Failed commands report errors on stderr.
+HELP
+    exit 0
+fi
+
+launcher=$(readlink -f -- "$0")
+binary=${launcher%/*}/dsp408-info
+lock=${DSP408_LOCK_FILE:-/tmp/dsp408-live-meters.lock}
+socket=${DSP408_METER_SOCKET:-/tmp/dsp408-meter/meter.sock}
+reply=$("$binary" --control "$lock" "$socket" "$@")
+
+cr=$(printf '\r')
+newline='
+'
+separator=$cr$newline$cr$newline
+case "$reply" in
+    *"$separator"*) body=${reply#*"$separator"} ;;
+    *) printf '%s\n' 'No valid response from the DSP control program.' >&2; exit 1 ;;
+esac
+
+status_line=${reply%%"$cr$newline"*}
+case "$status_line" in
+    'Status: 2'[0-9][0-9]' '*) printf '%s\n' "$body" ;;
+    'Status: 400 '*|'Status: 404 '*) printf '%s\n' "$body" >&2; exit 2 ;;
+    *) printf '%s\n' "$body" >&2; exit 1 ;;
+esac

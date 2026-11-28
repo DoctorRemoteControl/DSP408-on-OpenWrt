@@ -1,0 +1,334 @@
+import { t } from "./i18n.js";
+import { appendButton, button, displayDecimal, element, feedback,
+  makeField, readOnlyValues, status } from "./settings-fields.js";
+
+export function createSettingForms(device, { onStatusUpdate, sameView, settingSupported }) {
+  const { cachedSettings, handleWriteError, invalidateStatus, liveWrites, postSetting, queueTask,
+    showReadError, writableStatus } = device;
+  const formStates = new WeakMap();
+  function registerForm(form, state) {
+    formStates.set(form, state);
+  }
+
+  function hasDrafts(panel) {
+    return Array.from(panel.querySelectorAll("form")).some((form) => formStates.get(form)?.hasDraft());
+  }
+
+  function replaceWithDrafts(content, next, savedForms) {
+    for (const form of content.querySelectorAll(".control-form")) {
+      const state = formStates.get(form);
+      if (state?.snapshot) savedForms.set(state.key, state.snapshot());
+    }
+    for (const form of next.querySelectorAll(".control-form")) {
+      const state = formStates.get(form);
+      if (state?.restoreDraft && savedForms.has(state.key)) state.restoreDraft(savedForms.get(state.key));
+    }
+    content.replaceChildren(next);
+  }
+
+  const fieldValue = (field) => field.type === "checkbox" ? field.checked : field.value;
+  const sameValue = (field, first, second) => first === second ||
+    (field.type === "number" && first !== "" && second !== "" && Number(first) === Number(second));
+  const setFieldValue = (field, value) => {
+    if (sameValue(field, fieldValue(field), value)) return;
+    if (field.type === "checkbox") field.checked = value;
+    else field.value = value;
+  };
+
+  function changeForm(panel, op, channel, token, getPayload, readBack, fieldValues, fields, action = t("Apply"),
+      fromCache = false, getSettingsVersion, prefix = [], { successMessage, onDraftChange, requireDraft = false } = {}) {
+    const form = element("form", "control-form");
+    form.dataset.op = op;
+    const actions = element("div", "settings-actions");
+    const apply = button(action, "submit");
+    apply.disabled = device.busy;
+    actions.append(apply);
+    form.append(fields, actions);
+    const result = status(form);
+    panel.append(form);
+    let sending = false;
+    let needsRead = false;
+    const controls = Array.from(fields.querySelectorAll("input, select"));
+    const valuesOnScreen = () => controls.map(fieldValue);
+    let confirmedFields = valuesOnScreen();
+    let conflicts = new Set();
+    let writeFeedback = { state: "", message: "" };
+    const isDraft = (index) => !sameValue(controls[index], fieldValue(controls[index]), confirmedFields[index]);
+    const hasDraft = () => controls.some((_, index) => isDraft(index));
+    const reviewCompanionFields = op === "crossover";
+    const needsReview = () => reviewCompanionFields && conflicts.size > 0 && hasDraft();
+
+    function snapshot() {
+      return { confirmedFields, values: valuesOnScreen(), conflicts, writeFeedback };
+    }
+
+    function renderFeedback() {
+      onDraftChange?.(hasDraft());
+      const reviewing = needsReview();
+      const actionLabel = reviewing ? t("Review changes") : action;
+      if (apply.textContent !== actionLabel) apply.textContent = actionLabel;
+      let { state, message } = writeFeedback;
+      if (state !== "pending") {
+        const fieldsToReview = reviewing ? [...conflicts] : [...conflicts].filter(isDraft);
+        const changed = fieldsToReview.map((index) => {
+          const field = controls[index];
+          const current = confirmedFields[index];
+          const label = field.labels?.[0]?.querySelector("span")?.textContent ?? t("Value");
+          const choice = Array.from(field.options ?? []).find((option) => option.value === current);
+          const shown = field.type === "checkbox" ? (current ? t("on") : t("off")) :
+            field.type === "number" ? displayDecimal(current) : choice?.textContent ?? current;
+          return `${label} ${shown}`;
+        });
+        if (changed.length) {
+          message = t("{0} · Current {1} · Review your draft", state === "error" ? message : t("DSP values changed"), changed.join(", "));
+          state = "error";
+        }
+        if (state === "error" && hasDraft()) message += t(" · Draft kept");
+      }
+      if (result.dataset.state !== state || result.textContent !== message) feedback(result, state, message);
+    }
+
+    function report(state, message) {
+      writeFeedback = { state, message };
+      renderFeedback();
+    }
+
+    function restoreDraft(previous) {
+      const nextConflicts = new Set();
+      const hadCrossoverDraft = reviewCompanionFields && controls.some((field, index) =>
+        !sameValue(field, previous.values[index], previous.confirmedFields[index]));
+      let confirmedValuesChanged = false;
+      controls.forEach((field, index) => {
+        const draft = previous.values[index];
+        const current = confirmedFields[index];
+        const currentChanged = !sameValue(field, current, previous.confirmedFields[index]);
+        const changed = previous.conflicts.has(index) || currentChanged;
+        confirmedValuesChanged ||= currentChanged;
+        if (hadCrossoverDraft && changed) nextConflicts.add(index);
+        if (sameValue(field, draft, previous.confirmedFields[index]) || sameValue(field, current, draft)) {
+          setFieldValue(field, current);
+          return;
+        }
+        if (changed) nextConflicts.add(index);
+        setFieldValue(field, draft);
+      });
+      conflicts = reviewCompanionFields && !hasDraft() ? new Set() : nextConflicts;
+      writeFeedback = previous.writeFeedback;
+      if (reviewCompanionFields && confirmedValuesChanged && writeFeedback.state === "success") {
+        writeFeedback = { state: "", message: t("DSP settings changed · Showing current values") };
+      }
+      renderFeedback();
+    }
+
+    function renderConfirmed(actual, keepDraft) {
+      const previous = keepDraft ? snapshot() : undefined;
+      confirmedFields = fieldValues(actual);
+      if (previous) {
+        restoreDraft(previous);
+      } else {
+        conflicts = new Set();
+        controls.forEach((field, index) => setFieldValue(field, confirmedFields[index]));
+      }
+    }
+
+    const enable = () => {
+      const editable = writableStatus() && settingSupported(op, channel) && !sending && !needsRead &&
+        (!getSettingsVersion || getSettingsVersion());
+      fields.disabled = !editable;
+      apply.disabled = !editable || (requireDraft && !hasDraft()) || Boolean(cachedSettings && device.busy);
+    };
+    registerForm(form, {
+      key: JSON.stringify([op, channel, prefix]), snapshot, restoreDraft,
+      hasDraft, enable,
+    });
+    if (cachedSettings) enable();
+    fields.addEventListener("input", (event) => {
+      const index = controls.indexOf(event.target);
+      if (reviewCompanionFields) {
+        if (!hasDraft()) conflicts.clear();
+      } else if (index >= 0 && !isDraft(index)) {
+        conflicts.delete(index);
+      }
+      if (writeFeedback.state === "success") writeFeedback = { state: "", message: "" };
+      renderFeedback();
+      if (requireDraft) enable();
+    });
+
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      if (!sameView(token) || device.busy || sending || needsRead || !writableStatus() || !settingSupported(op, channel)) return;
+      const version = getSettingsVersion?.();
+      if ((getSettingsVersion && !version) || (requireDraft && !hasDraft())) return;
+      if (needsReview()) {
+        conflicts = new Set();
+        report("", t("Draft reviewed · Apply to send the displayed values"));
+        return;
+      }
+      const values = getPayload();
+      const view = document.getElementById(`view-${device.activeView}`);
+      const submitButtons = view.querySelectorAll(".control-form button[type=submit]:enabled");
+      sending = true;
+      fields.disabled = true;
+      for (const submit of submitButtons) submit.disabled = true;
+      report("pending", t("Sending change…"));
+      void queueTask(async () => {
+        let writeError;
+        let confirmed;
+        try {
+          if (liveWrites && (!sameView(token) || !writableStatus())) {
+            report("error", cachedSettings ? t("Channel settings are not ready") :
+              t("Read the current channel status in Overview first"));
+            return;
+          }
+          try {
+            confirmed = await postSetting(op, channel, values, version);
+          } catch (error) {
+            writeError = error;
+            handleWriteError(error);
+          }
+
+          if (liveWrites || sameView(token)) {
+            const actual = await readBack(confirmed);
+            if (sameView(token)) {
+              renderConfirmed(actual, cachedSettings && Boolean(writeError));
+              report(writeError ? "error" : "success", writeError
+                ? t("Change could not be confirmed · {0}", writeError.message)
+                : successMessage?.(confirmed, actual) ?? t("Change confirmed"));
+            }
+          }
+        } catch (error) {
+          if (liveWrites) invalidateStatus();
+          needsRead = !cachedSettings && !fromCache;
+          const message = writeError ? t("Change could not be confirmed · {0}", writeError.message) : t("DSP acknowledged the change");
+          report("error", t("{0} · Readback failed · {1}", message, error.message));
+          // Keep the form disabled until a fresh read replaces its values.
+          return;
+        } finally {
+          sending = false;
+          for (const submit of submitButtons) {
+            if (submit !== apply) submit.disabled = !writableStatus();
+          }
+        }
+        fields.disabled = Boolean(getSettingsVersion && !getSettingsVersion());
+        apply.disabled = fields.disabled || !writableStatus();
+        if (requireDraft) enableForms(view);
+      });
+    });
+    return (actual) => {
+      if (needsRead) {
+        needsRead = false;
+        writeFeedback = { state: "", message: "" };
+        enable();
+      }
+      renderConfirmed(actual, true);
+    };
+  }
+
+  function enableForms(panel) {
+    for (const form of panel.querySelectorAll(".control-form")) {
+      const state = formStates.get(form);
+      if (state?.enable) state.enable();
+      else if (!cachedSettings) {
+        for (const submit of form.querySelectorAll("button[type=submit]")) submit.disabled = !writableStatus();
+      }
+    }
+  }
+
+  function valueFields(panel, { op, channel, token, specs, values, readBack, prefix = [], action, fromCache,
+      getSettingsVersion, successMessage, onDraftChange, requireDraft }) {
+    if (!settingSupported(op, channel) || (!cachedSettings && !writableStatus())) {
+      const update = readOnlyValues(panel, specs, values);
+      panel.append(element("p", "control-feedback", t("Read only")));
+      return update;
+    }
+
+    const fields = element("fieldset", "settings-fields");
+    const controls = specs.map((spec) => makeField(spec));
+    for (const { label } of controls) fields.append(label);
+    const fieldValues = (actual) => {
+      return controls.map(({ field }, index) => {
+        const value = String(actual[index] ?? "");
+        let next = value;
+        if (field.tagName === "SELECT") {
+          const available = Array.from(field.options).some((item) => item.value === value);
+          field.options[0].textContent = available ? t("Select an option") : t("DSP value {0} · Select an option", value);
+          if (!available) next = "";
+        }
+        return next;
+      });
+    };
+    const initial = fieldValues(values);
+    controls.forEach(({ field }, index) => setFieldValue(field, initial[index]));
+    return changeForm(panel, op, channel, token, () => [...prefix, ...controls.map(({ field }) => field.value)],
+      readBack, fieldValues, fields, action, fromCache, getSettingsVersion, prefix, { successMessage, onDraftChange, requireDraft });
+  }
+
+  function manualRead(parent, label, token, render, fromCache = false) {
+    let control, loading = false, loadedAt, retryAfter = 0;
+    const savedForms = new Map();
+    const content = element("div");
+    // Only navigation controls supply a focus key for replacement during a cached refresh.
+    const canRefresh = (focused) => !content.contains(focused) || Boolean(focused.dataset.refreshFocus);
+    const read = () => {
+      if (!sameView(token) || loading || (fromCache && !device.cachedReady)) return;
+      loading = true;
+      const recording = device.cachedRecordedAt;
+      if (control) control.disabled = true;
+      if (!fromCache || loadedAt === undefined)
+        feedback(result, "pending", fromCache ? t("Loading channel settings…") : t("Reading from the DSP…"));
+      void queueTask(async () => {
+        try {
+          if (!fromCache) await device.ready;
+          if (!sameView(token)) return;
+          const next = document.createDocumentFragment();
+          await render(next, () => { loadedAt = undefined; });
+          const focused = document.activeElement;
+          if (!sameView(token) || (fromCache && !canRefresh(focused))) return;
+          const focusKey = fromCache && content.contains(focused) && focused.dataset.refreshFocus;
+          if (fromCache || parent.closest("#channel-controls, #crossover-controls")) replaceWithDrafts(content, next, savedForms);
+          else content.replaceChildren(next);
+          if (focusKey && document.activeElement === document.body) {
+            content.querySelector(`[data-refresh-focus="${CSS.escape(focusKey)}"]`)?.focus({ preventScroll: true });
+          }
+          loadedAt = recording;
+          if (liveWrites) enableForms(content);
+          feedback(result, "", "");
+        } catch (error) {
+          retryAfter = Date.now() + 3000;
+          if (liveWrites && !fromCache) showReadError(error);
+          if (sameView(token)) {
+            if (liveWrites && !fromCache) {
+              content.replaceChildren();
+              enableForms(parent.closest(".view"));
+            }
+            feedback(result, "error", t("Read failed · {0}", error.message));
+          }
+        } finally {
+          loading = false;
+          if (control) control.disabled = false;
+        }
+      });
+    };
+    if (!fromCache) {
+      const actions = element("div", "settings-actions");
+      control = appendButton(actions, label, read);
+      parent.append(actions);
+    }
+    const result = status(parent);
+    parent.append(content);
+    if (fromCache) {
+      const sync = () => {
+        if (!parent.isConnected || loading || Date.now() < retryAfter) return;
+        if (!device.cachedReady) {
+          if (loadedAt === undefined) feedback(result, "pending", t("Waiting for channel settings…"));
+          return;
+        }
+        if (loadedAt !== device.cachedRecordedAt && canRefresh(document.activeElement)) read();
+      };
+      onStatusUpdate(sync);
+      queueMicrotask(sync);
+    }
+  }
+
+  return { changeForm, enableForms, hasDrafts, manualRead, registerForm, replaceWithDrafts, valueFields };
+}
