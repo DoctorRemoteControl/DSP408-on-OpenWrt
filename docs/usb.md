@@ -52,10 +52,11 @@ on DSP408 V0104P, use `--gates`, `--output-compressors`, `--limiters`, or their
 `-json` forms.
 
 The exact Mini firmware identities `4x4MINI V010` and
-`4x4MINIPRO V010` support identification and read-only metering.
-Use `--meters` or `--meters-json` to read all eight channels, and
-`--clip` to read the shared input CLIP state. For the level and indicator
-fields, see the [Mini metering reference](mini-usb-meters.md).
+`4x4MINIPRO V010` support identification, metering and configuration reads.
+Use `--dump` for all ten configuration blocks and `--channels` for gain,
+polarity, mute and output delay. Use `--meters` or `--meters-json` to read
+all eight channel levels and `--clip` for the shared input CLIP state.
+See the [Mini USB reference](mini-usb-meters.md) for the readback fields.
 
 ## Serve the USB read API
 
@@ -87,7 +88,9 @@ REQUEST_METHOD=GET PATH_INFO=/v1/live-meters QUERY_STRING= \
   "$runtime/dsp.lock" "$runtime/meter.sock"
 ```
 
-For Mini and Mini Pro, use `GET /v1/meters` for a snapshot,
+For Mini and Mini Pro, use `GET /v1/dump` for all configuration frames,
+`GET /v1/channels` for the decoded channel settings, `GET /v1/meters`
+for a level snapshot,
 `GET /v1/clip` for the shared input CLIP state, or the meter-only daemon
 with `GET /v1/live-meters` for live samples. The Live Meters view
 shows the physical channels and the shared input indicators.

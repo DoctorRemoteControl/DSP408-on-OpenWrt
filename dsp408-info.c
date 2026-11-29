@@ -135,10 +135,14 @@ static int run(struct session *session, const struct dsp_loan *loan, enum mode m
         return run_compact_test_tone(session, compact, mode, target, json);
     }
 #ifdef DSP408_ENABLE_USB
-    const char *mini = session->usb && meter_read ? mini_meter_firmware_for(name) : NULL;
+    const char *mini = session->usb && (meter_read || mode == DUMP || mode == CHANNELS) ? mini_firmware_for(name) : NULL;
     if (mini) {
         if (reset_deadline(session) != 0)
             return 1;
+        if (mode == DUMP)
+            return dump_configuration(session, handshake_frames, mini);
+        if (mode == CHANNELS)
+            return read_channels(session, mini);
         return mode == METERS_JSON ? write_meters_json(session, mini, stdout, UINT8_MAX, NULL)
                                    : read_meters(session, mini, mode == CLIP);
     }
@@ -209,7 +213,7 @@ static int run(struct session *session, const struct dsp_loan *loan, enum mode m
         if (reset_deadline(session) != 0)
             return 1;
         if (mode == DUMP)
-            return dump_configuration(session, handshake_frames, v0104, compact);
+            return dump_configuration(session, handshake_frames, name);
         if (mode == CLIP)
             return read_meters(session, name, true);
         if (mode == METERS_JSON) {

@@ -239,7 +239,7 @@
         "operationId": "getConfigurationDump",
         "tags": ["System"],
         "summary": "Export configuration frames for DSP Raider",
-        "description": "Reads 15 configuration blocks from DSP204 V0104/V0104P, 19 from DSP206 V0104/V0104P, 29 from DSP408 V0104, or 32 from FIR408 V0113P.",
+        "description": "Reads 10 configuration blocks over USB from Mini or Mini Pro V010, 15 from DSP204 V0104/V0104P, 19 from DSP206 V0104/V0104P, 29 from DSP408 V0104, or 32 from FIR408 V0113P.",
         "parameters": [{"$ref": "#/components/parameters/GetHeader"}],
         "responses": {
           "200": {
@@ -318,7 +318,7 @@
         "operationId": "getChannels",
         "tags": ["Channels"],
         "summary": "Read channel status as text",
-        "description": "getStatus returns channel status as structured JSON.",
+        "description": "On USB Mini and Mini Pro V010, reports gain, polarity and mute for all eight channels and delay for the four outputs. getStatus returns structured channel status on other supported firmware.",
         "parameters": [{"$ref": "#/components/parameters/GetHeader"}],
         "responses": {
           "200": {
@@ -2629,6 +2629,12 @@
           }
         },
         "oneOf": [
+          {
+            "properties": {
+              "blocks": {"minItems": 10, "maxItems": 10},
+              "summary": {"properties": {"blocks_total": {"const": 10}}}
+            }
+          },
           {
             "properties": {
               "blocks": {"minItems": 15, "maxItems": 15},

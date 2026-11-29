@@ -494,7 +494,7 @@ const char *classic_meter_firmware_for(const char *firmware)
     return compact ? compact->firmware : NULL;
 }
 
-const char *mini_meter_firmware_for(const char *firmware)
+const char *mini_firmware_for(const char *firmware)
 {
     static const char *const profiles[] = {"4x4MINI V010", "4x4MINIPRO V010"};
     for (size_t i = 0; i < sizeof(profiles) / sizeof(profiles[0]); i++) {
@@ -512,7 +512,7 @@ const char *query_meters(struct session *session, const char *name)
     else if (classic_meter_firmware_for(name))
         payload_length = V0104_METER_PAYLOAD_SIZE;
 #ifdef DSP408_ENABLE_USB
-    else if (session->usb && mini_meter_firmware_for(name))
+    else if (session->usb && mini_firmware_for(name))
         payload_length = MINI_METER_PAYLOAD_SIZE;
 #endif
     else
@@ -559,9 +559,10 @@ unsigned configuration_block_size(unsigned block, bool v0104)
 
 const char *query_mini_block(struct session *session, uint8_t block)
 {
-    if (block > 9)
+    if (block >= MINI_BLOCK_COUNT)
         return invalid_response("configuration block is outside the Mini readback data");
-    return query_block_size(session, block, block == 9 ? 30 : BLOCK_DATA_SIZE);
+    unsigned data_size = block == MINI_BLOCK_COUNT - 1 ? MINI_LAST_BLOCK_SIZE : BLOCK_DATA_SIZE;
+    return query_block_size(session, block, data_size);
 }
 
 const char *query_v0104_block(struct session *session, uint8_t block)
@@ -705,9 +706,11 @@ static void print_frame_json(const uint8_t *frame)
     putchar('"');
 }
 
-int dump_configuration(struct session *session, uint8_t handshake_frames[][MAX_FRAME_SIZE], bool v0104,
-                       const struct compact_dsp_profile *compact)
+int dump_configuration(struct session *session, uint8_t handshake_frames[][MAX_FRAME_SIZE], const char *firmware)
 {
+    const struct compact_dsp_profile *compact = compact_dsp_profile_for(firmware);
+    bool v0104 = strcmp(firmware, dsp408_v0104_firmware) == 0;
+    bool mini = mini_firmware_for(firmware) != NULL;
     uint8_t *system = handshake_frames[HANDSHAKE_FRAME_COUNT - 1];
     if (system[4] == 0) {
         if (reset_deadline_with_timeout(session, 500) != 0)
@@ -726,11 +729,19 @@ int dump_configuration(struct session *session, uint8_t handshake_frames[][MAX_F
             return 1;
     }
 
-    unsigned block_count = compact ? compact->block_count : (v0104 ? V0104_BLOCK_COUNT : FIR_BLOCK_COUNT);
+    unsigned block_count = FIR_BLOCK_COUNT;
+    if (mini)
+        block_count = MINI_BLOCK_COUNT;
+    else if (compact)
+        block_count = compact->block_count;
+    else if (v0104)
+        block_count = V0104_BLOCK_COUNT;
     uint8_t blocks[FIR_BLOCK_COUNT][HEADER_SIZE + 2 + BLOCK_DATA_SIZE + TRAILER_SIZE];
     for (unsigned block = 0; block < block_count; block++) {
         const char *error;
-        if (compact) {
+        if (mini) {
+            error = query_mini_block(session, (uint8_t)block);
+        } else if (compact) {
             error = query_compact_block(session, (uint8_t)block, compact);
         } else {
             error = v0104 ? query_v0104_block(session, (uint8_t)block) : query_block(session, (uint8_t)block);

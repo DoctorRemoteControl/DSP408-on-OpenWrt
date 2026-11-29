@@ -169,7 +169,7 @@ static enum meter_result measure_once(struct meter_connection *meter, const stru
             read_handshake(&meter->session, name, NULL) != 0)
             goto retry_connection;
         const char *classic = classic_meter_firmware_for(name);
-        const char *mini = target->usb_device ? mini_meter_firmware_for(name) : NULL;
+        const char *mini = target->usb_device ? mini_firmware_for(name) : NULL;
         if (strcmp(name, supported_firmware) == 0)
             meter->firmware = supported_firmware;
         else if (strcmp(name, fir408_v0115p_firmware) == 0)

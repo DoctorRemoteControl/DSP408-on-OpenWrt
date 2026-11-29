@@ -15,6 +15,8 @@ enum {
     FIR_SYSTEM_INFO_SIZE = 8,
     READ_BLOCK = 0x27, BLOCK_DATA = 0x24, BLOCK_DATA_SIZE = 50, READ_FIR_WINDOW = 0x56,
     FIR_BLOCK_COUNT = 32, FIR_LAST_BLOCK_SIZE = 6,
+    MINI_BLOCK_COUNT = 10, MINI_LAST_BLOCK_SIZE = 30,
+    MINI_CONFIG_SIZE = (MINI_BLOCK_COUNT - 1) * BLOCK_DATA_SIZE + MINI_LAST_BLOCK_SIZE,
     V0104_BLOCK_COUNT = 29, V0104_LAST_BLOCK_SIZE = 48,
     V0104_CONFIG_SIZE = (V0104_BLOCK_COUNT - 1) * BLOCK_DATA_SIZE + V0104_LAST_BLOCK_SIZE,
     FIR_CONFIG_SIZE = (FIR_BLOCK_COUNT - 1) * BLOCK_DATA_SIZE + FIR_LAST_BLOCK_SIZE,
@@ -173,7 +175,7 @@ struct compact_dsp_profile {
 };
 const struct compact_dsp_profile *compact_dsp_profile_for(const char *firmware);
 const char *classic_meter_firmware_for(const char *firmware);
-const char *mini_meter_firmware_for(const char *firmware);
+const char *mini_firmware_for(const char *firmware);
 bool setting_supports_channel(enum mode mode, unsigned channel);
 bool crossover_write_channel(unsigned channel);
 int run_web_cgi(const char *binary, const char *address, const char *port,
@@ -225,8 +227,7 @@ const char *query_record(struct session *session, unsigned address, uint8_t *rec
 const char *query_v0104_record(struct session *session, unsigned address, uint8_t *record, unsigned size);
 const char *query_compact_record(struct session *session, const struct compact_dsp_profile *compact,
                                  unsigned address, uint8_t *record, unsigned size);
-int dump_configuration(struct session *session, uint8_t handshake_frames[][MAX_FRAME_SIZE], bool v0104,
-                       const struct compact_dsp_profile *compact);
+int dump_configuration(struct session *session, uint8_t handshake_frames[][MAX_FRAME_SIZE], const char *firmware);
 bool write_ack(struct session *session, enum mode mode, unsigned channel, const uint8_t *body);
 bool write_ack_sized(struct session *session, enum mode mode, unsigned channel, const uint8_t *body, unsigned size);
 

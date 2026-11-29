@@ -764,9 +764,9 @@ class InfoTest(unittest.TestCase):
                     self.assertNotEqual(result.returncode, 0)
                     self.assertEqual(result.stdout, "")
 
-    def test_mini_identification_does_not_enable_ethernet_meter_reads(self):
+    def test_mini_identification_does_not_enable_ethernet_reads(self):
         for name in ("4x4MINI V010", "4x4MINIPRO V010"):
-            for option in ("--meters", "--meters-json", "--clip"):
+            for option in ("--meters", "--meters-json", "--clip", "--dump", "--channels"):
                 with self.subTest(firmware=name, option=option):
                     result = self.exchange(compact_v0104_handshake(name), options=(option,), shutdown_reply=False)
                     self.assertNotEqual(result.returncode, 0)

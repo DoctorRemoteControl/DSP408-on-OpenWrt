@@ -74,7 +74,7 @@ static enum meter_scale meter_scale_for(const char *name)
 {
     if (classic_meter_firmware_for(name))
         return METER_V0104;
-    if (mini_meter_firmware_for(name))
+    if (mini_firmware_for(name))
         return METER_MINI;
     if (strcasecmp(name, fir408_v0115p_firmware) == 0)
         return METER_FIR408_V0115P;
@@ -887,8 +887,63 @@ static bool decode_configuration(const uint8_t *config, struct channel_state sta
     return true;
 }
 
+#ifdef DSP408_ENABLE_USB
+static int read_mini_channels(struct session *session, const char *name)
+{
+    enum {
+        INPUT_GAIN_ADDRESS = 34, INPUT_STRIDE = 24, OUTPUT_GAIN_ADDRESS = 178,
+        INPUT_MUTE_ADDRESS = 408, OUTPUT_MUTE_ADDRESS = 410, OUTPUT_DELAY_STEPS_PER_MS = 48,
+        MINI_CHANNEL_COUNT = OUT_1 + MINI_OUTPUT_COUNT
+    };
+    static const uint8_t blocks[] = {0, 1, 2, 3, 5, 6, 8};
+    uint8_t config[MINI_CONFIG_SIZE];
+    for (size_t i = 0; i < sizeof(blocks) / sizeof(blocks[0]); i++) {
+        unsigned block = blocks[i];
+        const char *error = query_mini_block(session, (uint8_t)block);
+        if (error != NULL) {
+            fprintf(stderr, "DSP block 0x%02X: %s\n", block, error);
+            return 1;
+        }
+        memcpy(config + block * BLOCK_DATA_SIZE, session->response + HEADER_SIZE + 2,
+               session->response[4] - 2);
+    }
+
+    struct channel_state state[MINI_CHANNEL_COUNT];
+    for (unsigned channel = 0; channel < MINI_CHANNEL_COUNT; channel++) {
+        bool input = channel < OUT_1;
+        unsigned index = input ? channel : channel - OUT_1;
+        unsigned address = input ? INPUT_GAIN_ADDRESS + INPUT_STRIDE * index
+                                 : OUTPUT_GAIN_ADDRESS + MINI_OUTPUT_STRIDE * index;
+        unsigned mask = read_u16(config + (input ? INPUT_MUTE_ADDRESS : OUTPUT_MUTE_ADDRESS));
+        state[channel] = (struct channel_state) {
+            .gain = read_u16(config + address), .phase = read_u16(config + address + PHASE_OFFSET),
+            .delay = input ? 0 : read_u16(config + address + DELAY_OFFSET),
+            .muted = (mask & (1u << index)) != 0
+        };
+        if (!check_raw(channel, SET_GAIN, state[channel].gain, GAIN_RAW_MAX) ||
+            !check_raw(channel, SET_DELAY, state[channel].delay, DELAY_MS_MAX * OUTPUT_DELAY_STEPS_PER_MS))
+            return 1;
+    }
+
+    printf("DSP: %s\n", name);
+    for (unsigned channel = 0; channel < MINI_CHANNEL_COUNT; channel++) {
+        printf("%-4s Gain %6.1f dB  Delay ", channels[channel], gain_db(state[channel].gain));
+        if (channel < OUT_1)
+            fputs("n/a", stdout);
+        else
+            printf("%.3f ms", (double)state[channel].delay / OUTPUT_DELAY_STEPS_PER_MS);
+        printf("  Phase %s  Mute %s\n", phase_state(state[channel].phase), mute_state(state[channel].muted));
+    }
+    return 0;
+}
+#endif
+
 int read_channels(struct session *session, const char *name)
 {
+#ifdef DSP408_ENABLE_USB
+    if (session->usb && mini_firmware_for(name))
+        return read_mini_channels(session, name);
+#endif
     struct channel_state state[CHANNEL_COUNT];
     const struct compact_dsp_profile *compact = compact_dsp_profile_for(name);
     if (compact || strcasecmp(name, dsp408_v0104_firmware) == 0) {

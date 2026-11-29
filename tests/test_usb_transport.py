@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import shlex
 import socket
+from struct import pack_into
 import subprocess
 import tempfile
 import time
@@ -191,9 +192,82 @@ class UsbTransportTests(unittest.TestCase):
         self.assertIsNone(response["channels"][4]["output_dynamics"]["overview_indicator"])
         self.assertEqual(response["channels"][4]["level_db"], -42.14)
 
-    def test_mini_usb_meter_profiles_reject_dump_and_channel_status(self):
+    def test_mini_usb_reads_all_configuration_blocks_over_cli_and_http(self):
+        config = bytes((7 * offset + 3) % 256 for offset in range(480))
+        blocks = tuple(configuration_frame(index, config[start:start + 50])
+                       for index, start in enumerate(range(0, len(config), 50)))
+        wrong_source = with_checksum(blocks[0][:2] + b"\x02" + blocks[0][3:-1])
+        replies = [(block_request(0), [wrong_source, blocks[1], blocks[0]])]
+        replies.extend((block_request(index), [frame]) for index, frame in enumerate(blocks[1:], 1))
+        for firmware in ("4x4MINI V010", "4x4MINIPRO V010"):
+            with self.subTest(firmware=firmware):
+                exchanges = handshake(mini_handshake(firmware)) + replies
+                status, output, error = self.run_usb(("--dump",), exchanges)
+                self.assertEqual(status, 0, error)
+                dump = json.loads(output)
+                self.assertEqual(dump["summary"], {"blocks_total": 10})
+                self.assertEqual([row["read_block_index"] for row in dump["blocks"]], list(range(10)))
+                self.assertEqual(tuple(bytes.fromhex(row["raw_hex"]) for row in dump["blocks"]), blocks)
+                from_http = self.cgi("/v1/dump", exchanges=exchanges)
+                self.assertEqual(from_http, dump)
+                validate_response("get", "dump", 200, from_http)
+
+    def test_mini_usb_rejects_the_wrong_final_configuration_block_length(self):
+        for firmware, length in (("4x4MINI V010", 29), ("4x4MINIPRO V010", 31)):
+            with self.subTest(firmware=firmware, length=length):
+                exchanges = handshake(mini_handshake(firmware))
+                exchanges += [(block_request(index), [configuration_frame(index, bytes(50))])
+                              for index in range(9)]
+                exchanges.append((block_request(9), [configuration_frame(9, bytes(length))]))
+                status, output, error = self.run_usb(("--dump",), exchanges)
+                self.assertEqual(status, 1)
+                self.assertEqual(output, "")
+                self.assertIn("DSP block 0x09: unexpected block reply length", error)
+
+    def test_mini_usb_reads_channel_gain_phase_mute_and_output_only_delay(self):
+        config = bytearray(480)
+        for index, (gain, phase) in enumerate(zip((0, 79, 80, 81), (0, 1, 1, 0), strict=True)):
+            pack_into("<2H", config, 34 + 24 * index, gain, phase)
+        for index, (gain, phase, delay) in enumerate(zip(
+                (280, 283, 400, 200), (1, 0, 1, 0), (0, 1, 96, 32640), strict=True)):
+            pack_into("<3H", config, 178 + 74 * index, gain, phase, delay)
+        pack_into("<2H", config, 408, 0x0005, 0x000A)
+        reads = [(block_request(index), [configuration_frame(index, config[index * 50:(index + 1) * 50])])
+                 for index in (0, 1, 2, 3, 5, 6, 8)]
+        expected = [
+            "InA Gain -60.0 dB Delay n/a Phase normal Mute on",
+            "InB Gain -20.5 dB Delay n/a Phase inverted Mute off",
+            "InC Gain -20.0 dB Delay n/a Phase inverted Mute on",
+            "InD Gain -19.9 dB Delay n/a Phase normal Mute off",
+            "Out1 Gain 0.0 dB Delay 0.000 ms Phase inverted Mute off",
+            "Out2 Gain 0.3 dB Delay 0.021 ms Phase normal Mute on",
+            "Out3 Gain 12.0 dB Delay 2.000 ms Phase inverted Mute off",
+            "Out4 Gain -8.0 dB Delay 680.000 ms Phase normal Mute on",
+        ]
+        for firmware in ("4x4MINI V010", "4x4MINIPRO V010"):
+            with self.subTest(firmware=firmware):
+                exchanges = handshake(mini_handshake(firmware)) + reads
+                status, output, error = self.run_usb(("--channels",), exchanges)
+                self.assertEqual(status, 0, error)
+                self.assertEqual([" ".join(line.split()) for line in output.splitlines()],
+                                 [f"DSP: {firmware}", *expected])
+                response = self.cgi("/v1/channels", exchanges=exchanges)
+                self.assertEqual(response, {"text": output})
+                validate_response("get", "channels", 200, response)
+
+    def test_mini_usb_rejects_invalid_channel_gain_without_partial_output(self):
+        config = bytearray(480)
+        pack_into("<H", config, 400, 401)
+        reads = [(block_request(index), [configuration_frame(index, config[index * 50:(index + 1) * 50])])
+                 for index in (0, 1, 2, 3, 5, 6, 8)]
+        status, output, error = self.run_usb(("--channels",), handshake(mini_handshake("4x4MINI V010")) + reads)
+        self.assertEqual(status, 1)
+        self.assertEqual(output, "")
+        self.assertIn("DSP channel Out4: invalid raw Gain value 401", error)
+
+    def test_mini_usb_profiles_reject_unsupported_channel_status(self):
         exchanges = handshake(mini_handshake("4x4MINIPRO V010"))
-        for command in ("--dump", "--status", "--channel-status"):
+        for command in ("--status", "--channel-status"):
             with self.subTest(command=command):
                 status, output, error = self.run_usb((command,), exchanges)
                 self.assertNotEqual(status, 0, error)
