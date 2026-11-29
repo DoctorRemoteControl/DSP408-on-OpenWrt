@@ -2322,13 +2322,63 @@ button.crossover-row[aria-pressed="true"] { background: #193520; border-color: v
 .crossover-output .crossover-pass:last-child h4 { color: var(--lp-color); }
 .crossover-output .settings-fields { grid-template-columns: minmax(4.6rem, .85fr) minmax(0, 1.5fr); }
 .crossover-output .settings-actions button { width: 100%; }
+.crossover-signal-path { margin-block-end: .45rem; }
+.crossover-signal-path .control-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  column-gap: .5rem;
+}
+.crossover-signal-path .control-form > .settings-fields { grid-template-columns: minmax(0, 1fr); }
+.crossover-signal-path .control-form > .control-feedback { grid-column: 1 / -1; }
+.crossover-plot { margin: .6rem 0 .8rem; }
+.crossover-plot figcaption { margin-bottom: .3rem; color: var(--muted); font-size: .82rem; }
+.crossover-plot-track { position: relative; }
+.crossover-plot canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--line);
+  background: var(--surface-deep);
+}
+.crossover-plot-point {
+  position: absolute;
+  top: var(--y);
+  left: var(--x);
+  transform: translate(-50%, -50%);
+  min-width: 32px;
+  min-height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--hp-color);
+  cursor: ew-resize;
+  touch-action: none;
+}
+.crossover-plot-point[data-pass="lp"] { color: var(--lp-color); }
+.crossover-plot-point::after {
+  content: "";
+  display: block;
+  width: .8rem;
+  height: .8rem;
+  margin: auto;
+  border: 2px solid currentColor;
+  border-radius: 50%;
+  background: var(--surface-deep);
+}
+.crossover-plot-legend { display: flex; flex-wrap: wrap; gap: .25rem .7rem; margin-top: .32rem; font-size: .73rem; }
+.crossover-plot-legend [data-curve="hp"] { color: var(--hp-color); }
+.crossover-plot-legend [data-curve="lp"] { color: var(--lp-color); }
+.crossover-plot-legend [data-curve="combined"] { color: var(--accent); }
+.crossover-plot-legend[data-fir="true"] [data-curve="combined"] { display: none; }
 #crossover-controls > .settings-actions { margin-bottom: .5rem; }
 .crossover-workspace #crossover-controls { overflow: auto; padding: .5rem; }
 .crossover-workspace-actions { display: flex; align-items: center; gap: .4rem; }
 #channel-crossover .control-card > button { margin-top: .8rem; }
 
 @media (min-width: 58rem), (orientation: landscape) and (min-width: 35rem) {
-  .crossover-layout { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); }
+  .crossover-layout { grid-template-columns: minmax(0, 1fr) minmax(0, 1.28fr); }
   .crossover-back { display: none; }
 }
 

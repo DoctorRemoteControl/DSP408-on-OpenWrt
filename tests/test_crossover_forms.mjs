@@ -191,7 +191,7 @@ test("a FIR generator draft requires review when the DSP changes its window, cut
 test("crossover readback refreshes linked output details and unlocks a newly independent channel", async (t) => {
   const panel = setupDocument(t);
   const ids = ["Out1", "Out2", "Out8"];
-  const device = { outputIds: ids, channels: new Map(), cachedSettings: true };
+  const device = { outputIds: ids, channels: new Map(), cachedSettings: true, canRead: () => false };
   const filters = snapshot("1", 80, "lr24").outputs[0];
   const data = { firmware, settings_version: "1", outputs: ids.map((channel) => ({ ...filters, channel })),
     output_links: ids.map((channel) => channel === "Out1"
@@ -222,7 +222,7 @@ test("a cached owner, follower or unknown link keeps the crossover visible and r
     panel.replaceChildren();
     const data = snapshot("1", 80, "lr24");
     data.output_links = link ? [link] : [];
-    const device = { inputIds: [], outputIds: ["Out1"], channels: new Map(), cachedSettings: true };
+    const device = { inputIds: [], outputIds: ["Out1"], channels: new Map(), cachedSettings: true, canRead: () => false };
     const settings = { readStructured: async () => data, sameView: () => true };
     await populateCrossovers(panel, device, settings, {}, 1, { selection: { channel: "Out1" } });
     assert.equal(panel.querySelectorAll("form").length, 0);
@@ -319,7 +319,7 @@ test("the crossover bank compares confirmed frequencies and keeps drafts when se
     sameView: () => true, settingSupported: () => true,
     readStructured: async () => { reads++; return data; },
   };
-  const device = { outputIds: ids, channels: new Map(), cachedSettings: true, writableStatus: () => true };
+  const device = { outputIds: ids, channels: new Map(), cachedSettings: true, writableStatus: () => true, canRead: () => false };
   const forms = createSettingForms(device, settings);
   await populateCrossovers(panel, device, settings, forms, 1, { selection });
   const rows = panel.querySelectorAll(".crossover-row");

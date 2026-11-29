@@ -64,7 +64,7 @@ export function createSettingForms(device, { onStatusUpdate, sameView, settingSu
     }
 
     function renderFeedback() {
-      onDraftChange?.(hasDraft());
+      onDraftChange?.(hasDraft(), valuesOnScreen());
       const reviewing = needsReview();
       const actionLabel = reviewing ? t("Review changes") : action;
       if (apply.textContent !== actionLabel) apply.textContent = actionLabel;

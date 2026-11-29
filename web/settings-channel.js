@@ -4,7 +4,9 @@ import { button, channelLabel, controlCard, displayDecimal, element, errorCard, 
 import { openEqEditor } from "./settings-eq-editor.js";
 
 import { populateCrossovers } from "./settings-crossover.js";
+import { firMode, populateFirGenerator, populateFirMode } from "./settings-fir.js";
 export { crossoverFields, crossoverPasses } from "./settings-crossover.js";
+export { firMode } from "./settings-fir.js";
 
 const frequencyField = () => numberField(t("Frequency (Hz)"), 19.686266, 20160);
 const settingsVersionPattern = /^[1-9][0-9]{0,18}$/;
@@ -63,11 +65,6 @@ export function dynamicsSettingsEditable(config, values) {
     Number(values[knee]) >= config.fields[knee].min && Number(values[knee]) <= config.fields[knee].max;
 }
 
-export const firMode = {
-  title: t("Signal path"),
-  op: "fir-mode",
-  fields: [selectField(t("FIR/IIR mode"), [["iir", "IIR"], ["fir", "FIR"]])],
-};
 const muteField = selectField(t("Mute"), [["off", t("Unmuted")], ["on", t("Muted")]]);
 const muteValue = (muted) => typeof muted === "boolean" ? (muted ? "on" : "off") : undefined;
 
@@ -293,67 +290,6 @@ export function createChannelView(device, settings, forms, channelSelect, channe
     valueFields(panel, { op: config.op, channel, token, specs: config.fields, values, readBack,
       readOnlyMessage, fromCache: cachedSettings,
       getSettingsVersion: (cachedSettings || device.host) ? () => settingsVersion : undefined });
-  }
-
-  async function populateFirMode(panel, channel, token) {
-    let settingsVersion;
-    const readBack = async () => {
-      settingsVersion = undefined;
-      const data = await readStructured("fir-mode-json", { channel });
-      if (data.channel !== channel || !firMode.fields[0].choices.some(([mode]) => mode === data.mode)) {
-        throw new Error(t("Invalid FIR/IIR mode for {0}", channel));
-      }
-      if (cachedSettings && (typeof data.settings_version !== "string" ||
-          !settingsVersionPattern.test(data.settings_version))) {
-        throw new Error(t("The DSP settings snapshot is unavailable"));
-      }
-      settingsVersion = data.settings_version;
-      return [data.mode];
-    };
-    const values = await readBack();
-    if (sameView(token)) valueFields(panel, {
-      op: firMode.op, channel, token, specs: firMode.fields, values, readBack, fromCache: cachedSettings,
-      getSettingsVersion: (cachedSettings || device.host) ? () => settingsVersion : undefined,
-    });
-  }
-
-  async function populateFirGenerator(panel, channel, token) {
-    const specs = [
-      selectField(t("Filter type"), [["bypass", "Bypass"], ["lowpass", t("Low-pass")],
-        ["highpass", t("High-pass")], ["bandpass", t("Band-pass")]]),
-      selectField(t("Window function"), [["rect", t("Rectangular")], ["0x01", "Bartlett"], ["0x02", "Hanning"],
-        ["hamming", "Hamming"], ["blackman", "Blackman"], ["sine", t("Sine")], ["sinc", "Sinc"],
-        ["nuttall", "Nuttall"], ["kaiser", "Kaiser"], ["blackman-nuttall", "Blackman-Nuttall"],
-        ["blackman-harris", "Blackman-Harris"]]),
-      numberField(t("High-pass (Hz)"), 19.686266, 20160),
-      numberField(t("Low-pass (Hz)"), 19.686266, 20160),
-      numberField("Taps", 256, 1024, 32),
-    ];
-    const info = element("p", "control-feedback");
-    let version;
-    const read = async () => {
-      version = undefined;
-      const data = await readStructured("fir-json");
-      const row = data.outputs?.find((item) => item.channel === channel);
-      if (!row || (row.type !== "external" && !specs[0].choices.some(([type]) => type === row.type)))
-        throw new Error(t("Missing {0} settings for {1}", t("FIR generator"), channel));
-      if (cachedSettings && (typeof data.settings_version !== "string" || !settingsVersionPattern.test(data.settings_version)))
-        throw new Error(t("The DSP settings snapshot is unavailable"));
-      version = data.settings_version;
-      const external = row.type === "external";
-      info.hidden = !external;
-      info.textContent = external ? t("External FIR · {0} taps · {1}", row.taps, row.filename || "—") : "";
-      if (external && settingSupported("fir-generator", channel))
-        info.textContent += " " + t("Choose a filter type to replace the external FIR.");
-      return [external ? "" : row.type, row.window ?? (row.window_raw === undefined ? "" : "0x" + row.window_raw.toString(16)),
-        row.hp_hz ?? "", row.lp_hz ?? "", external ? "" : row.taps ?? ""];
-    };
-    const values = await read();
-    if (!sameView(token)) return;
-    panel.append(info);
-    valueFields(panel, { op: "fir-generator", channel, token, specs, values, readBack: read,
-      fromCache: cachedSettings, getSettingsVersion: (cachedSettings || device.host) ? () => version : undefined,
-      requireDraft: true, action: t("Apply FIR generator") });
   }
 
   function firFileNameControl(panel, channel, token) {
@@ -597,14 +533,15 @@ export function createChannelView(device, settings, forms, channelSelect, channe
       jumpToPanel(panel, t(shortcut));
     }
     if (dynamics.childElementCount) workspace.append(dynamics);
-    const { panel: crossovers, jump: crossoverJump } = processingGroup("crossover", t("IIR Crossover"));
+    const crossoverTitle = t(isInput ? "IIR Crossover" : "Crossover");
+    const { panel: crossovers, jump: crossoverJump } = processingGroup("crossover", crossoverTitle);
     function syncCrossoverScope() {
       crossovers.hidden = device.host ? !device.canRead("crossovers-json", channel) : isInput && device.firmware !== "DSP408 V0104";
       crossoverJump.hidden = crossovers.hidden;
     }
     syncCrossoverScope();
     if (isInput) onStatusUpdate(syncCrossoverScope);
-    settingCard(crossovers, t("IIR Crossover"), t("Read crossover"), (panel, invalidateRead) => {
+    settingCard(crossovers, crossoverTitle, t("Read crossover"), (panel, invalidateRead) => {
       if (!crossovers.hidden) return populateCrossovers(panel, device, settings, forms, token, { channel, invalidateRead });
     });
     if (!isInput) {
@@ -615,8 +552,8 @@ export function createChannelView(device, settings, forms, channelSelect, channe
     const { panel: firGroup, jump: firJump } = processingGroup("fir", "FIR");
     if (!isInput) {
       if (device.host ? device.canRead("fir-json", channel) : cachedSettings || device.firmware === "FIR408 V0113P" || previewMode)
-        settingCard(firGroup, t("FIR generator"), t("Read FIR generator"), (panel) => populateFirGenerator(panel, channel, token));
-      if (device.canRead("fir-mode-json", channel)) settingCard(firGroup, firMode.title, t("Read FIR/IIR mode"), (panel) => populateFirMode(panel, channel, token));
+        settingCard(firGroup, t("FIR generator"), t("Read FIR generator"), (panel) => populateFirGenerator(panel, device, settings, forms, channel, token));
+      if (device.canRead("fir-mode-json", channel)) settingCard(firGroup, firMode.title, t("Read FIR/IIR mode"), (panel) => populateFirMode(panel, device, settings, forms, channel, token));
     }
     const fir = element("div", "channel-fir-file");
     firGroup.append(fir);
