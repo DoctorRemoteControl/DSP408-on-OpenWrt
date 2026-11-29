@@ -32,6 +32,7 @@ from test_info import (ACK, COMPACT_TONE_PROFILES, compact_tone_frame, compact_t
                        compact_matrix_data, compact_matrix_request, compact_peq_data, compact_peq_request,
                        compact_status_indices, compact_v0104_handshake,
                        preset_write_request, v0104_crossover_blocks, v0104_crossover_edit_exchange,
+                       v0104_link_exchanges,
                        v0104_matrix_blocks, v0104_preset_catalog, v0104_preset_requests,
                        v0104_status_blocks, v0104p_settings_exchanges, V0104P_SETTINGS_INDICES,
                        DSP408_TONE_BLOCK, V0104_TONE_READING, V0104P_TONE_HANDSHAKE, V0104P_TONE_READING,
@@ -411,7 +412,7 @@ esac
                     validate(parameters[key], value, f"{name}.{key}")
                 result = self.cgi(server, path_info="/v1" + path.removeprefix(API_PATH), query=urlencode(query))
                 # The preview fixture identifies as FIR408. Compact tone success is tested against compact frames.
-                self.assert_api_response("get", name, result, 409 if name == "test-tone" else 200)
+                self.assert_api_response("get", name, result, 409 if name in ("test-tone", "links-json") else 200)
 
     def test_dsp_numeric_boundaries_match_openapi(self):
         server = self.start_preview_dsp()
@@ -1105,6 +1106,19 @@ esac
                     v0104_crossover_edit_exchange(5, 1, 200, 15, failure),
                     path_info="/v1/crossover", method="POST", body=urlencode(form)), status)
 
+    def test_v0104_link_group_http_schema_and_statuses(self):
+        path = "/v1/links-json"
+        result = self.request(v0104_link_exchanges(), path_info=path)
+        reply = self.assert_api_response("get", "links-json", result, 200)
+        self.assertEqual(reply["inputs"][-1], {"channel": "InD", "state": "linked", "owner": "InA",
+                                              "members": ["InA", "InD"]})
+        self.assertEqual(reply["outputs"][-1], {"channel": "Out8", "state": "linked", "owner": "Out2",
+                                               "members": ["Out2", "Out8"]})
+        result = self.request(v0104_link_exchanges(short_final=True), path_info=path)
+        self.assert_api_response("get", "links-json", result, 502)
+        other = list(zip(REQUESTS, compact_v0104_handshake("DSP408 V0104P"), strict=True))
+        self.assert_api_response("get", "links-json", self.request(other, path_info=path), 409)
+
     def test_v0104p_http_settings_return_the_exact_profile_and_channel_banks(self):
         groups = {"crossovers": ["inputs", "outputs"], "gates": ["inputs"],
                   "output-compressors": ["outputs"], "limiters": ["outputs"]}
@@ -1322,7 +1336,7 @@ esac
                 result = self.request(setup, method="POST", body=body, path_info=f"/v1/{operation}")
                 self.assert_api_response("post", operation, result, 409)
 
-    def test_standalone_live_meter_wrapper_allows_the_test_tone_get(self):
+    def test_standalone_live_meter_wrapper_allows_the_test_tone_and_link_group_gets(self):
         binary = br'''#!/bin/sh
 printf 'Status: 200 OK\r\nContent-Type: application/json\r\nCache-Control: no-store\r\n\r\n'
 printf '{"operation":"%s"}\n' "$PATH_INFO"
@@ -1350,6 +1364,8 @@ printf '{"operation":"%s"}\n' "$PATH_INFO"
                                   capture_output=True, text=True, timeout=2)
 
         self.assertEqual(self.assert_response(invoke(), 200), {"operation": "/v1/test-tone"})
+        self.assertEqual(self.assert_response(invoke(PATH_INFO="/v1/links-json"), 200), {"operation": "/v1/links-json"})
+        self.assert_response(invoke(REQUEST_METHOD="POST", PATH_INFO="/v1/links-json"), 405)
         self.assert_response(invoke(REQUEST_METHOD="POST", PATH_INFO="/v1/test-tone-source"), 405)
         self.assert_response(invoke(PATH_INFO="/v1/test-tone-sine"), 404)
 

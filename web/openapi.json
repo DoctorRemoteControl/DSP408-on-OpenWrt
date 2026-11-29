@@ -676,6 +676,31 @@
         }
       }
     },
+    "/cgi-bin/dsp/v1/links-json": {
+      "get": {
+        "operationId": "getChannelLinks",
+        "tags": ["System"],
+        "summary": "Read both channel link banks on DSP408 V0104",
+        "description": "Reads the current configuration over direct LAN or USB. A complete bank with invalid link words is returned as unknown. A missing or malformed DSP block fails the request.",
+        "parameters": [{"$ref": "#/components/parameters/GetHeader"}],
+        "responses": {
+          "200": {
+            "description": "The channel rows in input and output order. Each linked row includes the owner and all group members.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ChannelLinks"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {
+            "description": "The detected firmware is outside the supported range.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ApiError"}}}
+          },
+          "502": {"$ref": "#/components/responses/DeviceError"},
+          "503": {"$ref": "#/components/responses/Busy"}
+        }
+      }
+    },
     "/cgi-bin/dsp/v1/fir": {
       "get": {
         "operationId": "getFirGenerators",
@@ -3066,6 +3091,30 @@
           "knee_db": {"type": "integer", "minimum": 0, "maximum": 65535, "description": "Stored 16-bit knee in dB. Values 0 through 12 can be edited."}
         },
         "required": ["channel", "threshold_db", "ratio", "attack_ms", "release_ms", "knee_db"],
+        "additionalProperties": false
+      },
+      "ChannelLinks": {
+        "type": "object",
+        "properties": {
+          "firmware": {"const": "DSP408 V0104"},
+          "inputs": {"type": "array", "minItems": 4, "maxItems": 4, "items": {"$ref": "#/components/schemas/ChannelLink"}},
+          "outputs": {"type": "array", "minItems": 8, "maxItems": 8, "items": {"$ref": "#/components/schemas/ChannelLink"}}
+        },
+        "required": ["firmware", "inputs", "outputs"],
+        "additionalProperties": false
+      },
+      "ChannelLink": {
+        "type": "object",
+        "properties": {
+          "channel": {"type": "string", "pattern": "^(In[A-D]|Out[1-8])$"},
+          "state": {"enum": ["linked", "independent", "unknown"]},
+          "owner": {"type": ["string", "null"], "pattern": "^(In[A-D]|Out[1-8])$"},
+          "members": {"type": "array", "maxItems": 8, "uniqueItems": true, "items": {"type": "string", "pattern": "^(In[A-D]|Out[1-8])$"}}
+        },
+        "required": ["channel", "state", "owner", "members"],
+        "if": {"properties": {"state": {"const": "linked"}}},
+        "then": {"properties": {"owner": {"type": "string"}, "members": {"minItems": 2}}},
+        "else": {"properties": {"owner": {"type": "null"}, "members": {"maxItems": 0}}},
         "additionalProperties": false
       },
       "Crossovers": {

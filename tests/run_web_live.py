@@ -80,7 +80,7 @@ def live_archive(binary: bytes, directory: str, address: str, port: int,
     command = shlex.join([f"{directory}/dsp408-info", "--cgi", str(target), str(port), "", LIVE_LOCK])
     operation_check = "" if console else '''case "${PATH_INFO-}:${QUERY_STRING-}" in
     :op=meters|/v1:op=meters|/v1/meters:) ;;
-    /v1/crossovers-json:|/v1/gates-json:|/v1/output-compressors-json:|/v1/limiters-json:|/v1/test-tone:) ;;
+    /v1/crossovers-json:|/v1/links-json:|/v1/gates-json:|/v1/output-compressors-json:|/v1/limiters-json:|/v1/test-tone:) ;;
     *) reject '404 Not Found' ;;
 esac
 '''

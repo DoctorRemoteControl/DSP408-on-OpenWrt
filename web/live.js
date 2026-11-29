@@ -40,6 +40,10 @@ const crossoverButton = document.querySelector("#read-crossovers");
 const crossoverFeedback = document.querySelector("#crossover-feedback");
 const crossoverTable = document.querySelector("#compact-crossover-table");
 const cutoffFormat = new Intl.NumberFormat(locale, { maximumFractionDigits: 2 });
+const linksPanel = document.querySelector("#live-links");
+const linksButton = document.querySelector("#read-links");
+const linksFeedback = document.querySelector("#links-feedback");
+const linksTable = document.querySelector("#live-link-table");
 const dynamicsPanel = document.querySelector("#live-dynamics");
 const dynamicsButton = document.querySelector("#read-dynamics");
 const dynamicsFeedback = document.querySelector("#dynamics-feedback");
@@ -166,6 +170,8 @@ function renderSample(sample, recordedAt) {
     settingsRevision++;
     crossoverTable.hidden = true;
     crossoverFeedback.textContent = "";
+    linksTable.hidden = true;
+    linksFeedback.textContent = "";
     dynamicsTables.hidden = true;
     dynamicsFeedback.textContent = "";
     testToneReadings.hidden = true;
@@ -173,6 +179,7 @@ function renderSample(sample, recordedAt) {
     settingsFirmware = identity;
   }
   crossoverPanel.hidden = !compactOutputs && identity !== dsp408V0104 && identity !== dsp408V0104P;
+  linksPanel.hidden = identity !== dsp408V0104;
   dynamicsPanel.hidden = identity !== dsp408V0104P;
   testTonePanel.hidden = !dsp408ToneFirmware(identity);
   firmware.textContent = `Firmware ${sample.firmware}`;
@@ -266,6 +273,42 @@ crossoverButton.addEventListener("click", async () => {
     crossoverFeedback.textContent = error.message;
   } finally {
     crossoverButton.disabled = false;
+  }
+});
+
+function linkBankRows(bank, ids) {
+  const complete = Array.isArray(bank) && bank.length === ids.length && ids.every((id, index) => bank[index]?.channel === id);
+  const consistent = complete && bank.every(({ channel, state, owner, members }) => {
+    if (!Array.isArray(members)) return false;
+    if (state === "unknown") return bank.every((row) => row.state === "unknown") && owner === null && members.length === 0;
+    if (state === "independent") return owner === null && members.length === 0;
+    if (state !== "linked" || members.length < 2 || owner !== members[0] || !members.includes(channel)) return false;
+    const group = bank.filter((row) => row.state === "linked" && row.owner === owner);
+    return group.length === members.length && group.every((row, index) => row.channel === members[index]);
+  });
+  if (!consistent) return ids.map((id) => tableRow(id, [t("Unknown"), "—", "—"]));
+  const labels = { unknown: t("Unknown"), independent: t("Independent"), linked: t("Linked") };
+  return bank.map(({ channel, state, owner, members }) =>
+    tableRow(channel, [labels[state], owner ?? "—", members.length ? members.join(", ") : "—"]));
+}
+
+linksButton.addEventListener("click", async () => {
+  if (settingsFirmware !== dsp408V0104 || linksButton.disabled) return;
+  const revision = settingsRevision;
+  linksButton.disabled = true;
+  linksTable.hidden = true;
+  linksFeedback.textContent = t("Reading channel links…");
+  try {
+    const data = await readSettings("links-json");
+    if (revision !== settingsRevision) return;
+    checkSettingsFirmware(data, dsp408V0104);
+    linksTable.tBodies[0].replaceChildren(...linkBankRows(data.inputs, inputIds), ...linkBankRows(data.outputs, outputIds));
+    linksTable.hidden = false;
+    linksFeedback.textContent = "";
+  } catch (error) {
+    if (revision === settingsRevision) linksFeedback.textContent = error.message;
+  } finally {
+    linksButton.disabled = false;
   }
 });
 

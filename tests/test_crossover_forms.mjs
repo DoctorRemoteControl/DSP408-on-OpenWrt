@@ -319,7 +319,7 @@ test("the V0104 channel card reads an input pair even when write controls are av
   assert.equal(panel.querySelectorAll("form").length, 0);
 });
 
-test("standalone live meters read both crossover banks for DSP408 V0104", async (t) => {
+test("standalone live meters read crossover settings and channel link banks for DSP408 V0104", async (t) => {
   setupDocument(t);
   const elements = new Map();
   function element(id) {
@@ -343,6 +343,10 @@ test("standalone live meters read both crossover banks for DSP408 V0104", async 
   table.hidden = true;
   const body = new Element("tbody");
   table.tBodies = [body];
+  const linkTable = element("live-link-table");
+  linkTable.hidden = true;
+  const linkBody = new Element("tbody");
+  linkTable.tBodies = [linkBody];
 
   const inputs = ["InA", "InB", "InC", "InD"];
   const outputs = Array.from({ length: 8 }, (_, index) => "Out" + (index + 1));
@@ -356,11 +360,20 @@ test("standalone live meters read both crossover banks for DSP408 V0104", async 
     return { channel, hp: filter(1000, bypass ? "bypass" : "bw18"),
       lp: filter(2000, bypass ? "bypass" : "lr36") };
   };
+  const linkedRows = (ids, members) => ids.map((channel) => members.includes(channel)
+    ? { channel, state: "linked", owner: members[0], members }
+    : { channel, state: "independent", owner: null, members: [] });
+  let links = { firmware, inputs: linkedRows(inputs, ["InA", "InD"]),
+    outputs: linkedRows(outputs, ["Out2", "Out8"]) };
+  let linkReply = () => Response.json(links);
+  let meterIdentity = firmware;
   const fetch = t.mock.method(globalThis, "fetch", async (url, options) => {
     if (url === "./initial-meters.json") return Response.json(sample);
-    assert.equal(url, "./cgi-bin/dsp/v1/crossovers-json");
     assert.equal(options.method, "GET");
     assert.equal(options.headers["X-HTTP-Method-Override"], "GET");
+    if (url === "./cgi-bin/dsp/v1/links-json") return linkReply();
+    if (url === "./cgi-bin/dsp/v1/meters") return Response.json({ ...sample, firmware: meterIdentity });
+    assert.equal(url, "./cgi-bin/dsp/v1/crossovers-json");
     return Response.json({ firmware, inputs: inputs.map(pair), outputs: outputs.map(pair) });
   });
 
@@ -380,6 +393,38 @@ test("standalone live meters read both crossover banks for DSP408 V0104", async 
     assert.deepEqual(texts(channel), [`${cutoff.format(1000)} Hz · ${translate("Bypass")}`,
       `${cutoff.format(2000)} Hz · ${translate("Bypass")}`]);
   }
+  assert.equal(element("live-links").hidden, false);
+  assert.equal(linkTable.hidden, true);
+  await element("read-links").fire("click");
+  assert.equal(fetch.mock.callCount(), 3);
+  assert.equal(linkTable.hidden, false);
+  assert.deepEqual(linkBody.children.map((row) => row.children[0].textContent), channels);
+  const linkTexts = (channel) => linkBody.children[channels.indexOf(channel)].children.slice(1)
+    .map((cell) => cell.textContent);
+  assert.deepEqual(linkTexts("InD"), [translate("Linked"), "InA", "InA, InD"]);
+  assert.deepEqual(linkTexts("Out2"), [translate("Linked"), "Out2", "Out2, Out8"]);
+  assert.deepEqual(linkTexts("InB"), [translate("Independent"), "—", "—"]);
+
+  links = { ...links, inputs: links.inputs.slice(0, 3) };
+  await element("read-links").fire("click");
+  assert.deepEqual(linkTexts("InB"), [translate("Unknown"), "—", "—"]);
+  assert.deepEqual(linkTexts("Out8"), [translate("Linked"), "Out2", "Out2, Out8"]);
+
+  links = { ...links, inputs: inputs.map((channel) => ({ channel, state: "unknown", owner: null, members: [] })),
+    outputs: links.outputs.with(7, { channel: "Out8", state: "independent", owner: null, members: [] }) };
+  await element("read-links").fire("click");
+  assert.deepEqual(linkTexts("InB"), [translate("Unknown"), "—", "—"]);
+  assert.deepEqual(linkTexts("Out8"), [translate("Unknown"), "—", "—"]);
+
+  meterIdentity = "DSP408 V0104P";
+  let finishLinkRead;
+  linkReply = () => new Promise((resolve) => { finishLinkRead = resolve; });
+  const pending = element("read-links").fire("click");
+  await element("read-meters").fire("click");
+  finishLinkRead(Response.json(links));
+  await pending;
+  assert.equal(element("live-links").hidden, true);
+  assert.equal(linkTable.hidden, true);
 });
 
 test("an offline settings workspace explains the wait and recovers with the same snapshot", async (ctx) => {

@@ -259,6 +259,18 @@ def v0104_crossover_blocks():
             for index in V0104_CROSSOVER_INDICES}
 
 
+def v0104_link_exchanges(words=(9, 2, 4, 0, 1, 130, 4, 8, 16, 32, 64, 0), *, short_final=False):
+    data = v0104_crossover_data()
+    for address, word in zip(V0104_LINK_POSITIONS, words, strict=True):
+        struct.pack_into("<H", data, address, word)
+    if short_final:
+        del data[-1]
+    indices = [address // 50 for address in V0104_LINK_POSITIONS]
+    return [*zip(REQUESTS, V0104_RESPONSES, strict=True),
+            *((block_request(index), configuration_frame(index, data[index * 50:(index + 1) * 50]))
+              for index in indices)]
+
+
 def v0104_crossover_edit_exchange(channel, pass_index, frequency, mode, failure=None):
     before = v0104_crossover_data()
     bank = V0104_LINK_POSITIONS[:4] if channel < 4 else V0104_LINK_POSITIONS[4:]
@@ -2219,6 +2231,54 @@ class InfoTest(unittest.TestCase):
                 )):
                     self.assertEqual(row[pass_name]["mode"], CROSSOVER_MODE_LABELS[(2 * channel + pass_index) % 21])
                     self.assertAlmostEqual(row[pass_name]["frequency_hz"], 1000 * 2 ** ((raw - 170) / 30), delta=0.005)
+
+    def test_v0104_link_groups_include_the_owner_and_followers_in_both_banks(self):
+        requests, replies = zip(*v0104_link_exchanges(), strict=True)
+        result = self.exchange(replies, options=("--links-json",), requests=requests)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        groups = json.loads(result.stdout)
+        self.assertEqual(groups["firmware"], "DSP408 V0104")
+        for bank, ids, members in (("inputs", ["InA", "InB", "InC", "InD"], ["InA", "InD"]),
+                                   ("outputs", [f"Out{i}" for i in range(1, 9)], ["Out2", "Out8"])):
+            self.assertEqual(groups[bank], [
+                {"channel": channel, "state": "linked", "owner": members[0], "members": members}
+                if channel in members else {"channel": channel, "state": "independent", "owner": None, "members": []}
+                for channel in ids
+            ])
+
+    def test_v0104_invalid_link_bank_does_not_hide_the_valid_bank(self):
+        inputs, outputs = (9, 2, 4, 0), (1, 130, 4, 8, 16, 32, 64, 0)
+        for invalid, words in (
+            ("inputs", (9, 2, 4, 8) + outputs),  # Later member also claims ownership.
+            ("inputs", (1, 2, 4, 0) + outputs),  # Unclaimed zero row.
+            ("inputs", (0, 3, 4, 8) + outputs),  # Owner is not the first member.
+            ("outputs", inputs + (1, 386, 4, 8, 16, 32, 64, 0)),  # A bit outside the bank.
+            ("outputs", inputs + (1, 130, 132, 8, 16, 32, 64, 0)),  # Overlapping groups.
+        ):
+            with self.subTest(words=words):
+                requests, replies = zip(*v0104_link_exchanges(words), strict=True)
+                result = self.exchange(replies, options=("--links-json",), requests=requests)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                groups = json.loads(result.stdout)
+                self.assertTrue(all(row["state"] == "unknown" and row["owner"] is None and row["members"] == []
+                                    for row in groups[invalid]))
+                confirmed = groups["outputs" if invalid == "inputs" else "inputs"]
+                self.assertEqual({row["state"] for row in confirmed}, {"linked", "independent"})
+
+    def test_v0104_link_groups_reject_the_shortened_final_block(self):
+        requests, replies = zip(*v0104_link_exchanges(short_final=True), strict=True)
+        result = self.exchange(replies, options=("--links-json",), requests=requests)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("unexpected block reply length", result.stderr)
+
+    def test_link_groups_reject_other_firmware_before_reading_settings(self):
+        for firmware in ("DSP408 V0104P", "DSP408 V0104X", "dsp408 v0104", "DSP206 V0104", "FIR408 V0113P"):
+            with self.subTest(firmware=firmware):
+                result = self.exchange(compact_v0104_handshake(firmware), options=("--links-json",))
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(result.stdout, "")
+                self.assertIn("require DSP408 V0104", result.stderr)
 
     def test_compact_crossovers_read_only_physical_channels(self):
         for model, count in ((204, 4), (206, 6)):

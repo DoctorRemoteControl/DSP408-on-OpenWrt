@@ -20,6 +20,7 @@ from test_info import (
     compact_crossover_data, compact_crossover_frames, compact_v0104_handshake,
     configuration_frame, preset_flags_response, preset_request, preset_response, v0104_crossover_blocks,
     v0104p_settings_exchanges, V0104P_SETTINGS_INDICES,
+    v0104_link_exchanges,
     DSP408_TONE_BLOCK, V0104_TONE_READING, V0104P_TONE_HANDSHAKE, V0104P_TONE_READING, with_checksum,
 )
 
@@ -120,6 +121,16 @@ class UsbTransportTests(unittest.TestCase):
         self.assertEqual(status, 0, err)
         blocks = json.loads(out)["blocks"]
         self.assertEqual(tuple(bytes.fromhex(block["raw_hex"]) for block in blocks), V0104_BLOCKS)
+
+    def test_v0104_link_groups_over_usb_cli_and_cgi(self):
+        exchanges = [(request, [reply]) for request, reply in v0104_link_exchanges()]
+        status, out, err = self.run_usb(("--links-json",), exchanges)
+        self.assertEqual(status, 0, err)
+        result = json.loads(out)
+        self.assertEqual(result["inputs"][-1]["owner"], "InA")
+        self.assertEqual(result["outputs"][-1]["members"], ["Out2", "Out8"])
+        self.assertEqual(self.cgi("/v1/links-json", exchanges=exchanges), result)
+        validate_response("get", "links-json", 200, result)
 
     def test_reads_v0104_meters_with_the_classic_level_scale(self):
         for identity in ("DSP408 V0104", "DSP408 V0104P"):
@@ -775,7 +786,7 @@ class UsbTransportTests(unittest.TestCase):
         self.assertEqual(result["write"], {})
         self.assertEqual(set(result["read"]), {
             "capabilities", "status", "channel-status", "channels", "names", "matrix", "matrix-json",
-            "dump", "meters", "clip", "live-meters", "crossovers", "crossovers-json", "peq-json",
+            "dump", "meters", "clip", "live-meters", "crossovers", "crossovers-json", "links-json", "peq-json",
             "gates", "gates-json", "limiters", "limiters-json", "output-compressors", "output-compressors-json", "test-tone",
             "presets", "presets-json", "active-preset-slot", "preset-name", "preset-name-json",
         })

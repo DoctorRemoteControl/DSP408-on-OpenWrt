@@ -763,12 +763,11 @@ int write_compact_crossover(struct session *session, const struct compact_dsp_pr
     return print_crossover_write(channel, pass, actual, json);
 }
 
-static const char *query_v0104_crossover_links(struct session *session, unsigned channel, uint16_t *links)
+static const char *query_v0104_link_bank(struct session *session, unsigned first, unsigned count, uint16_t *links)
 {
-    bool input = channel < OUT_1;
+    bool input = first < OUT_1;
     unsigned first_address = input ? 154 : 678;
     unsigned stride = input ? CLASSIC_INPUT_RECORD_STRIDE : V0104_OUTPUT_RECORD_STRIDE;
-    unsigned count = input ? OUT_1 : OUTPUT_COUNT;
     for (unsigned index = 0; index < count; index++) {
         uint8_t raw[2];
         const char *error = query_v0104_record(session, first_address + index * stride, raw, sizeof(raw));
@@ -779,20 +778,68 @@ static const char *query_v0104_crossover_links(struct session *session, unsigned
     return NULL;
 }
 
+static void print_link_bank(unsigned first, unsigned count, const uint16_t *links)
+{
+    bool valid = compact_link_bank_valid(links, count);
+    for (unsigned index = 0; index < count; index++) {
+        unsigned owner = 0, members = 0;
+        const char *state = "unknown";
+        if (valid) {
+            unsigned bit = 1u << index;
+            // A validated bank has exactly one owner for every channel, including followers with a zero word.
+            while (!(links[owner] & bit))
+                owner++;
+            members = links[owner];
+            state = members == bit ? "independent" : "linked";
+        }
+        printf("%s{\"channel\":\"%s\",\"state\":\"%s\",\"owner\":",
+               index == 0 ? "" : ",", channels[first + index], state);
+        if (members == 0 || members == (1u << index)) {
+            fputs("null,\"members\":[]}", stdout);
+            continue;
+        }
+        printf("\"%s\",\"members\":[", channels[first + owner]);
+        for (unsigned member = owner; member < count; member++) {
+            if (members & (1u << member))
+                printf("%s\"%s\"", member == owner ? "" : ",", channels[first + member]);
+        }
+        fputs("]}", stdout);
+    }
+}
+
+int read_v0104_links(struct session *session)
+{
+    uint16_t inputs[OUT_1], outputs[OUTPUT_COUNT];
+    const char *error = query_v0104_link_bank(session, IN_A, OUT_1, inputs);
+    if (error == NULL)
+        error = query_v0104_link_bank(session, OUT_1, OUTPUT_COUNT, outputs);
+    if (error != NULL) {
+        fprintf(stderr, "Channel links: %s\n", error);
+        return 1;
+    }
+    printf("{\"firmware\":\"%s\",\"inputs\":[", dsp408_v0104_firmware);
+    print_link_bank(IN_A, OUT_1, inputs);
+    fputs("],\"outputs\":[", stdout);
+    print_link_bank(OUT_1, OUTPUT_COUNT, outputs);
+    puts("]}");
+    return 0;
+}
+
 int write_crossover(struct session *session, unsigned channel, unsigned pass, const struct crossover *target,
                     bool classic_v0104, bool json)
 {
     bool input = channel < OUT_1;
+    unsigned first = input ? IN_A : OUT_1;
     unsigned count = input ? OUT_1 : OUTPUT_COUNT;
     uint16_t links[OUTPUT_COUNT];
     const char *error;
     if (classic_v0104) {
-        error = query_v0104_crossover_links(session, channel, links);
+        error = query_v0104_link_bank(session, first, count, links);
         if (error != NULL) {
             fprintf(stderr, "%s Crossover: could not verify channel links (%s).\n", channels[channel], error);
             return 1;
         }
-        unsigned index = input ? channel : channel - OUT_1;
+        unsigned index = channel - first;
         // A grouped channel propagates the selected pass to its peers.
         if (!compact_link_bank_valid(links, count) || !compact_channel_independent(links, count, index)) {
             fprintf(stderr, "%s Crossover: writes require a confirmed independent channel.\n", channels[channel]);
@@ -827,7 +874,7 @@ int write_crossover(struct session *session, unsigned channel, unsigned pass, co
     struct crossover actual[CROSSOVER_PASS_COUNT];
     if (classic_v0104) {
         uint16_t actual_links[OUTPUT_COUNT];
-        error = query_v0104_crossover_links(session, channel, actual_links);
+        error = query_v0104_link_bank(session, first, count, actual_links);
         if (error == NULL && memcmp(links, actual_links, count * sizeof(links[0])) != 0) {
             fprintf(stderr, "%s Crossover: DSP ACK received. Channel links changed during readback.\n", channels[channel]);
             return 1;

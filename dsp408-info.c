@@ -129,6 +129,15 @@ static int run(struct session *session, const struct dsp_loan *loan, enum mode m
     bool compact_lan = compact && direct_lan;
     bool v0104_crossover_write = mode == SET_CROSSOVER && direct_lan && !loan && !session->cached_config &&
                                   strcmp(name, dsp408_v0104_firmware) == 0;
+    if (mode == LINKS) {
+        if (strcmp(name, dsp408_v0104_firmware) != 0) {
+            fputs("Channel link reads require DSP408 V0104.\n", stderr);
+            return LINK_READ_UNSUPPORTED;
+        }
+        if (reset_deadline(session) != 0)
+            return 1;
+        return read_v0104_links(session);
+    }
     if (mode == TEST_TONE || mode == SET_TEST_TONE_SOURCE || mode == SET_TEST_TONE_SINE) {
         bool v0104 = strcmp(name, dsp408_v0104_firmware) == 0;
         bool mini_read = mode == TEST_TONE && !direct_lan && mini_firmware_for(name) != NULL;
@@ -636,6 +645,9 @@ int run_dsp_command(int argc, char **argv, const struct dsp_loan *loan, struct d
     } else if (strcmp(option, "--crossovers") == 0) {
         mode = CROSSOVERS;
         address_arg = 2;
+    } else if (strcmp(option, "--links-json") == 0) {
+        mode = LINKS;
+        address_arg = 2;
     } else if (strcmp(option, "--presets") == 0) {
         mode = PRESETS;
         address_arg = 2;
@@ -706,7 +718,8 @@ int run_dsp_command(int argc, char **argv, const struct dsp_loan *loan, struct d
                         "--matrix | --matrix-json | "
                         "--limiters | --limiters-json | --gates | --gates-json | --input-compressors | --input-compressors-json | "
                         "--output-compressors | --output-compressors-json | --test-tone | --test-tone-json | "
-                        "--crossovers | --crossovers-json | --presets | --presets-json | --active-preset-slot | --names | --dump | --fir] "
+                        "--crossovers | --crossovers-json | --links-json | --presets | --presets-json | "
+                        "--active-preset-slot | --names | --dump | --fir] "
                         "<IPv4-address> [Port]\n"
                         "        %s --capabilities\n"
                         "        %s (--preset-name | --preset-name-json) <active|U01..U20> <IPv4-address> [Port]\n"
@@ -749,7 +762,7 @@ int run_dsp_command(int argc, char **argv, const struct dsp_loan *loan, struct d
                 argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0]);
 #ifdef DSP408_ENABLE_USB
         fprintf(output, "USB: %s [--dump | --meters | --meters-json | --clip | --channels | --names | --status | "
-                        "--channel-status | --matrix | --matrix-json | --crossovers | --crossovers-json | "
+                        "--channel-status | --matrix | --matrix-json | --crossovers | --crossovers-json | --links-json | "
                         "--gates | --gates-json | --output-compressors | --output-compressors-json | "
                         "--limiters | --limiters-json | --test-tone | --test-tone-json | "
                         "--presets | --presets-json | --active-preset-slot] "
@@ -772,7 +785,7 @@ int run_dsp_command(int argc, char **argv, const struct dsp_loan *loan, struct d
         }
         switch (mode) {
         case IDENTIFY: case DUMP: case METERS: case METERS_JSON: case CLIP:
-        case CHANNELS: case NAMES: case STATUS: case CHANNEL_STATUS: case MATRIX: case CROSSOVERS:
+        case CHANNELS: case NAMES: case STATUS: case CHANNEL_STATUS: case MATRIX: case CROSSOVERS: case LINKS:
         case GATES: case LIMITERS: case OUTPUT_COMPRESSORS: case TEST_TONE: case PEQ:
         case PRESETS: case PRESET_NAME: case ACTIVE_PRESET_SLOT:
             usb_device = argv[address_arg + 1];
