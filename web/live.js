@@ -70,7 +70,13 @@ const thresholdFormat = new Intl.NumberFormat(locale, { minimumFractionDigits: 1
 let settingsFirmware;
 let settingsRevision = 0;
 let levelLeds;
-const showMiniSettings = createMiniSettings(readSettings);
+const simulateChange = document.body.dataset.miniSimulation === "true" ? async (op, body) => {
+  const result = await readJson("./simulation/" + op, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  });
+  if (result?.ok !== true) throw new Error(t("The response did not confirm the preset command"));
+} : undefined;
+const showMiniSettings = createMiniSettings(readSettings, simulateChange);
 
 function createChannels(ids, container) {
   for (const id of ids) {

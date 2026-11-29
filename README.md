@@ -73,7 +73,9 @@ meter readings through the CLI, USB HTTP API and Live Meters view. The CLI
 and USB HTTP API also read channel names, routing assignments, crossovers,
 EQ, gates, compressors and test-tone settings.
 The [Mini USB reference](docs/mini-usb-meters.md) describes the configuration
-fields, editor level scale and device indicators.
+fields, editor level scale and device indicators. In the Linux test environment,
+run `make mini-preview` to try loading and saving Mini presets in Live Meters.
+The launcher prints the local URL and offers both simulated models.
 
 ## Control a FIR408 over SSH
 

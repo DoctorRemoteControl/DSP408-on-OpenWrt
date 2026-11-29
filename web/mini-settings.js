@@ -1,5 +1,6 @@
+import { miniPresets } from "./mini-presets.js";
 import { showWorkspaceDialog } from "./workspace-fullscreen.js";
-import { locale, t } from "./i18n.js";
+import { languageLink, locale, t } from "./i18n.js";
 import { element } from "./settings-fields.js";
 import { checkedTestTone, testToneValues } from "./test-tone.js";
 
@@ -44,7 +45,7 @@ function ordered(records, keys, key = "channel") {
   });
 }
 
-export async function miniSettings(topic, output, firmware, read) {
+export async function miniSettings(topic, output, firmware, read, change) {
   async function structured(op) {
     const data = await read(op);
     if (data?.firmware !== firmware) throw invalid();
@@ -111,18 +112,10 @@ export async function miniSettings(topic, output, firmware, read) {
     }));
   }
   if (topic !== "presets") throw invalid();
-  const active = await structured("active-preset-slot");
-  const data = await structured("presets-json");
-  if (!/^(F00|U(0[1-9]|[12][0-9]|30))$/.test(active.slot) || typeof data.active_name !== "string") throw invalid();
-  const block = element("div");
-  const slots = Array.from({length: 30}, (_, i) => "U" + String(i + 1).padStart(2, "0"));
-  block.append(element("p", "", t("Active slot {0} · Configuration name {1}", active.slot, data.active_name || "—")),
-    table([t("Preset"), t("Stored name"), t("Available")], ordered(data.slots, slots, "slot").map((r) =>
-      [r.slot, r.name, onOff(r.available)])));
-  return block;
+  return miniPresets(structured, change, table);
 }
 
-export function createMiniSettings(read) {
+export function createMiniSettings(read, simulateChange) {
   const panel = document.querySelector("#mini-settings");
   const open = document.querySelector("#mini-open"), close = document.querySelector("#mini-close");
   const topic = document.querySelector("#mini-topic"), output = document.querySelector("#mini-output");
@@ -130,22 +123,38 @@ export function createMiniSettings(read) {
   const result = document.querySelector("#mini-feedback"), details = document.querySelector("#mini-values");
   let identity, revision = 0;
   let previousRead = Promise.resolve();
+  const modelPicker = document.getElementById("mini-sim-model");
+  if (simulateChange) {
+    document.querySelector(".brand .preview").textContent = t("Mini simulator");
+    document.getElementById("mini-title").textContent = t("Mini simulator settings");
+    modelPicker.parentElement.hidden = false;
+    modelPicker.addEventListener("change", () => location.assign(languageLink("../" + modelPicker.value + "/")));
+    topic.value = "presets";
+  }
+  function enqueue(task) {
+    const current = previousRead.then(task);
+    previousRead = current.catch(() => {});
+    return current;
+  }
   async function reload() {
     if (!identity) return;
     const token = ++revision;
     refresh.disabled = true;
     picker.hidden = topic.value !== "peq";
     details.replaceChildren();
-    result.textContent = t("Reading from the DSP…");
+    result.textContent = simulateChange ? t("Reading from the simulator…") : t("Reading from the DSP…");
     try {
       const selectedTopic = topic.value, selectedOutput = output.value, selectedFirmware = identity;
-      const currentRead = previousRead.then(() => miniSettings(selectedTopic, selectedOutput, selectedFirmware, (op) => {
+      const change = simulateChange && ((op, body, readback) => enqueue(async () => {
+        if (token !== revision) throw invalid();
+        await simulateChange(op, body);
+        return readback();
+      }));
+      // Serialize reads and simulated changes when the selected view changes.
+      const view = await enqueue(() => miniSettings(selectedTopic, selectedOutput, selectedFirmware, (op) => {
         if (token !== revision) throw invalid();
         return read(op);
-      }));
-      // Finish the outstanding USB transfer before starting the newly selected view.
-      previousRead = currentRead.catch(() => {});
-      const view = await currentRead;
+      }, change));
       if (token !== revision) return;
       details.append(view);
       result.textContent = "";
@@ -174,6 +183,7 @@ export function createMiniSettings(read) {
     if (identity === next) return;
     revision++;
     identity = next;
+    if (simulateChange && identity) modelPicker.value = identity === "4x4MINIPRO V010" ? "mini-pro" : "mini";
     open.hidden = !identity;
     if (panel.open) panel.close();
     details.replaceChildren();

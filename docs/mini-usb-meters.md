@@ -213,3 +213,23 @@ In directory names, internal NUL bytes display as spaces.
 `--preset-name-json active` or `GET /v1/preset-name-json?value=active` reads
 the current configuration name. Use an individual selector such as `U30`
 to read only that directory entry. All USB preset operations are read-only.
+
+### Try presets in the local simulator
+
+In the Linux test environment, run `make mini-preview`. Open the printed
+address, choose Mini or Mini Pro, and open **Mini settings → Presets**.
+Each simulated device starts with a working configuration named `Unsaved Live`,
+factory preset `F00` and two occupied user slots, `U01` and `U30`. The other
+user slots can receive a copy of the working configuration. Saving to an
+occupied slot shows its current directory name before confirmation. Names
+can be blank and use up to 14 Windows-1252 bytes.
+
+The localhost preview keeps each model's preset records in process memory
+until the server stops. It uses the bundled hidraw test socket and the
+OpenWrt readers for settings, levels and preset readback. The configuration
+fixtures come from offline tests of `4x4MINI V010` build `20230511A` and
+`4x4MINIPRO V010` build `20230106A` with synthetic user slots.
+
+For an optional Chromium check, install `playwright-core` in the test
+environment, set `CHROMIUM_PATH` to the browser executable and run
+`node --test tests/test_mini_preview_browser.cjs` from the repository root.

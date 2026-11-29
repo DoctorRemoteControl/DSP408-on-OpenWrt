@@ -35,6 +35,9 @@
     <noscript><p lang="en">Enable JavaScript to view the meters.</p><p lang="de">Für die Pegelanzeige bitte JavaScript aktivieren.</p></noscript>
     <div class="manual-level-bar"><div id="level-leds" class="level-leds" role="group" data-i18n-aria aria-label="Channel levels"></div></div>
     <div class="channel-picker">
+      <label hidden><span data-i18n>Simulated model</span>
+        <select id="mini-sim-model"><option value="mini">4x4 Mini</option><option value="mini-pro">4x4 Mini Pro</option></select>
+      </label>
       <button id="mini-open" type="button" data-icon="channel" aria-haspopup="dialog" aria-controls="mini-settings" hidden data-i18n>Mini settings</button>
       <button id="read-meters" data-icon="refresh" type="button" disabled data-i18n>Read levels once</button>
     </div>
