@@ -632,7 +632,7 @@
         "operationId": "getCrossovers",
         "tags": ["Filters and dynamics"],
         "summary": "Read IIR high-pass and low-pass filters",
-        "description": "DSP204, DSP206 and DSP408 V0104 and V0104P return their physical inputs and outputs over LAN or USB. FIR408 V0113P returns outputs.",
+        "description": "DSP204, DSP206 and DSP408 V0104 and V0104P return their physical inputs and outputs over LAN or USB. FIR408 V0113P returns outputs. USB Mini and Mini Pro V010 return Out1 through Out4.",
         "parameters": [{"$ref": "#/components/parameters/GetHeader"}],
         "responses": {
           "200": {
@@ -652,11 +652,15 @@
         "operationId": "getCrossoversStructured",
         "tags": ["Filters and dynamics"],
         "summary": "Read IIR high-pass and low-pass filters as structured data",
+        "description": "USB Mini and Mini Pro V010 return both filters for each of their four outputs, with raw cutoff and mode values.",
         "parameters": [{"$ref": "#/components/parameters/GetHeader"}],
         "responses": {
           "200": {
             "description": "High-pass and low-pass settings for the physical channels supported by this firmware.",
-            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Crossovers"}}}
+            "content": {"application/json": {"schema": {"oneOf": [
+              {"$ref": "#/components/schemas/Crossovers"},
+              {"$ref": "#/components/schemas/MiniCrossovers"}
+            ]}}}
           },
           "400": {"$ref": "#/components/responses/BadRequest"},
           "401": {"$ref": "#/components/responses/Unauthorized"},
@@ -3062,6 +3066,43 @@
           "lp": {"$ref": "#/components/schemas/CrossoverFilter"}
         },
         "required": ["channel", "hp", "lp"],
+        "additionalProperties": false
+      },
+      "MiniCrossovers": {
+        "type": "object",
+        "required": ["firmware", "outputs"],
+        "properties": {
+          "firmware": {"type": "string", "enum": ["4x4MINI V010", "4x4MINIPRO V010"]},
+          "outputs": {
+            "type": "array",
+            "minItems": 4,
+            "maxItems": 4,
+            "description": "Physical outputs in channel order.",
+            "items": {
+              "type": "object",
+              "required": ["channel", "hp", "lp"],
+              "properties": {
+                "channel": {"type": "string", "pattern": "^Out[1-4]$"},
+                "hp": {"$ref": "#/components/schemas/MiniCrossoverFilter"},
+                "lp": {"$ref": "#/components/schemas/MiniCrossoverFilter"}
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "MiniCrossoverFilter": {
+        "type": "object",
+        "required": ["frequency_raw", "mode_raw", "frequency_hz", "mode"],
+        "properties": {
+          "frequency_raw": {"type": "integer", "minimum": 0, "maximum": 65535},
+          "mode_raw": {"type": "integer", "minimum": 0, "maximum": 255},
+          "frequency_hz": {"type": ["number", "null"], "minimum": 19.686266, "maximum": 20160,
+                           "description": "Stored cutoff converted using the editor range. Null for raw frequencies outside 0 through 300."},
+          "mode": {"type": "string", "enum": ["bypass", "bw6", "bs6", "bw12", "bs12", "lr12", "bw18", "bs18", "bw24", "bs24", "lr24", "unknown"],
+                   "description": "Unknown when the stored mode is outside 0 through 10."}
+        },
         "additionalProperties": false
       },
       "CrossoverWriteResult": {

@@ -204,15 +204,25 @@ static const char *query_crossover(struct session *session, unsigned channel, st
     return NULL;
 }
 
-enum { CLASSIC_CROSSOVER_RECORD_SIZE = 6 };
+enum { CLASSIC_CROSSOVER_RECORD_SIZE = 6, MINI_CROSSOVER_MODE_MAX = 10 };
 
-static void decode_v0104_crossover(const uint8_t *record, struct crossover *passes)
+static void decode_crossover_pair(const uint8_t *record, struct crossover *passes)
 {
     for (unsigned pass = 0; pass < CROSSOVER_PASS_COUNT; pass++) {
         passes[pass] = (struct crossover) {
             .frequency = read_u16(record + 2 * pass), .mode = record[4 + pass]
         };
     }
+}
+
+static const char *query_mini_crossover(struct session *session, unsigned channel, struct crossover *passes)
+{
+    uint8_t record[CLASSIC_CROSSOVER_RECORD_SIZE];
+    const char *error = query_mini_record(session, 122 + MINI_OUTPUT_STRIDE * (channel - OUT_1),
+                                          record, sizeof(record));
+    if (error == NULL)
+        decode_crossover_pair(record, passes);
+    return error;
 }
 
 static unsigned compact_crossover_address(unsigned channel)
@@ -240,7 +250,7 @@ static const char *query_v0104_crossover(struct session *session, unsigned chann
     }
     if (error != NULL)
         return error;
-    decode_v0104_crossover(record, passes);
+    decode_crossover_pair(record, passes);
     return NULL;
 }
 
@@ -281,23 +291,53 @@ static void print_crossover_channel_json(unsigned channel, const struct crossove
            frequency_hz(lp.frequency), crossover_modes[lp.mode]);
 }
 
+static void print_mini_crossover(unsigned channel, unsigned pass, const struct crossover *state, bool json)
+{
+    bool frequency_known = state->frequency <= FREQUENCY_RAW_MAX;
+    bool mode_known = state->mode <= MINI_CROSSOVER_MODE_MAX;
+    const char *mode = mode_known ? crossover_modes[state->mode] : "unknown";
+    if (json) {
+        printf("{\"frequency_raw\":%u,\"mode_raw\":%u,\"mode\":\"%s\",\"frequency_hz\":",
+               state->frequency, state->mode, mode);
+        if (frequency_known)
+            printf("%.2f}", frequency_hz(state->frequency));
+        else
+            fputs("null}", stdout);
+        return;
+    }
+    printf("%s %s Frequency ", channels[channel], crossover_passes[pass]);
+    if (frequency_known)
+        printf("%.2f Hz", frequency_hz(state->frequency));
+    else
+        printf("unknown (raw %u)", state->frequency);
+    printf(" Mode %s", mode);
+    if (!mode_known)
+        printf(" (raw %u)", state->mode);
+    putchar('\n');
+}
+
 int read_crossovers(struct session *session, const char *name, bool json)
 {
     struct crossover state[CHANNEL_COUNT][CROSSOVER_PASS_COUNT];
     const struct compact_dsp_profile *compact = compact_dsp_profile_for(name);
     bool classic = compact || strcasecmp(name, dsp408_v0104_firmware) == 0 || strcmp(name, dsp408_v0104p_firmware) == 0;
+    bool mini = false;
+#ifdef DSP408_ENABLE_USB
+    mini = session->usb && mini_firmware_for(name) != NULL;
+#endif
     unsigned input_count = compact ? COMPACT_INPUT_COUNT : classic ? OUT_1 : 0;
-    unsigned output_count = compact ? compact->output_count : CHANNEL_COUNT - OUT_1;
+    unsigned output_count = mini ? MINI_OUTPUT_COUNT : compact ? compact->output_count : OUTPUT_COUNT;
     for (unsigned index = 0; index < input_count + output_count; index++) {
         unsigned channel = index < input_count ? index : OUT_1 + index - input_count;
         struct crossover *passes = state[channel];
-        const char *error = classic ? query_v0104_crossover(session, channel, compact, passes)
+        const char *error = mini ? query_mini_crossover(session, channel, passes)
+                          : classic ? query_v0104_crossover(session, channel, compact, passes)
                                     : query_crossover(session, channel, passes);
         if (error != NULL) {
             fprintf(stderr, "%s Crossover: %s\n", channels[channel], error);
             return 1;
         }
-        if (!valid_crossover_settings(channel, passes))
+        if (!mini && !valid_crossover_settings(channel, passes))
             return 1;
     }
     if (json)
@@ -312,10 +352,22 @@ int read_crossovers(struct session *session, const char *name, bool json)
                 fputs("],\"outputs\":[", stdout);
             else if (index != 0)
                 putchar(',');
-            print_crossover_channel_json(channel, passes);
+            if (mini) {
+                printf("{\"channel\":\"%s\",\"hp\":", channels[channel]);
+                print_mini_crossover(channel, CROSSOVER_HP, &passes[CROSSOVER_HP], true);
+                fputs(",\"lp\":", stdout);
+                print_mini_crossover(channel, CROSSOVER_LP, &passes[CROSSOVER_LP], true);
+                putchar('}');
+            } else {
+                print_crossover_channel_json(channel, passes);
+            }
         } else {
-            for (unsigned pass = 0; pass < CROSSOVER_PASS_COUNT; pass++)
-                print_crossover(channel, pass, &passes[pass], "");
+            for (unsigned pass = 0; pass < CROSSOVER_PASS_COUNT; pass++) {
+                if (mini)
+                    print_mini_crossover(channel, pass, &passes[pass], false);
+                else
+                    print_crossover(channel, pass, &passes[pass], "");
+            }
         }
     }
     if (json)
@@ -548,7 +600,7 @@ static const char *query_compact_write_pair(struct session *session, const struc
     unsigned address = compact_crossover_address(channel);
     if (address / BLOCK_DATA_SIZE != compact_link_address(last_link_channel) / BLOCK_DATA_SIZE)
         return query_v0104_crossover(session, channel, compact, passes);
-    decode_v0104_crossover(session->response + HEADER_SIZE + 2 + address % BLOCK_DATA_SIZE, passes);
+    decode_crossover_pair(session->response + HEADER_SIZE + 2 + address % BLOCK_DATA_SIZE, passes);
     return NULL;
 }
 

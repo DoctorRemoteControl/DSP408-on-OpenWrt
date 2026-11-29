@@ -60,6 +60,8 @@ Use `--dump` for all ten configuration blocks and `--channels` for gain,
 polarity, mute and output delay. Use `--names` for the stored channel names
 and `--matrix` or `--matrix-json` for input assignments to each output.
 Mini matrix crosspoint gains are unavailable and appear as `null` in JSON.
+Use `--crossovers` or `--crossovers-json` for the high-pass and low-pass
+settings of Out1 through Out4. JSON preserves both raw fields per filter.
 Use `--meters` or `--meters-json` to read all eight channel levels and
 `--clip` for the shared input CLIP state.
 See the [Mini USB reference](mini-usb-meters.md) for the readback fields.
@@ -97,6 +99,7 @@ REQUEST_METHOD=GET PATH_INFO=/v1/live-meters QUERY_STRING= \
 For Mini and Mini Pro, use `GET /v1/dump` for all configuration frames,
 `GET /v1/channels` for the decoded channel settings, `GET /v1/names` for
 the names, and `GET /v1/matrix` or `GET /v1/matrix-json` for routing.
+`GET /v1/crossovers` and `GET /v1/crossovers-json` read output crossovers.
 `GET /v1/meters` reads a level snapshot, `GET /v1/clip` reads the shared
 input CLIP state, and `GET /v1/live-meters` reads live samples through the
 meter daemon. The Live Meters view shows the physical channels and the

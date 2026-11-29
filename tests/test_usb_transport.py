@@ -346,6 +346,69 @@ class UsbTransportTests(unittest.TestCase):
         self.assertEqual(cli["outputs"][1]["hp"]["frequency_hz"], 1000.0)
         self.assertEqual(self.cgi("/v1/crossovers-json", exchanges=exchanges), cli)
 
+    def test_mini_usb_reads_all_output_crossovers_including_split_record(self):
+        config = bytearray(480)
+        for offset, fields in ((122, (0, 300, 0, 10)), (196, (170, 200, 1, 5)),
+                               (270, (140, 230, 4, 7)), (344, (110, 260, 9, 8))):
+            pack_into("<HHBB", config, offset, *fields)
+        reads = [(block_request(index), [configuration_frame(index, config[index * 50:(index + 1) * 50])])
+                 for index in (2, 3, 4, 5, 6)]
+        expected = [
+            ("Out1", (19.69, "bypass", 0, 0), (20158.74, "lr24", 300, 10)),
+            ("Out2", (1000.0, "bw6", 170, 1), (2000.0, "lr12", 200, 5)),
+            ("Out3", (500.0, "bs12", 140, 4), (4000.0, "bs18", 230, 7)),
+            ("Out4", (250.0, "bs24", 110, 9), (8000.0, "bw24", 260, 8)),
+        ]
+        keys = ("frequency_hz", "mode", "frequency_raw", "mode_raw")
+        for firmware in ("4x4MINI V010", "4x4MINIPRO V010"):
+            with self.subTest(firmware=firmware):
+                exchanges = handshake(mini_handshake(firmware)) + reads
+                status, output, error = self.run_usb(("--crossovers-json",), exchanges)
+                self.assertEqual(status, 0, error)
+                crossovers = json.loads(output)
+                self.assertEqual(crossovers, {"firmware": firmware, "outputs": [
+                    {"channel": channel, "hp": dict(zip(keys, hp, strict=True)),
+                     "lp": dict(zip(keys, lp, strict=True))}
+                    for channel, hp, lp in expected
+                ]})
+                self.assertEqual(self.cgi("/v1/crossovers-json", exchanges=exchanges), crossovers)
+                validate_response("get", "crossovers-json", 200, crossovers)
+                status, text, error = self.run_usb(("--crossovers",), exchanges)
+                self.assertEqual(status, 0, error)
+                self.assertEqual(text.splitlines(), [f"DSP: {firmware}", *(
+                    f"{channel} {side} Frequency {settings[0]:.2f} Hz Mode {settings[1]}"
+                    for channel, hp, lp in expected for side, settings in (("HP", hp), ("LP", lp))
+                )])
+                self.assertEqual(self.cgi("/v1/crossovers", exchanges=exchanges), {"text": text})
+
+    def test_mini_usb_preserves_unconfirmed_crossover_values_as_raw_fields(self):
+        setup = handshake(mini_handshake("4x4MINIPRO V010"))
+        last = bytearray(50)
+        pack_into("<HHBB", last, 44, 301, 170, 1, 11)
+        replies = [(block_request(index), [configuration_frame(index, bytes(50))]) for index in (2, 3, 4, 5)]
+        replies.append((block_request(6), [configuration_frame(6, last)]))
+        status, output, error = self.run_usb(("--crossovers-json",), setup + replies)
+        self.assertEqual(status, 0, error)
+        matrix = json.loads(output)
+        self.assertEqual(matrix["outputs"][-1], {
+            "channel": "Out4",
+            "hp": {"frequency_hz": None, "mode": "bw6", "frequency_raw": 301, "mode_raw": 1},
+            "lp": {"frequency_hz": 1000.0, "mode": "unknown", "frequency_raw": 170, "mode_raw": 11},
+        })
+        validate_response("get", "crossovers-json", 200, matrix)
+        status, output, error = self.run_usb(("--crossovers",), setup + replies)
+        self.assertEqual(status, 0, error)
+        self.assertEqual(output.splitlines()[-2:], ["Out4 HP Frequency unknown (raw 301) Mode bw6",
+                                                   "Out4 LP Frequency 1000.00 Hz Mode unknown (raw 11)"])
+
+    def test_mini_usb_requires_both_blocks_of_the_out2_crossover_record(self):
+        setup = handshake(mini_handshake("4x4MINI V010"))
+        reads = [(block_request(index), [configuration_frame(index, bytes(49 if index == 4 else 50))])
+                 for index in (2, 3, 4)]
+        status, output, error = self.run_usb(("--crossovers",), setup + reads)
+        self.assertEqual((status, output), (1, ""))
+        self.assertIn("Out2 Crossover: unexpected block reply length", error)
+
     def test_reads_compact_classic_crossovers_over_usb(self):
         indices = (2, 5, 6, 8, 10, 12, 14, 16)
         blocks = compact_crossover_frames(compact_crossover_data(6), indices)

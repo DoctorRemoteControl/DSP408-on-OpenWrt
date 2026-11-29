@@ -143,7 +143,7 @@ static int run(struct session *session, const struct dsp_loan *loan, enum mode m
     }
 #ifdef DSP408_ENABLE_USB
     const char *mini = session->usb ? mini_firmware_for(name) : NULL;
-    if (mini && (meter_read || mode == DUMP || mode == CHANNELS || mode == NAMES || mode == MATRIX)) {
+    if (mini && (meter_read || mode == DUMP || mode == CHANNELS || mode == NAMES || mode == MATRIX || mode == CROSSOVERS)) {
         if (reset_deadline(session) != 0)
             return 1;
         if (mode == DUMP)
@@ -154,6 +154,8 @@ static int run(struct session *session, const struct dsp_loan *loan, enum mode m
             return read_names(session, mini);
         if (mode == MATRIX)
             return read_matrix(session, mini, json);
+        if (mode == CROSSOVERS)
+            return read_crossovers(session, mini, json);
         return mode == METERS_JSON ? write_meters_json(session, mini, stdout, UINT8_MAX, NULL)
                                    : read_meters(session, mini, mode == CLIP);
     }

@@ -773,12 +773,16 @@ int dump_configuration(struct session *session, uint8_t handshake_frames[][MAX_F
     return 0;
 }
 
+enum configuration_layout { CONFIG_FIR, CONFIG_V0104, CONFIG_MINI };
+
 static const char *query_configuration_record(struct session *session, unsigned address,
-                                               uint8_t *record, unsigned size, bool v0104,
+                                               uint8_t *record, unsigned size, enum configuration_layout layout,
                                                const struct compact_dsp_profile *compact)
 {
+    bool v0104 = layout == CONFIG_V0104;
+    bool mini = layout == CONFIG_MINI;
     unsigned config_size = compact ? (compact->block_count - 1) * BLOCK_DATA_SIZE + compact->final_block_size
-                                   : v0104 ? V0104_CONFIG_SIZE : FIR_CONFIG_SIZE;
+                                   : mini ? MINI_CONFIG_SIZE : v0104 ? V0104_CONFIG_SIZE : FIR_CONFIG_SIZE;
     if (address > config_size || size > config_size - address)
         return "configuration field is outside the readback data";
     const uint8_t *data = session->response + HEADER_SIZE + 2;
@@ -789,6 +793,9 @@ static const char *query_configuration_record(struct session *session, unsigned 
         if (compact) {
             data_size = compact_configuration_block_size(block, compact);
             error = query_compact_block(session, (uint8_t)block, compact);
+        } else if (mini) {
+            data_size = block == MINI_BLOCK_COUNT - 1 ? MINI_LAST_BLOCK_SIZE : BLOCK_DATA_SIZE;
+            error = query_mini_block(session, (uint8_t)block);
         } else {
             data_size = configuration_block_size(block, v0104);
             error = v0104 ? query_v0104_block(session, (uint8_t)block) : query_block(session, (uint8_t)block);
@@ -809,18 +816,23 @@ static const char *query_configuration_record(struct session *session, unsigned 
 
 const char *query_record(struct session *session, unsigned address, uint8_t *record, unsigned size)
 {
-    return query_configuration_record(session, address, record, size, false, NULL);
+    return query_configuration_record(session, address, record, size, CONFIG_FIR, NULL);
 }
 
 const char *query_v0104_record(struct session *session, unsigned address, uint8_t *record, unsigned size)
 {
-    return query_configuration_record(session, address, record, size, true, NULL);
+    return query_configuration_record(session, address, record, size, CONFIG_V0104, NULL);
+}
+
+const char *query_mini_record(struct session *session, unsigned address, uint8_t *record, unsigned size)
+{
+    return query_configuration_record(session, address, record, size, CONFIG_MINI, NULL);
 }
 
 const char *query_compact_record(struct session *session, const struct compact_dsp_profile *compact,
                                  unsigned address, uint8_t *record, unsigned size)
 {
-    return query_configuration_record(session, address, record, size, true, compact);
+    return query_configuration_record(session, address, record, size, CONFIG_V0104, compact);
 }
 
 bool write_ack_sized(struct session *session, enum mode mode, unsigned channel, const uint8_t *body, unsigned size)

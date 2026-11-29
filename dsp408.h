@@ -15,7 +15,7 @@ enum {
     FIR_SYSTEM_INFO_SIZE = 8,
     READ_BLOCK = 0x27, BLOCK_DATA = 0x24, BLOCK_DATA_SIZE = 50, READ_FIR_WINDOW = 0x56,
     FIR_BLOCK_COUNT = 32, FIR_LAST_BLOCK_SIZE = 6,
-    MINI_BLOCK_COUNT = 10, MINI_LAST_BLOCK_SIZE = 30,
+    MINI_BLOCK_COUNT = 10, MINI_LAST_BLOCK_SIZE = 30, MINI_OUTPUT_COUNT = 4, MINI_OUTPUT_STRIDE = 74,
     MINI_CONFIG_SIZE = (MINI_BLOCK_COUNT - 1) * BLOCK_DATA_SIZE + MINI_LAST_BLOCK_SIZE,
     V0104_BLOCK_COUNT = 29, V0104_LAST_BLOCK_SIZE = 48,
     V0104_CONFIG_SIZE = (V0104_BLOCK_COUNT - 1) * BLOCK_DATA_SIZE + V0104_LAST_BLOCK_SIZE,
@@ -225,6 +225,7 @@ bool compact_channel_independent(const uint16_t *links, unsigned count, unsigned
 bool compact_link_bank_valid(const uint16_t *links, unsigned count);
 const char *query_record(struct session *session, unsigned address, uint8_t *record, unsigned size);
 const char *query_v0104_record(struct session *session, unsigned address, uint8_t *record, unsigned size);
+const char *query_mini_record(struct session *session, unsigned address, uint8_t *record, unsigned size);
 const char *query_compact_record(struct session *session, const struct compact_dsp_profile *compact,
                                  unsigned address, uint8_t *record, unsigned size);
 int dump_configuration(struct session *session, uint8_t handshake_frames[][MAX_FRAME_SIZE], const char *firmware);
