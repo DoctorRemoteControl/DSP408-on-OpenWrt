@@ -98,6 +98,7 @@ function createChannel(id, container) {
     disclosure: get(".strip-disclosure"),
     details: get(".strip-details"),
     form: get(".gain-form"),
+    gainAccess: get(".gain-access"),
     slider: get("input"),
     gainDraft: get(".gain-draft"),
     apply: get(".apply"),
@@ -235,6 +236,8 @@ function renderControls(card) {
   const muteKnown = typeof card.muted === "boolean";
 
   card.form.hidden = readOnly || !card.canGain;
+  const gainPermissionKnown = capabilities && deviceFirmware === capabilities.firmware;
+  card.gainAccess.hidden = !(gainKnown && (readOnly || (gainPermissionKnown && !card.canGain)));
   card.gainNow.textContent = formatDb(card.gain);
   card.disclosure.setAttribute("aria-label", t("Gain {0} and channel details for {1}", card.gainNow.textContent, card.id));
   card.slider.disabled = !editable || !card.canGain || !gainInRange;

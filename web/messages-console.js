@@ -33,6 +33,7 @@ export const consoleMessages = {
   "Gain and details for {0}": "Verstärkung und Kanaldetails für {0}",
   "Target gain for {0}": "Zielverstärkung für {0}",
   "Apply gain to {0}": "Verstärkung für {0} übernehmen",
+  "Gain is read-only on this channel": "Verstärkung für diesen Kanal nur lesbar",
   "Mute {0}": "{0} stummschalten",
   "Last test reading": "Letzter Testmesswert",
   "Recorded levels": "Gespeicherte Pegel",
