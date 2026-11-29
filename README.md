@@ -27,6 +27,10 @@ The C50 serves these assets locally and provides its own DSP HTTP API and Wi-Fi 
 3. Connect your phone to the C50's LAN Wi-Fi. Open [the HTTPS console](https://192.168.0.2:8443/) and sign in as `dsp` with the password generated during setup. If you configured local DNS, use [dsp408.lan](https://dsp408.lan:8443/).
 4. Open **Soundcheck meters** for all twelve channels. For monitoring without signing in, use [the read-only HTTP console](http://192.168.0.2:8080/).
 
+Under **Channel**, choose an input and select **Compressor**, or choose an
+output and select **Limiter**. These buttons jump to the settings for the
+selected channel. Changes use the authenticated HTTPS console.
+
 The reference setup uses an Archer C50 (EU) v6 with OpenWrt 25.12.6
 (`ramips/mt76x8`). The first-install script expects the router at
 `192.168.0.2` and one DSP at `192.168.0.166:9761`. The phone and router

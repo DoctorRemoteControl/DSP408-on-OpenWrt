@@ -241,10 +241,10 @@ export function createSettingForms(device, { onStatusUpdate, sameView, settingSu
   }
 
   function valueFields(panel, { op, channel, token, specs, values, readBack, prefix = [], action, fromCache,
-      getSettingsVersion, successMessage, onDraftChange, requireDraft, canEdit }) {
+      getSettingsVersion, successMessage, onDraftChange, requireDraft, canEdit, readOnlyMessage }) {
     if (!settingSupported(op, channel) || (!cachedSettings && !writableStatus())) {
       const update = readOnlyValues(panel, specs, values);
-      panel.append(element("p", "control-feedback", t("Read only")));
+      panel.append(element("p", "control-feedback", readOnlyMessage ?? t("Read only")));
       return update;
     }
 

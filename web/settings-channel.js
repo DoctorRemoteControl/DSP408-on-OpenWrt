@@ -286,8 +286,13 @@ export function createChannelView(device, settings, forms, channelSelect, channe
       panel.append(element("p", "control-feedback", t("The DSP reports Ratio or Knee outside the supported editing range.")));
       return;
     }
+    const transport = device.host?.transport ?? device.host?.target?.transport;
+    const readOnlyMessage = liveConsole && !device.liveWrites ? t("Sign in over HTTPS to make changes") :
+      transport === "usb" && !settings.settingSupported(config.op, channel) ?
+        t("Read-only over this USB connection") : undefined;
     valueFields(panel, { op: config.op, channel, token, specs: config.fields, values, readBack,
-      fromCache: cachedSettings, getSettingsVersion: (cachedSettings || device.host) ? () => settingsVersion : undefined });
+      readOnlyMessage, fromCache: cachedSettings,
+      getSettingsVersion: (cachedSettings || device.host) ? () => settingsVersion : undefined });
   }
 
   async function populateFirMode(panel, channel, token) {
@@ -520,11 +525,7 @@ export function createChannelView(device, settings, forms, channelSelect, channe
     workspace.append(basic);
     channelControls.append(navigation);
 
-    function processingGroup(id, title) {
-      const panel = element("div", "channel-process-group");
-      panel.id = `channel-${id}`;
-      panel.setAttribute("role", "group");
-      panel.setAttribute("aria-label", title);
+    function jumpToPanel(panel, title) {
       panel.tabIndex = -1;
       const jump = button(title);
       jump.setAttribute("aria-controls", panel.id);
@@ -533,6 +534,15 @@ export function createChannelView(device, settings, forms, channelSelect, channe
         panel.scrollIntoView({ block: "start" });
       });
       navigation.append(jump);
+      return jump;
+    }
+
+    function processingGroup(id, title) {
+      const panel = element("div", "channel-process-group");
+      panel.id = `channel-${id}`;
+      panel.setAttribute("role", "group");
+      panel.setAttribute("aria-label", title);
+      const jump = jumpToPanel(panel, title);
       workspace.append(panel);
       return { panel, jump };
     }
@@ -556,28 +566,37 @@ export function createChannelView(device, settings, forms, channelSelect, channe
           if (sameView(token)) replaceWithDrafts(content, next, savedForms);
         });
       }
+      return panel;
     }
 
-    const { panel: dynamics, jump: dynamicsJump } = processingGroup("dynamics", t("Dynamics"));
+    const dynamics = element("div", "channel-process-group");
+    dynamics.id = "channel-dynamics";
+    dynamics.setAttribute("role", "group");
+    dynamics.setAttribute("aria-label", t("Dynamics"));
     const isInput = inputIds.includes(channel);
     const fixedLimiter = device.host && !/^FIR408/i.test(device.firmware)
       ? { ...limiter, keys: dynamicsKeys.filter(key => key !== "ratio"), fields: dynamicsFields.filter((_, index) => index !== 1) }
       : limiter;
-    const outputCompressor = { title: t("Output compressor"), api: "output-compressors-json",
+    const outputCompressor = { id: "output-compressor", title: t("Output compressor"), api: "output-compressors-json",
       op: "output-compressor", keys: dynamicsKeys, fields: dynamicsFields };
-    const configs = isInput ? [[gate, t("Read gate")], [compressor, t("Read compressor")]] : [[fixedLimiter, t("Read limiter")]];
+    const configs = isInput
+      ? [[gate, "Gate", "Read gate"], [compressor, "Compressor", "Read compressor"]]
+      : [[fixedLimiter, "Limiter", "Read limiter"]];
     if (!isInput && device.host) {
       if (!device.canRead(outputCompressor.api) && device.canRead("compressors-json")) {
         outputCompressor.api = "compressors-json";
         outputCompressor.op = "compressor";
       }
-      configs.push([outputCompressor, t("Read compressor")]);
+      configs.push([outputCompressor, "Compressor", "Read compressor"]);
     }
-    for (const [config, label] of configs) {
-      if (device.canRead(config.api, channel)) settingCard(dynamics, config.title, label,
+    for (const [config, shortcut, label] of configs) {
+      if (!device.canRead(config.api, channel)) continue;
+      const panel = settingCard(dynamics, config.title, t(label),
         (panel) => populateDynamics(panel, config, channel, token));
+      panel.id = `channel-${config.id ?? config.op}`;
+      jumpToPanel(panel, t(shortcut));
     }
-    dynamics.hidden = dynamicsJump.hidden = !dynamics.childElementCount;
+    if (dynamics.childElementCount) workspace.append(dynamics);
     const { panel: crossovers, jump: crossoverJump } = processingGroup("crossover", t("IIR Crossover"));
     function syncCrossoverScope() {
       crossovers.hidden = device.host ? !device.canRead("crossovers-json", channel) : isInput && device.firmware !== "DSP408 V0104";

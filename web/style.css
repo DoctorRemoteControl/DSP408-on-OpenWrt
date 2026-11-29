@@ -1061,6 +1061,10 @@ input[type="checkbox"], input[type="radio"] {
   scroll-margin-block-start: 4.8rem;
 }
 
+#channel-dynamics > .control-card {
+  scroll-margin-block-start: 4.8rem;
+}
+
 .channel-fir-file {
   display: contents;
 }

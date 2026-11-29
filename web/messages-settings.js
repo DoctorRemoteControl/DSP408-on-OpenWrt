@@ -107,6 +107,8 @@ export const settingsMessages = {
   "{0} · Could not read channel status · {1}": "{0} · Kanalstatus konnte nicht gelesen werden · {1}",
   "Channel processing": "Kanalbearbeitung",
   "Dynamics": "Dynamik",
+  "Compressor": "Kompressor",
+  "Read-only over this USB connection": "Über diese USB-Verbindung nur lesbar",
   "Read dynamics": "Dynamik lesen",
   "Reading dynamics…": "Dynamikeinstellungen werden gelesen …",
   "Output compressor": "Ausgangskompressor",
