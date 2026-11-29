@@ -790,48 +790,6 @@ An invalid bank has state `unknown` for every channel in that bank. Both states
 have a null owner and an empty member list. A missing or malformed block fails
 the read.
 
-### Create or dissolve a channel link group
-
-Checked edits are available on LAN for DSP204, DSP206 and DSP408 V0104 and
-V0104P, and FIR408 V0115P. DSP204 and DSP206 have two inputs and four or
-six outputs. Create groups from independent channels in one bank.
-The lowest-numbered channel leads. The device copies its processing settings
-to every follower and, on FIR408, copies its stored FIR coefficients.
-Dissolving a group keeps the settings currently stored in each member.
-A proposed FIR408 configuration may consume up to 4096 active taps across
-both banks.
-
-In the authenticated HTTPS console, open **Diagnostics → Channel links**.
-Read the current groups, select the operation and channels, then review and
-confirm the plan. The browser keeps the saved plan if readback is interrupted.
-
-For direct LAN CLI access, or through the configured local service:
-
-```sh
-dsp408-info --link-edit-capabilities 192.168.0.166
-dsp408-info --link-edit-preview create InA+InD 192.168.0.166
-dsp408-info --link-edit-apply "<plan from preview>" --confirm 192.168.0.166
-
-dspctl link-edit-capabilities
-dspctl link-edit-preview dissolve InD
-dspctl link-edit-apply "<plan from preview>" --confirm
-```
-
-The authenticated API uses `GET /v1/link-edit-capabilities` to read both
-banks and the active preset. `POST /v1/link-edit-preview` accepts the form
-fields `value=create|dissolve` and `channel=InA+InD` (one channel for
-dissolution). `POST /v1/link-edit-apply` accepts the returned plan in
-`value` and requires `arg1=1` for confirmation.
-
-The saved plan binds the operation to the DSP address, firmware, active
-preset slot and read configuration. Each acknowledged write is checked
-against both raw link banks before the next row. If the connection drops,
-submit the same saved plan to resume from a matching mask pattern. An
-unexpected preset, settings change or link pattern stops the edit. A
-complete mask pattern still requires the DSP's final confirmation and
-readback. Recovery covers interrupted host connections between completed
-DSP commands. Physical power loss during a DSP copy remains unverified.
-
 `--fir <IPv4> [Port]` reads the saved FIR settings for `Out1` through
 `Out8` on FIR408 V0113P. For `bypass`, it shows only the filter type.
 For `lowpass`, `highpass`, and `bandpass`, it also shows the window, the
