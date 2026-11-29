@@ -150,6 +150,23 @@ stored sine selector. The oscillator uses it when sine is selected.
 The JSON fields `source_raw` and `sine_selector_raw` preserve unrecognized
 words and their decoded fields become `null`. This access is read-only.
 
+## Channel link groups
+
+Use `--mini-links`, `--mini-links-json`, `GET /v1/mini-links` or `GET /v1/mini-links-json` to
+read the two channel banks. Each bank has four little-endian U16 words in
+channel order. With a zero-based index `i`, input words are at configuration
+offset `38 + 24 × i` and output words at `184 + 74 × i`.
+
+The lowest channel in a group carries all of the group's bits including
+its own. The other members have zero words. An independent channel carries
+its own bit. For example, input words `[5, 2, 0, 8]` form `InA+InC`, `InB`
+and `InD`. Input and output groups use separate masks. Matrix routing uses
+its own fields.
+
+The JSON response includes all four `raw_masks` for each bank. A bank
+with inconsistent words returns `groups: null`. This read uses seven
+configuration blocks and does not change any DSP settings.
+
 ## Presets
 
 Mini and Mini Pro V010 report factory slot `F00` and user slots `U01` through

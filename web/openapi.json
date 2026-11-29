@@ -1975,6 +1975,56 @@
         }
       }
     },
+    "/cgi-bin/dsp/v1/mini-links": {
+      "get": {
+        "operationId": "getMiniLinkGroupsText",
+        "tags": ["Routing"],
+        "summary": "Read Mini channel link groups as text over USB",
+        "x-dsp408-usb-only": true,
+        "parameters": [{"$ref": "#/components/parameters/GetHeader"}],
+        "responses": {
+          "200": {"description": "Raw masks and resolved link groups.", "content": {
+            "application/json": {"schema": {"$ref": "#/components/schemas/TextResult"}}
+          }},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"description": "The route is exposed only by a USB CGI instance.", "content": {
+            "application/json": {"schema": {"$ref": "#/components/schemas/ApiError"}}
+          }},
+          "409": {"description": "Link group reads require Mini or Mini Pro V010 over USB.", "content": {
+            "application/json": {"schema": {"$ref": "#/components/schemas/ApiError"}}
+          }},
+          "502": {"$ref": "#/components/responses/DeviceError"},
+          "503": {"$ref": "#/components/responses/Busy"}
+        }
+      }
+    },
+    "/cgi-bin/dsp/v1/mini-links-json": {
+      "get": {
+        "operationId": "getMiniLinkGroups",
+        "tags": ["Routing"],
+        "summary": "Read Mini channel link groups over USB",
+        "x-dsp408-usb-only": true,
+        "parameters": [{"$ref": "#/components/parameters/GetHeader"}],
+        "responses": {
+          "200": {"description": "Input and output link groups.", "content": {
+            "application/json": {"schema": {"$ref": "#/components/schemas/MiniLinkGroups"}}
+          }},
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"description": "The route is exposed only by a USB CGI instance.", "content": {
+            "application/json": {"schema": {"$ref": "#/components/schemas/ApiError"}}
+          }},
+          "409": {"description": "Link group reads require Mini or Mini Pro V010 over USB.", "content": {
+            "application/json": {"schema": {"$ref": "#/components/schemas/ApiError"}}
+          }},
+          "502": {"$ref": "#/components/responses/DeviceError"},
+          "503": {"$ref": "#/components/responses/Busy"}
+        }
+      }
+    },
     "/cgi-bin/dsp/v1/peq-json": {
       "get": {
         "operationId": "getPeqBands",
@@ -2797,6 +2847,50 @@
           }
         },
         "required": ["channel", "enabled", "gain_db"],
+        "additionalProperties": false
+      },
+      "MiniLinkGroups": {
+        "type": "object",
+        "required": ["firmware", "inputs", "outputs"],
+        "properties": {
+          "firmware": {"type": "string", "enum": ["4x4MINI V010", "4x4MINIPRO V010"]},
+          "inputs": {
+            "$ref": "#/components/schemas/MiniLinkBank",
+            "properties": {"groups": {"items": {"items": {"enum": ["InA", "InB", "InC", "InD"]}}}}
+          },
+          "outputs": {
+            "$ref": "#/components/schemas/MiniLinkBank",
+            "properties": {"groups": {"items": {"items": {"enum": ["Out1", "Out2", "Out3", "Out4"]}}}}
+          }
+        },
+        "additionalProperties": false
+      },
+      "MiniLinkBank": {
+        "type": "object",
+        "required": ["raw_masks", "groups"],
+        "properties": {
+          "raw_masks": {
+            "type": "array",
+            "description": "The four stored unsigned words in bank order.",
+            "minItems": 4,
+            "maxItems": 4,
+            "items": {"type": "integer", "minimum": 0, "maximum": 65535}
+          },
+          "groups": {
+            "type": ["array", "null"],
+            "description": "Channel groups in owner order, with singleton groups for independent channels. Null means the raw bank has inconsistent group masks.",
+            "minItems": 1,
+            "maxItems": 4,
+            "uniqueItems": true,
+            "items": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 4,
+              "uniqueItems": true,
+              "items": {"type": "string"}
+            }
+          }
+        },
         "additionalProperties": false
       },
       "MiniRoutingMatrix": {

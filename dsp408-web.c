@@ -47,7 +47,7 @@ static const struct read_operation {
     enum { JSON, TEXT, LOCAL_JSON, CACHED_JSON = 4, CACHED_TEXT = CACHED_JSON | TEXT,
            CACHED_PRESETS = 8, CACHED_PRESETS_TEXT = CACHED_PRESETS | TEXT,
            VERSIONED_CACHED_JSON = CACHED_JSON | 16, STATUS_WITH_METERS = 32,
-           USB_READ = 64 } response;
+           USB_READ = 64, USB_ONLY_READ = USB_READ | 128 } response;
 } read_operations[] = {
     { "status", "--status", 0, STATUS_WITH_METERS | USB_READ },
     { "channel-status", "--channel-status", 0, CACHED_JSON | USB_READ },
@@ -55,6 +55,8 @@ static const struct read_operation {
     { "capabilities", "--capabilities", 0, LOCAL_JSON | USB_READ },
     { "matrix", "--matrix", 0, CACHED_TEXT | USB_READ },
     { "matrix-json", "--matrix-json", 0, VERSIONED_CACHED_JSON | USB_READ },
+    { "mini-links", "--mini-links", 0, TEXT | USB_ONLY_READ },
+    { "mini-links-json", "--mini-links-json", 0, JSON | USB_ONLY_READ },
     { "gates", "--gates", 0, CACHED_TEXT | USB_READ },
     { "gates-json", "--gates-json", 0, VERSIONED_CACHED_JSON | USB_READ },
     { "input-compressors", "--input-compressors", 0, CACHED_TEXT },
@@ -286,6 +288,13 @@ static void print_api_parameters(unsigned fields)
     putchar(']');
 }
 
+static bool read_available_on_transport(const struct read_operation *read, bool usb)
+{
+    if (usb)
+        return (read->response & USB_READ) != 0;
+    return (read->response & USB_ONLY_READ) != USB_ONLY_READ;
+}
+
 static int respond_api_index(bool write_enabled, bool has_meter_socket, bool usb)
 {
     response_headers("200 OK");
@@ -294,7 +303,7 @@ static int respond_api_index(bool write_enabled, bool has_meter_socket, bool usb
     const char *separator = "";
     for (size_t i = 0; i < sizeof(read_operations) / sizeof(read_operations[0]); i++) {
         const struct read_operation *read = &read_operations[i];
-        if (usb && !(read->response & USB_READ))
+        if (!read_available_on_transport(read, usb))
             continue;
         printf("%s\"%s\":{\"query\":", separator, read->name);
         separator = ",";
@@ -825,7 +834,7 @@ static int run_service_request(const char *binary, const char *address, const ch
         return respond_local_dsp(meter_socket, values[FIELD_OP]);
     } else {
         const struct read_operation *read = find_read(values[FIELD_OP]);
-        if (!read || (usb && !(read->response & USB_READ)))
+        if (!read || !read_available_on_transport(read, usb))
             return response_error("404 Not Found", "Unknown API operation.");
         if (fields != (HAS_OP | read->operands))
             return response_error("400 Bad Request", "Invalid request.");
@@ -1011,6 +1020,8 @@ static int run_service_request(const char *binary, const char *address, const ch
                               "DSP408 V0104 or V0104P on direct LAN or USB, or Mini or Mini Pro V010 on USB.");
     if (tone && status == COMPACT_TONE_SELECTOR_INVALID)
         return response_error("409 Conflict", "Stored test-tone sine selector is outside the supported range.");
+    if (status == MINI_LINKS_UNSUPPORTED)
+        return response_error("409 Conflict", "Link group reads require 4x4MINI V010 or 4x4MINIPRO V010 over USB.");
     if (tone && write && status == 1)
         return response_error("502 Bad Gateway", "The test-tone setting may have changed. Read the current test tone.");
     if (write && status == COMPACT_DYNAMICS_UNSUPPORTED)
@@ -1074,7 +1085,7 @@ int run_local_control(const char *binary, const char *lock_path, const char *met
     const char *upload_file = NULL;
     if (!write) {
         const struct read_operation *read = find_read(operation);
-        if (!read && !local_dsp_operation(operation, false))
+        if (read ? !read_available_on_transport(read, false) : !local_dsp_operation(operation, false))
             return response_error("404 Not Found", "Unknown read operation. See dspctl --help.");
         unsigned operands = read ? read->operands : 0;
         int count = !!(operands & HAS_CHANNEL) + !!(operands & HAS_VALUE);

@@ -60,6 +60,7 @@ Use `--dump` for all ten configuration blocks and `--channels` for gain,
 polarity, mute and output delay. Use `--names` for the stored channel names
 and `--matrix` or `--matrix-json` for input assignments to each output.
 Mini matrix crosspoint gains are unavailable and appear as `null` in JSON.
+Use `--mini-links` or `--mini-links-json` for the input and output link groups.
 Use `--crossovers` or `--crossovers-json` for the high-pass and low-pass
 settings of Out1 through Out4. JSON preserves both raw fields per filter.
 Use `--peq` or `--peq-json` followed by an output ID for its seven EQ bands
@@ -109,6 +110,7 @@ REQUEST_METHOD=GET PATH_INFO=/v1/live-meters QUERY_STRING= \
 For Mini and Mini Pro, use `GET /v1/dump` for all configuration frames,
 `GET /v1/channels` for the decoded channel settings, `GET /v1/names` for
 the names, and `GET /v1/matrix` or `GET /v1/matrix-json` for routing.
+`GET /v1/mini-links` and `GET /v1/mini-links-json` read the channel link groups.
 `GET /v1/crossovers` and `GET /v1/crossovers-json` read output crossovers.
 `GET /v1/peq-json?channel=Out1` reads EQ for the selected physical output.
 `GET /v1/gates-json` and `GET /v1/output-compressors-json` read the Mini

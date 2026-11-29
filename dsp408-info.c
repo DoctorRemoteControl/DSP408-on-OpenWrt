@@ -147,6 +147,17 @@ static int run(struct session *session, const struct dsp_loan *loan, enum mode m
             return 1;
         return run_test_tone(session, name, compact, mode, target, json);
     }
+    if (mode == MINI_LINKS) {
+#ifdef DSP408_ENABLE_USB
+        if (session->usb && mini_firmware_for(name)) {
+            if (reset_deadline(session) != 0)
+                return 1;
+            return read_mini_links(session, name, json);
+        }
+#endif
+        fputs("Link group reads require 4x4MINI V010 or 4x4MINIPRO V010 over USB.\n", stderr);
+        return MINI_LINKS_UNSUPPORTED;
+    }
 #ifdef DSP408_ENABLE_USB
     const char *mini = session->usb ? mini_firmware_for(name) : NULL;
     if (session->usb && preset_read) {
@@ -520,6 +531,7 @@ int run_dsp_command(int argc, char **argv, const struct dsp_loan *loan, struct d
         const char *json, *text;
     } json_options[] = {
         { "--matrix-json", "--matrix" },
+        { "--mini-links-json", "--mini-links" },
         { "--limiters-json", "--limiters" },
         { "--gates-json", "--gates" },
         { "--input-compressors-json", "--input-compressors" },
@@ -642,6 +654,9 @@ int run_dsp_command(int argc, char **argv, const struct dsp_loan *loan, struct d
     } else if (strcmp(option, "--links-json") == 0) {
         mode = LINKS;
         address_arg = 2;
+    } else if (strcmp(option, "--mini-links") == 0) {
+        mode = MINI_LINKS;
+        address_arg = 2;
     } else if (strcmp(option, "--presets") == 0) {
         mode = PRESETS;
         address_arg = 2;
@@ -759,7 +774,7 @@ int run_dsp_command(int argc, char **argv, const struct dsp_loan *loan, struct d
                         "--channel-status | --matrix | --matrix-json | --crossovers | --crossovers-json | --links-json | "
                         "--gates | --gates-json | --output-compressors | --output-compressors-json | "
                         "--limiters | --limiters-json | --test-tone | --test-tone-json | "
-                        "--presets | --presets-json | --active-preset-slot] "
+                        "--presets | --presets-json | --active-preset-slot | --mini-links | --mini-links-json] "
                         "--usb-device /dev/hidrawN\n", argv[0]);
         fprintf(output, "     %s (--peq | --peq-json) <Out1..Out4> --usb-device /dev/hidrawN\n", argv[0]);
         fprintf(output, "     %s (--preset-name | --preset-name-json) <active|U01..U30> --usb-device /dev/hidrawN\n", argv[0]);
@@ -779,7 +794,8 @@ int run_dsp_command(int argc, char **argv, const struct dsp_loan *loan, struct d
         }
         switch (mode) {
         case IDENTIFY: case DUMP: case METERS: case METERS_JSON: case CLIP:
-        case CHANNELS: case NAMES: case STATUS: case CHANNEL_STATUS: case MATRIX: case CROSSOVERS: case LINKS:
+        case CHANNELS: case NAMES: case STATUS: case CHANNEL_STATUS: case MATRIX: case CROSSOVERS:
+        case LINKS: case MINI_LINKS:
         case GATES: case LIMITERS: case OUTPUT_COMPRESSORS: case TEST_TONE: case PEQ:
         case PRESETS: case PRESET_NAME: case ACTIVE_PRESET_SLOT:
             usb_device = argv[address_arg + 1];
