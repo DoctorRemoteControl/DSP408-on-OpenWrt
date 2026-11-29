@@ -78,10 +78,10 @@ int read_active_preset_slot(struct session *session, const char *name)
     return 0;
 }
 
-static bool check_active_slot(struct session *session, unsigned slot)
+static bool check_active_slot(struct session *session, unsigned slot, unsigned max_slot)
 {
     unsigned actual;
-    if (!query_active_slot(session, &actual, PRESET_COUNT))
+    if (!query_active_slot(session, &actual, max_slot))
         return false;
     if (actual != slot) {
         fprintf(stderr, "Active preset slot is %u, expected %u.\n", actual, slot);
@@ -94,7 +94,7 @@ int recall_preset(struct session *session, unsigned slot, const char *previous_n
 {
     char expected[PRESET_NAME_SIZE + 1] = "Default Preset";
     char active[PRESET_NAME_SIZE + 1];
-    if (slot != 0 && read_preset_label(session, slot, expected) != 0)
+    if (slot != 0 && read_preset_label(session, slot, expected, false) != 0)
         return 1;
     if (previous_name && strcmp(expected, previous_name) != 0) {
         fprintf(stderr, "Preset U%02u is now named '%s'. Reload the preset list.\n", slot, expected);
@@ -104,7 +104,7 @@ int recall_preset(struct session *session, unsigned slot, const char *previous_n
     uint8_t body[] = { RECALL_PRESET_CMD, (uint8_t)slot };
     if (reset_deadline_with_timeout(session, PRESET_ACK_TIMEOUT_MS) != 0 ||
         !preset_ack(session, body, sizeof(body), "Recall preset") || reset_deadline(session) != 0 ||
-        !check_active_slot(session, slot))
+        !check_active_slot(session, slot, PRESET_COUNT))
         return 1;
 
     uint8_t config[FIR_CONFIG_SIZE];
@@ -134,10 +134,74 @@ int recall_preset(struct session *session, unsigned slot, const char *previous_n
     return 0;
 }
 
+#ifdef DSP408_ENABLE_USB
+int recall_mini_preset(struct session *session, unsigned slot, const char *previous_name)
+{
+    uint8_t expected[PRESET_NAME_SIZE] = "Default Preset";
+    if (slot != 0) {
+        const char *error = query_preset_availability(session, MINI_PRESET_COUNT);
+        if (error != NULL) {
+            fprintf(stderr, "Recall preset: %s.\n", error);
+            return 1;
+        }
+        // An empty slot ACKs a recall and reports the requested slot with factory settings loaded.
+        if (session->response[HEADER_SIZE + slot] != UINT8_MAX) {
+            fprintf(stderr, "Preset U%02u is not occupied. Reload the preset list.\n", slot);
+            return PRESET_SLOT_CHANGED;
+        }
+        char label[PRESET_NAME_SIZE + 1];
+        if (read_preset_label(session, slot, label, true) != 0)
+            return 1;
+        if (previous_name && strcmp(label, previous_name) != 0) {
+            fprintf(stderr, "Preset U%02u is now named '%s'. Reload the preset list.\n", slot, label);
+            return PRESET_SLOT_CHANGED;
+        }
+        memcpy(expected, session->response + HEADER_SIZE + 2, sizeof(expected));
+    }
+
+    uint8_t body[] = { RECALL_PRESET_CMD, (uint8_t)slot };
+    if (reset_deadline_with_timeout(session, PRESET_ACK_TIMEOUT_MS) != 0)
+        return 1;
+    const char *error = discard_pending_responses(session);
+    if (error != NULL) {
+        fprintf(stderr, "Recall preset: could not drain pending USB replies (%s).\n", error);
+        return 1;
+    }
+    if (!preset_ack(session, body, sizeof(body), "Recall preset") || reset_deadline(session) != 0)
+        return 1;
+
+    for (unsigned block = 0; block < MINI_BLOCK_COUNT; block++) {
+        error = query_mini_block(session, (uint8_t)block);
+        if (error != NULL) {
+            fprintf(stderr, "Recall preset: readback of block 0x%02X failed (%s).\n", block, error);
+            return 1;
+        }
+        const uint8_t *data = session->response + HEADER_SIZE + 2;
+        if (block == 0 && memcmp(data + ACTIVE_PRESET_NAME_OFFSET, expected, sizeof(expected)) != 0) {
+            fputs("Recall preset: active name does not match the requested preset.\n", stderr);
+            return 1;
+        }
+    }
+    if (!check_active_slot(session, slot, MINI_PRESET_COUNT))
+        return 1;
+
+    error = discard_pending_responses(session);
+    if (error == NULL)
+        error = confirm_dsp_session(session, false);
+    if (error != NULL) {
+        fprintf(stderr, "Recall preset: USB session confirmation failed (%s).\n", error);
+        return 1;
+    }
+    printf("Preset %c%02u: DSP ACK received, active slot, name, and %u blocks read back.\n",
+           slot == 0 ? 'F' : 'U', slot, MINI_BLOCK_COUNT);
+    return 0;
+}
+#endif
+
 int store_preset(struct session *session, unsigned slot, const struct preset_store *store)
 {
     char saved[PRESET_NAME_SIZE + 1], active[PRESET_NAME_SIZE + 1];
-    if (read_preset_label(session, slot, saved) != 0)
+    if (read_preset_label(session, slot, saved, false) != 0)
         return 1;
     if (strcmp(saved, store->previous_name) != 0) {
         fprintf(stderr, "Preset U%02u is now named '%s'. Reload the preset list.\n", slot, saved);
@@ -151,7 +215,7 @@ int store_preset(struct session *session, unsigned slot, const struct preset_sto
         return 1;
 
     // A correlated directory reply separates the two writes' identical ACKs.
-    if (read_preset_label(session, slot, saved) != 0)
+    if (read_preset_label(session, slot, saved, false) != 0)
         return 1;
     if (strcmp(saved, store->previous_name) != 0) {
         fprintf(stderr, "Preset U%02u is now named '%s'. Read the current state and preset list again.\n", slot, saved);
@@ -180,14 +244,14 @@ int store_preset(struct session *session, unsigned slot, const struct preset_sto
         fprintf(stderr, "Preset U%02u: DSP did not report an occupied slot after saving.\n", slot);
         return 1;
     }
-    if (read_preset_label(session, slot, saved) != 0 || read_preset_label(session, 0, active) != 0)
+    if (read_preset_label(session, slot, saved, false) != 0 || read_preset_label(session, 0, active, false) != 0)
         return 1;
     if (strcmp(saved, store->name) != 0 || strcmp(active, store->name) != 0) {
         fprintf(stderr, "Preset U%02u: stored name '%s', active name '%s', expected '%s'.\n",
                 slot, saved, active, store->name);
         return 1;
     }
-    if (!check_active_slot(session, slot))
+    if (!check_active_slot(session, slot, PRESET_COUNT))
         return 1;
 
     printf("Preset U%02u stored and directory entry verified by readback.\n", slot);

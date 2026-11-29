@@ -15,6 +15,7 @@ import unittest
 from api_contract import validate_response
 from test_info import (
     ACTIVE_SLOT_REQUEST, BLOCKS, METER_REQUEST, METER_RESPONSE, PRESET_FLAGS_REQUEST, REQUESTS, RESPONSES,
+    SESSION_CONFIRM_REQUEST, preset_write_request,
     RUNNER as TCP_RUNNER, STATUS_BLOCK_INDICES,
     V0104_BLOCKS, V0104_CROSSOVER_INDICES, V0104_METER_RESPONSE, V0104_RESPONSES, block_request,
     compact_crossover_data, compact_crossover_frames, compact_v0104_handshake,
@@ -780,10 +781,105 @@ class UsbTransportTests(unittest.TestCase):
         for firmware in ("4x4MINI V0100", "4x4MINIPRO V011", "DSP408 V0104", "FIR408 V0113P"):
             with self.subTest(firmware=firmware):
                 self.cgi("/v1/active-preset-slot", 502, handshake(mini_handshake(firmware)))
-        for options in (("--recall-preset", "F00"), ("--store-preset", "U01", "Saved", "")):
-            with self.subTest(options=options):
-                status, output, _ = self.run_usb(options)
-                self.assertEqual((status, output), (2, ""))
+        status, output, _ = self.run_usb(("--store-preset", "U01", "Saved", ""))
+        self.assertEqual((status, output), (2, ""))
+
+    def test_mini_usb_recall_checks_slot_and_all_ten_blocks(self):
+        ack = bytes.fromhex("10 02 01 00 01 01 10 03 00")
+        raw_name = b"Live\0  U30    "
+        for firmware in ("4x4MINI V010", "4x4MINIPRO V010"):
+            startup = handshake(mini_handshake(firmware))
+            for slot, name in ((0, b"Default Preset"), (30, raw_name)):
+                with self.subTest(firmware=firmware, slot=slot):
+                    label = "F00" if slot == 0 else "U30"
+                    options = ("--recall-preset", label)
+                    before = []
+                    if slot:
+                        options = ("--recall-preset-if-name", label, "Live   U30")
+                        before = [
+                            (PRESET_FLAGS_REQUEST, [preset_flags_response(bytes(29) + b"\xff")]),
+                            (preset_request(29), [preset_response(29, name)]),
+                        ]
+                    blocks = self.mini_recall_blocks(name)
+                    active = with_checksum(bytes.fromhex("10 02 01 00 02 14") + bytes([slot]) + b"\x10\x03")
+                    sequence = before + [(preset_write_request(0x20, slot), [ack, ack])] + blocks + [
+                        (ACTIVE_SLOT_REQUEST, [active]), (SESSION_CONFIRM_REQUEST, [ack])]
+                    status, out, err = self.run_usb(options, startup + sequence)
+                    self.assertEqual(status, 0, err)
+                    self.assertIn(f"Preset {label}:", out)
+                    self.assertIn("10 blocks", out)
+
+    def test_mini_usb_recall_checks_identity_and_occupied_slot_before_writing(self):
+        startup = handshake(mini_handshake("4x4MINI V010"))
+        status, out, err = self.run_usb(("--recall-preset", "U31"))
+        self.assertEqual((status, out), (2, ""))
+        self.assertIn("Preset slot", err)
+        for firmware in ("4x4MINI V0100", "4x4MINIPRO V011", "DSP408 V0104", "FIR408 V0113P"):
+            with self.subTest(firmware=firmware):
+                status, out, err = self.run_usb(("--recall-preset", "F00"), handshake(mini_handshake(firmware)))
+                self.assertEqual((status, out), (1, ""))
+                self.assertIn("USB preset recall requires", err)
+        for marker in (0, 1):
+            flags = preset_flags_response(bytes([marker]) + bytes(29))
+            status, out, err = self.run_usb(("--recall-preset", "U01"),
+                                          startup + [(PRESET_FLAGS_REQUEST, [flags])])
+            self.assertEqual((status, out), (3, ""))
+            self.assertIn("not occupied", err)
+        flags = preset_flags_response(b"\xff" + bytes(29))
+        status, out, err = self.run_usb(("--recall-preset-if-name", "U01", "Earlier"),
+                                      startup + [(PRESET_FLAGS_REQUEST, [flags]),
+                                                 (preset_request(0), [preset_response(0, b"Current       ")])])
+        self.assertEqual((status, out), (3, ""))
+        self.assertIn("Current", err)
+
+    def test_mini_usb_recall_requires_matching_readback_after_a_bare_ack(self):
+        startup = handshake(mini_handshake("4x4MINIPRO V010"))
+        recall = preset_write_request(0x20, 0)
+        ack = bytes.fromhex("10 02 01 00 01 01 10 03 00")
+        named_ack = with_checksum(bytes.fromhex("10 02 01 00 02 01 05 10 03"))
+        active_factory = with_checksum(bytes.fromhex("10 02 01 00 02 14 00 10 03"))
+        active_wrong = with_checksum(bytes.fromhex("10 02 01 00 02 14 01 10 03"))
+        blocks = self.mini_recall_blocks(b"Default Preset")
+        for sequence, message in (
+            ([(recall, [named_ack])], "unexpected ACK length"),
+            ([(recall, [ack]), (block_request(0), self.mini_recall_blocks(b"Unrelated name")[0][1])],
+             "active name"),
+            ([(recall, [ack])] + blocks[:9] + [(block_request(9), [configuration_frame(9, bytes(50))])],
+             "readback of block 0x09"),
+            ([(recall, [ack])] + blocks + [(ACTIVE_SLOT_REQUEST, [active_wrong])], "expected 0"),
+            ([(recall, [ack])] + blocks + [(ACTIVE_SLOT_REQUEST, [active_factory]),
+                                          (SESSION_CONFIRM_REQUEST, [named_ack])], "session confirmation failed"),
+        ):
+            with self.subTest(message=message):
+                status, out, err = self.run_usb(("--recall-preset", "F00"), startup + sequence)
+                self.assertEqual((status, out), (1, ""))
+                self.assertIn(message, err)
+
+    @staticmethod
+    def mini_recall_blocks(name):
+        config = b"\xff\0" + name + bytes(464)
+        return [(block_request(index), [configuration_frame(index, config[index * 50:(index + 1) * 50])])
+                for index in range(10)]
+
+    def test_mini_usb_recall_needs_exclusive_device_access_before_handshake(self):
+        self.lock.touch()
+        with self.lock.open("r+b") as reader, self.lock.open("r+b") as hidraw:
+            fcntl.flock(reader, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            result = subprocess.run(
+                [*RUNNER, "--recall-preset", "F00", "--usb-device", DEVICE],
+                env=dict(os.environ, DSP408_TEST_HIDRAW_FD=str(hidraw.fileno())),
+                pass_fds=(hidraw.fileno(),), capture_output=True, text=True, timeout=2,
+            )
+        self.assertEqual((result.returncode, result.stdout), (1, ""))
+        self.assertIn("could not lock USB device", result.stderr)
+        self.assertEqual(self.lock.read_bytes(), b"")
+
+    def test_mini_usb_recall_requires_exact_wire_identity(self):
+        for corrupt in ("4x4MI\0NI V010", " 4x4MINI V010", "4x4MINIPRO V010 ", "4x4MINIPRO V010\0"):
+            with self.subTest(identity=corrupt):
+                status, output, error = self.run_usb(("--recall-preset", "F00"), handshake(mini_handshake(corrupt)))
+                self.assertEqual((status, output), (1, ""))
+                self.assertIn("USB preset recall requires", error)
 
     def test_mini_usb_reads_input_gates_and_output_compressors_with_bypass(self):
         config = bytearray(480)

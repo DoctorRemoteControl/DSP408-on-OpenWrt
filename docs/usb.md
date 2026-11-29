@@ -82,6 +82,28 @@ Use `--meters` or `--meters-json` to read all eight channel levels and
 `--clip` for the shared input CLIP state.
 See the [Mini USB reference](mini-usb-meters.md) for the readback fields.
 
+## Recall a Mini preset from the shell
+
+```sh
+./build/usb/dsp408-info --recall-preset F00 --usb-device /dev/hidraw6
+./build/usb/dsp408-info --recall-preset-if-name U30 'Setup name' --usb-device /dev/hidraw6
+```
+
+These commands support `4x4MINI V010` and `4x4MINIPRO V010` over USB.
+Use `--recall-preset` with `F00` or an occupied slot from `U01` to `U30`.
+Use `--recall-preset-if-name` to require the expected user preset name.
+Exit status 3 means the slot was empty or its name changed before recall.
+A successful recall includes a DSP ACK, readback of all ten configuration
+blocks, matching active name bytes and slot, and session confirmation.
+An error during readback leaves the final device state unverified.
+Read the current state before repeating the command. A recall loads saved
+settings and resets the test-tone source to analog.
+
+The binary reserves the USB device during a recall. Close editors and
+continuous meter views, then wait for their sessions to finish before
+running the command. The device lock is advisory and coordinates instances
+of this program. The USB HTTP API provides read access.
+
 ## Serve the USB read API
 
 Use the USB binary as a CGI with the local HID path and a lock file. The

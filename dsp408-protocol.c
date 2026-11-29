@@ -15,6 +15,7 @@
 
 #ifdef DSP408_ENABLE_USB
 #include <linux/hidraw.h>
+#include <sys/file.h>
 #include <sys/ioctl.h>
 #endif
 
@@ -24,9 +25,9 @@ static const struct {
     uint8_t command;
     const char *field;
 } handshake[] = {
-    { HANDSHAKE, "init" },
-    { DEVICE_INFO, "device" },
-    { SYSTEM_INFO, "system" },
+    [HANDSHAKE_INIT_FRAME] = { HANDSHAKE, "init" },
+    [HANDSHAKE_DEVICE_FRAME] = { DEVICE_INFO, "device" },
+    [HANDSHAKE_SYSTEM_FRAME] = { SYSTEM_INFO, "system" },
 };
 _Static_assert(sizeof(handshake) / sizeof(handshake[0]) == HANDSHAKE_FRAME_COUNT,
                "Handshake frame count must match the storage used for dumps");
@@ -130,7 +131,7 @@ bool usb_device_path(const char *device)
     return *number != '\0' && number[strspn(number, "0123456789")] == '\0';
 }
 
-int connect_usb_session(struct session *session, const char *device)
+int connect_usb_session(struct session *session, const char *device, bool exclusive)
 {
     if (!usb_device_path(device)) {
         fputs("USB device must be a /dev/hidrawN path.\n", stderr);
@@ -140,6 +141,12 @@ int connect_usb_session(struct session *session, const char *device)
     int fd = open(device, O_RDWR | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
     if (fd < 0) {
         perror(device);
+        return 1;
+    }
+    // Let readers coexist, and reserve the device for the entire recall transaction.
+    if (flock(fd, (exclusive ? LOCK_EX : LOCK_SH) | LOCK_NB) < 0) {
+        fprintf(stderr, "%s: could not lock USB device (%s).\n", device, strerror(errno));
+        close(fd);
         return 1;
     }
 
@@ -315,13 +322,15 @@ int await_dsp_session_ready(struct session *session)
 }
 
 #ifdef DSP408_ENABLE_USB
-static bool usb_read_request(const uint8_t *body, uint8_t size)
+static bool usb_request_allowed(const struct session *session, const uint8_t *body, uint8_t size)
 {
     if (size == 1)
         return body[0] == HANDSHAKE || body[0] == DEVICE_INFO || body[0] == SYSTEM_INFO || body[0] == METER_INFO ||
-               body[0] == ACTIVE_PRESET_SLOT_CMD || body[0] == PRESET_AVAILABILITY;
+               body[0] == ACTIVE_PRESET_SLOT_CMD || body[0] == PRESET_AVAILABILITY ||
+               (session->usb_mini_recall && body[0] == SESSION_CONFIRM);
     return size == 2 && ((body[0] == READ_BLOCK && body[1] < FIR_BLOCK_COUNT) ||
-                         (body[0] == PRESET_DIRECTORY && body[1] < MINI_PRESET_COUNT));
+                         (body[0] == PRESET_DIRECTORY && body[1] < MINI_PRESET_COUNT) ||
+                         (session->usb_mini_recall && body[0] == RECALL_PRESET_CMD && body[1] <= MINI_PRESET_COUNT));
 }
 #endif
 
@@ -335,7 +344,7 @@ static int send_request(struct session *session, const uint8_t *body, uint8_t si
     request[trailer + 2] = checksum(request, trailer + 2);
 #ifdef DSP408_ENABLE_USB
     if (session->usb) {
-        if (!usb_read_request(body, size)) {
+        if (!usb_request_allowed(session, body, size)) {
             errno = ENOTSUP;
             return -1;
         }
@@ -415,7 +424,7 @@ const char *exchange(struct session *session, const uint8_t *body, uint8_t size,
 
 const char *confirm_dsp_session(struct session *session, bool already_sent)
 {
-    const uint8_t command = 0x12;
+    const uint8_t command = SESSION_CONFIRM;
     const char *error = already_sent ? await_reply(session, NULL, 0, WRITE_ACK) :
                         exchange(session, &command, 1, WRITE_ACK);
     if (error == NULL && session->response[4] != 1)

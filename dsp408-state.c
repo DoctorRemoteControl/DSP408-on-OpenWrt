@@ -538,8 +538,7 @@ static void decode_active_preset_name(char *label, const uint8_t *record, bool m
     decode_name(label, record, length);
 }
 
-static int read_preset_label_for_layout(struct session *session, unsigned slot,
-                                        char label[PRESET_NAME_SIZE + 1], bool mini)
+int read_preset_label(struct session *session, unsigned slot, char label[PRESET_NAME_SIZE + 1], bool mini)
 {
     if (slot == 0) {
         uint8_t record[PRESET_NAME_SIZE];
@@ -563,11 +562,6 @@ static int read_preset_label_for_layout(struct session *session, unsigned slot,
     return 0;
 }
 
-int read_preset_label(struct session *session, unsigned slot, char label[PRESET_NAME_SIZE + 1])
-{
-    return read_preset_label_for_layout(session, slot, label, false);
-}
-
 static void write_preset_fields(FILE *out, unsigned slot, const char *label)
 {
     if (slot == 0)
@@ -586,7 +580,7 @@ int read_preset_name(struct session *session, const char *name, unsigned slot, b
         return 2;
     }
     char label[PRESET_NAME_SIZE + 1];
-    if (read_preset_label_for_layout(session, slot, label, mini_firmware_for(name) != NULL) != 0)
+    if (read_preset_label(session, slot, label, mini_firmware_for(name) != NULL) != 0)
         return 1;
     if (json) {
         printf("{\"firmware\":\"%s\",", name);
@@ -665,7 +659,7 @@ static int read_flagged_presets(struct session *session, const char *name, unsig
     }
 
     char active[PRESET_NAME_SIZE + 1];
-    if (read_preset_label_for_layout(session, 0, active, mini_firmware_for(name) != NULL) != 0)
+    if (read_preset_label(session, 0, active, mini_firmware_for(name) != NULL) != 0)
         return 1;
     write_preset_list(stdout, name, active, names, count, flags, json);
     return 0;
@@ -679,7 +673,7 @@ int read_presets(struct session *session, const char *name, bool json)
 
     char active[PRESET_NAME_SIZE + 1];
     struct dsp_preset_directory directory = {0};
-    if (read_preset_label(session, 0, active) != 0)
+    if (read_preset_label(session, 0, active, false) != 0)
         return 1;
     for (unsigned index = 0; index < PRESET_COUNT; index++) {
         const char *error = query_preset_slot(session, index, &directory);
