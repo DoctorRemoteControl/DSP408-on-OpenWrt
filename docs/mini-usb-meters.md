@@ -150,6 +150,26 @@ stored sine selector. The oscillator uses it when sine is selected.
 The JSON fields `source_raw` and `sine_selector_raw` preserve unrecognized
 words and their decoded fields become `null`. This access is read-only.
 
+## Channel status
+
+`--channel-status` and `GET /v1/channel-status` return the active preset
+name and all eight channel settings as JSON. They read the same seven
+configuration blocks as `--channels`. Each row includes the channel name,
+gain, mute and polarity. Input delay is `null`. Output delay uses 48 steps
+per millisecond.
+
+`--status` and `GET /v1/status` add one meter sample from the same
+session. The shared `input_signal` and `input_clip` fields describe the
+input bank. Individual channels have `clip: null` and
+`limiter_active: null` on these profiles. Output LIMIT display uses
+`output_dynamics.overview_indicator`.
+
+The metered status reuses the compressor ratios already present in
+the channel blocks. It reads an extra ratio block for Out2 or Out4
+only when that output's compressor bit is active. If an optional ratio
+read fails, the level sample remains available and the unconfirmed
+indicator is `null`.
+
 ## Channel link groups
 
 Use `--mini-links`, `--mini-links-json`, `GET /v1/mini-links` or `GET /v1/mini-links-json` to

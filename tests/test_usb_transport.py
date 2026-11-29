@@ -344,13 +344,82 @@ class UsbTransportTests(unittest.TestCase):
                 self.assertEqual(output, "")
                 self.assertIn("DSP block 0x06: unexpected block reply length", error)
 
-    def test_mini_usb_profiles_reject_unsupported_channel_status(self):
-        exchanges = handshake(mini_handshake("4x4MINIPRO V010"))
-        for command in ("--status", "--channel-status"):
-            with self.subTest(command=command):
-                status, output, error = self.run_usb((command,), exchanges)
-                self.assertNotEqual(status, 0, error)
-                self.assertEqual(output, "")
+    def test_mini_usb_channel_status_reads_the_eight_saved_channels_without_meters(self):
+        config = mini_status_fixture()
+        for firmware in ("4x4MINI V010", "4x4MINIPRO V010"):
+            with self.subTest(firmware=firmware):
+                exchanges = handshake(mini_handshake(firmware)) + mini_status_reads(config)
+                status, output, error = self.run_usb(("--channel-status",), exchanges)
+                self.assertEqual(status, 0, error)
+                result = json.loads(output)
+                expected = {"firmware": firmware, "preset_name": "Working", "channels": [
+                    {"id": channel, "name": name, "gain_db": gain, "muted": mute, "phase": phase, "delay_ms": delay}
+                    for channel, name, gain, mute, phase, delay in (
+                        ("InA", " A ", -60.0, True, "normal", None),
+                        ("InB", 'L "B"', -20.5, False, "inverted", None),
+                        ("InC", "00000008", -20.0, True, "inverted", None),
+                        ("InD", "", -19.9, False, "normal", None),
+                        ("Out1", " MAIN   ", 0.0, False, "inverted", 0),
+                        ("Out2", "??Sub", 0.3, True, "normal", 0.020834),
+                        ("Out3", "OUT3", 12.0, False, "inverted", 2),
+                        ("Out4", "Sub 4", -8.0, True, "normal", 680),
+                    )
+                ]}
+                self.assertEqual(result, expected)
+                self.assertEqual(self.cgi("/v1/channel-status", exchanges=exchanges), expected)
+                validate_response("get", "channel-status", 200, expected)
+                with self.assertRaises(AssertionError):
+                    validate_response("get", "channel-status", 200,
+                                      expected | {"channels": [expected["channels"][0] | {"delay_ms": 0},
+                                                               *expected["channels"][1:]]})
+
+    def test_mini_usb_status_reuses_settings_blocks_for_meters_and_ratio_gating(self):
+        config = mini_status_fixture()
+        for firmware in ("4x4MINI V010", "4x4MINIPRO V010"):
+            with self.subTest(firmware=firmware):
+                exchanges = handshake(mini_handshake(firmware)) + mini_status_reads(config)
+                metered = [*exchanges, (METER_REQUEST, [mini_meter(0x8f, 1, 0)]),
+                           *mini_status_reads(config, (4, 7))]
+                status, output, error = self.run_usb(("--status",), metered)
+                self.assertEqual(status, 0, error)
+                result = json.loads(output)
+                self.assertEqual(self.cgi("/v1/status", exchanges=metered), result)
+                validate_response("get", "status", 200, result)
+                self.assertIs(result["input_signal"], True)
+                self.assertIs(result["input_clip"], False)
+                rows = result["channels"]
+                self.assertEqual([row["level_db"] for row in rows],
+                                 [-16.94, 0.0, -30.10, -282.56, -42.14, -282.56, 25.11, 6.09])
+                self.assertTrue(all(row["clip"] is None and row["limiter_active"] is None for row in rows))
+                self.assertEqual([row["output_dynamics"]["overview_indicator"] for row in rows[4:]],
+                                 [True, False, True, True])
+                settings = self.cgi("/v1/channel-status", exchanges=exchanges)
+                self.assertEqual(result["preset_name"], settings["preset_name"])
+                self.assertEqual([{key: row[key] for key in settings["channels"][0]} for row in rows],
+                                 settings["channels"])
+
+    def test_mini_usb_status_detects_invalid_required_data_without_losing_optional_levels(self):
+        setup = handshake(mini_handshake("4x4MINI V010"))
+        config = mini_status_fixture()
+        truncated = setup + [(block_request(0), [configuration_frame(0, bytes(49))])]
+        self.cgi("/v1/channel-status", 502, exchanges=truncated)
+        reads = setup + mini_status_reads(config)
+        # A valid meter command with a truncated response is rejected before any optional settings read.
+        short_meter = (METER_REQUEST, [with_checksum(bytes.fromhex("10 02 01 00 01 40 10 03"))])
+        self.cgi("/v1/status", 502, exchanges=reads + [short_meter])
+        response = self.cgi("/v1/status", exchanges=reads + [
+            (METER_REQUEST, [mini_meter(0x06, 255, 0)]),
+            (block_request(4), [configuration_frame(4, bytes(49))]),
+        ])
+        self.assertIsNone(response["input_signal"])
+        self.assertIsNone(response["channels"][5]["output_dynamics"]["overview_indicator"])
+        self.assertIs(response["channels"][6]["output_dynamics"]["overview_indicator"], True)
+        self.assertEqual(response["channels"][5]["level_db"], -282.56)
+        validate_response("get", "status", 200, response)
+        pack_into("<H", config, 400, 401)
+        self.cgi("/v1/channel-status", 502, exchanges=setup + mini_status_reads(config))
+        bad_profile = handshake(mini_handshake("4x4MINIPRO V011"))
+        self.cgi("/v1/channel-status", 502, exchanges=bad_profile)
 
     def test_reads_crossovers_over_cli_and_http_usb_transport(self):
         blocks = v0104_crossover_blocks()
@@ -979,6 +1048,29 @@ def mini_link_reads(inputs, outputs):
         pack_into("<H", config, 184 + 74 * index, output_mask)
         pack_into("<H", config, 120 + 74 * index, 0x0f)
     blocks = (0, 1, 2, 3, 5, 6, 8)
+    return [(block_request(index), [configuration_frame(index, config[index * 50:(index + 1) * 50])])
+            for index in blocks]
+
+
+def mini_status_fixture():
+    config = bytearray(480)
+    config[2:16] = b"Working\0JUNK  "
+    names = (b" A \0TAIL", b'L "B"\0ZZ', b"00000008", bytes(8),
+             b" MAIN   ", b"\xe4\x1bSub\0xx", b"OUT3\0xxx", b"Sub 4\0xx")
+    for address, name in zip((16, 40, 64, 88, 112, 186, 260, 334), names, strict=True):
+        config[address:address + 8] = name
+    for index, (gain, phase) in enumerate(zip((0, 79, 80, 81), (0, 1, 0x100, 0), strict=True)):
+        pack_into("<2H", config, 34 + 24 * index, gain, phase)
+    for index, (gain, phase, delay) in enumerate(zip(
+            (280, 283, 400, 200), (1, 0, 1, 0), (0, 1, 96, 32640), strict=True)):
+        pack_into("<3H", config, 178 + 74 * index, gain, phase, delay)
+    for address, ratio in ((170, 7), (244, 0), (318, 15), (392, 2)):
+        config[address] = ratio
+    pack_into("<2H", config, 408, 0x0005, 0x000A)
+    return config
+
+
+def mini_status_reads(config, blocks=(0, 1, 2, 3, 5, 6, 8)):
     return [(block_request(index), [configuration_frame(index, config[index * 50:(index + 1) * 50])])
             for index in blocks]
 

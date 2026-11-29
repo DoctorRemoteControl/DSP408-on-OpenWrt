@@ -366,6 +366,10 @@ for the USB transport across supported firmware. Use `status`,
 to read settings or levels on supported firmware. `names` supports Mini
 and Mini Pro, whose matrix
 reports input assignments with `null` crosspoint gains in JSON.
+On Mini and Mini Pro V010, `channel-status` reads the eight channel
+settings without querying levels. `status` also returns one meter sample
+and shared input SIGNAL and CLIP. The channel rows have null input delay
+and unavailable individual CLIP and limiter flags.
 `mini-links` and `mini-links-json` read the raw link masks on Mini and Mini Pro V010.
 The JSON response also resolves valid masks into channel groups.
 `clip` reports the clip state for the connected firmware.

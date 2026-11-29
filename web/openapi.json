@@ -161,12 +161,15 @@
         "operationId": "getStatus",
         "tags": ["System"],
         "summary": "Read the active preset name and status of the physical channels",
-        "description": "Direct requests on DSP204/DSP206 V0104 and V0104P read physical channel settings and levels over LAN. The persistent FIR408 service uses the verified settings snapshot and shares the most recent level sample with live-meters for up to 250 ms.",
+        "description": "Direct requests on DSP204/DSP206 V0104 and V0104P read physical channel settings and levels over LAN. The persistent FIR408 service uses the verified settings snapshot and shares the most recent level sample with live-meters for up to 250 ms. Mini and Mini Pro V010 report eight channels and the shared input indicators over USB.",
         "parameters": [{"$ref": "#/components/parameters/GetHeader"}],
         "responses": {
           "200": {
             "description": "Current state or requested device data.",
-            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Status"}}}
+            "content": {"application/json": {"schema": {"oneOf": [
+              {"$ref": "#/components/schemas/Status"},
+              {"$ref": "#/components/schemas/MiniStatus"}
+            ]}}}
           },
           "400": {"$ref": "#/components/responses/BadRequest"},
           "401": {"$ref": "#/components/responses/Unauthorized"},
@@ -181,12 +184,15 @@
         "operationId": "getChannelStatus",
         "tags": ["Channels"],
         "summary": "Read the active preset name and physical channel settings without querying levels",
-        "description": "Direct requests on DSP204/DSP206 V0104 and V0104P read physical channel settings over LAN. The persistent FIR408 service returns the verified settings snapshot without querying the DSP. Returns 503 while synchronization is pending or the DSP is offline.",
+        "description": "Direct requests on DSP204/DSP206 V0104 and V0104P read physical channel settings over LAN. The persistent FIR408 service returns the verified settings snapshot without querying the DSP. Returns 503 while synchronization is pending or the DSP is offline. Mini and Mini Pro V010 read settings for eight physical channels over USB.",
         "parameters": [{"$ref": "#/components/parameters/GetHeader"}],
         "responses": {
           "200": {
             "description": "Current channel settings and active preset name.",
-            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/SettingsStatus"}}}
+            "content": {"application/json": {"schema": {"oneOf": [
+              {"$ref": "#/components/schemas/SettingsStatus"},
+              {"$ref": "#/components/schemas/MiniSettingsStatus"}
+            ]}}}
           },
           "400": {"$ref": "#/components/responses/BadRequest"},
           "401": {"$ref": "#/components/responses/Unauthorized"},
@@ -2386,6 +2392,82 @@
         "allOf": [{"$ref": "#/components/schemas/StatusChannelLayout"}],
         "additionalProperties": false
       },
+      "MiniChannelOrder": {
+        "type": "array",
+        "minItems": 8,
+        "maxItems": 8,
+        "prefixItems": [
+          {"properties": {"id": {"const": "InA"}}},
+          {"properties": {"id": {"const": "InB"}}},
+          {"properties": {"id": {"const": "InC"}}},
+          {"properties": {"id": {"const": "InD"}}},
+          {"properties": {"id": {"const": "Out1"}}},
+          {"properties": {"id": {"const": "Out2"}}},
+          {"properties": {"id": {"const": "Out3"}}},
+          {"properties": {"id": {"const": "Out4"}}}
+        ]
+      },
+      "MiniSettingsStatus": {
+        "type": "object",
+        "required": ["firmware", "preset_name", "channels"],
+        "properties": {
+          "firmware": {"type": "string", "enum": ["4x4MINI V010", "4x4MINIPRO V010"]},
+          "preset_name": {"$ref": "#/components/schemas/SettingsStatus/properties/preset_name"},
+          "channels": {
+            "$ref": "#/components/schemas/MiniChannelOrder",
+            "items": {"$ref": "#/components/schemas/MiniChannelSettings", "unevaluatedProperties": false}
+          }
+        },
+        "additionalProperties": false
+      },
+      "MiniStatus": {
+        "type": "object",
+        "required": ["firmware", "preset_name", "input_signal", "input_clip", "channels"],
+        "properties": {
+          "firmware": {"$ref": "#/components/schemas/MiniSettingsStatus/properties/firmware"},
+          "preset_name": {"$ref": "#/components/schemas/MiniSettingsStatus/properties/preset_name"},
+          "input_signal": {"$ref": "#/components/schemas/Meters/properties/input_signal"},
+          "input_clip": {"$ref": "#/components/schemas/Meters/properties/input_clip"},
+          "channels": {
+            "$ref": "#/components/schemas/MiniChannelOrder",
+            "items": {"$ref": "#/components/schemas/MiniChannelStatus"}
+          }
+        },
+        "additionalProperties": false
+      },
+      "MiniChannelSettings": {
+        "type": "object",
+        "required": ["id", "name", "gain_db", "delay_ms", "phase", "muted"],
+        "properties": {
+          "id": {"$ref": "#/components/schemas/ChannelId"},
+          "name": {"$ref": "#/components/schemas/ChannelSettings/properties/name"},
+          "gain_db": {"$ref": "#/components/schemas/ChannelSettings/properties/gain_db"},
+          "delay_ms": {"type": ["number", "null"], "minimum": 0, "maximum": 680, "description": "Output delay in milliseconds, or null for an input."},
+          "phase": {"$ref": "#/components/schemas/ChannelSettings/properties/phase"},
+          "muted": {"type": "boolean"}
+        },
+        "if": {"properties": {"id": {"pattern": "^In[A-D]$"}}},
+        "then": {"properties": {"delay_ms": {"type": "null"}}},
+        "else": {"properties": {"delay_ms": {"type": "number"}}}
+      },
+      "MiniChannelStatus": {
+        "$ref": "#/components/schemas/MiniChannelSettings",
+        "required": ["level_db", "editor_level_db", "limiter_active", "clip"],
+        "properties": {
+          "level_db": {"$ref": "#/components/schemas/MeterChannel/properties/level_db"},
+          "editor_level_db": {"$ref": "#/components/schemas/MeterChannel/properties/editor_level_db"},
+          "limiter_active": {"type": "null"},
+          "clip": {"type": "null"},
+          "output_dynamics": {
+            "$ref": "#/components/schemas/ClassicOutputDynamics",
+            "properties": {"limiter_indicator": {"type": "null"}}
+          }
+        },
+        "if": {"properties": {"id": {"pattern": "^Out"}}},
+        "then": {"required": ["output_dynamics"]},
+        "else": {"properties": {"output_dynamics": false}},
+        "unevaluatedProperties": false
+      },
       "StatusChannelLayout": {
         "description": "Channel counts and order depend on the exact firmware.",
         "oneOf": [
@@ -2493,20 +2575,7 @@
             "required": ["input_signal", "input_clip"],
             "properties": {
               "firmware": {"enum": ["4x4MINI V010", "4x4MINIPRO V010"]},
-              "channels": {
-                "minItems": 8,
-                "maxItems": 8,
-                "prefixItems": [
-                  {"properties": {"id": {"const": "InA"}}},
-                  {"properties": {"id": {"const": "InB"}}},
-                  {"properties": {"id": {"const": "InC"}}},
-                  {"properties": {"id": {"const": "InD"}}},
-                  {"properties": {"id": {"const": "Out1"}}},
-                  {"properties": {"id": {"const": "Out2"}}},
-                  {"properties": {"id": {"const": "Out3"}}},
-                  {"properties": {"id": {"const": "Out4"}}}
-                ]
-              }
+              "channels": {"$ref": "#/components/schemas/MiniChannelOrder"}
             }
           },
           {

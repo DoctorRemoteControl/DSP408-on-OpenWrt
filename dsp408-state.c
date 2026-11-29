@@ -34,6 +34,9 @@ enum {
     V0104_OUTPUT_LIMITER_THRESHOLD_OFFSET = 16, V0104_LIMITER_THRESHOLD_OFF = 220,
     METER_COMPRESSOR_MASK = 40, METER_LIMITER_MASK = 41, V0104_METER_BYTES = 42,
     MINI_COMPRESSOR_MASK = 28, MINI_INPUT_SIGNAL = 29, MINI_INPUT_CLIP = 30, MINI_METER_BYTES = 31,
+    MINI_DELAY_STEPS_PER_MS = 48, MINI_CHANNEL_COUNT = OUT_1 + MINI_OUTPUT_COUNT,
+    MINI_NAME_BLOCKS = (1u << 0) | (1u << 1) | (1u << 2) | (1u << 3) | (1u << 5) | (1u << 6),
+    MINI_CHANNEL_BLOCKS = MINI_NAME_BLOCKS | (1u << 8),
 };
 
 const char *const fir_mode_names[] = { "iir", "fir" };
@@ -214,6 +217,7 @@ static bool read_v0104_meter_dynamics(struct session *session, const struct comp
 }
 
 static bool read_mini_meter_dynamics(struct session *session, uint8_t payload[MINI_METER_BYTES],
+                                     const uint8_t *config, uint32_t blocks,
                                      struct output_dynamics dynamics[OUTPUT_COUNT])
 {
     memcpy(payload, session->response + 2, MINI_METER_BYTES);
@@ -225,12 +229,16 @@ static bool read_mini_meter_dynamics(struct session *session, uint8_t payload[MI
             unsigned address = MINI_COMPRESSOR_ADDRESS + output * MINI_OUTPUT_STRIDE;
             unsigned block = address / BLOCK_DATA_SIZE;
             unsigned offset = address % BLOCK_DATA_SIZE;
-            if (complete)
-                complete = query_mini_block(session, (uint8_t)block) == NULL;
-            if (complete)
-                indicator = session->response[HEADER_SIZE + 2 + offset] ? INDICATOR_ON : INDICATOR_OFF;
-            else
-                indicator = INDICATOR_UNKNOWN;
+            if (blocks & (UINT32_C(1) << block)) {
+                indicator = config[address] ? INDICATOR_ON : INDICATOR_OFF;
+            } else {
+                if (complete)
+                    complete = query_mini_block(session, (uint8_t)block) == NULL;
+                if (complete)
+                    indicator = session->response[HEADER_SIZE + 2 + offset] ? INDICATOR_ON : INDICATOR_OFF;
+                else
+                    indicator = INDICATOR_UNKNOWN;
+            }
         }
         dynamics[output] = (struct output_dynamics){active, indicator, INDICATOR_UNKNOWN};
     }
@@ -249,6 +257,13 @@ static const char *const indicator_text[] = {
 static const char *const indicator_json[] = {
     [INDICATOR_OFF] = "false", [INDICATOR_ON] = "true", [INDICATOR_UNKNOWN] = "null"
 };
+
+static void write_mini_input_indicators(FILE *out, const uint8_t *payload)
+{
+    fprintf(out, ",\"input_signal\":%s,\"input_clip\":%s",
+            indicator_json[mini_input_indicator(payload[MINI_INPUT_SIGNAL])],
+            indicator_json[mini_input_indicator(payload[MINI_INPUT_CLIP])]);
+}
 
 static enum meter_indicator overview_indicator(const struct output_dynamics *dynamics, enum meter_scale scale)
 {
@@ -408,7 +423,7 @@ int read_meters(struct session *session, const char *name, bool clip_only)
     } else if (scale == METER_MINI) {
         uint8_t copy[MINI_METER_BYTES];
         struct output_dynamics dynamics[OUTPUT_COUNT];
-        read_mini_meter_dynamics(session, copy, dynamics);
+        read_mini_meter_dynamics(session, copy, NULL, 0, dynamics);
         print_meters(copy, name, dynamics);
     } else {
         print_meters(payload, name, NULL);
@@ -437,18 +452,15 @@ int write_meters_json(struct session *session, const char *name, FILE *output, u
         complete = read_v0104_meter_dynamics(session, compact, copy, config, 0, dynamics);
         payload = copy;
     } else if (scale == METER_MINI) {
-        complete = read_mini_meter_dynamics(session, copy, dynamics);
+        complete = read_mini_meter_dynamics(session, copy, NULL, 0, dynamics);
         payload = copy;
     }
     if (dynamics_complete)
         *dynamics_complete = complete;
     uint8_t active_limiters = scale == METER_MINI ? 0 : payload[METER_LIMITER_MASK] & enabled_limiters;
     fprintf(output, "{\"firmware\":\"%s\"", name);
-    if (scale == METER_MINI) {
-        fprintf(output, ",\"input_signal\":%s,\"input_clip\":%s",
-                indicator_json[mini_input_indicator(payload[MINI_INPUT_SIGNAL])],
-                indicator_json[mini_input_indicator(payload[MINI_INPUT_CLIP])]);
-    }
+    if (scale == METER_MINI)
+        write_mini_input_indicators(output, payload);
     fputs(",\"channels\":[", output);
     for (unsigned channel = 0; channel < CHANNEL_COUNT; channel++) {
         if (!has_meter_slot(channel, compact, scale))
@@ -514,6 +526,18 @@ static void decode_preset_directory_name(char *label, const uint8_t *bytes, bool
     decode_name(label, text, sizeof(text));
 }
 
+static size_t fixed_name_length(const uint8_t *bytes, size_t width)
+{
+    const uint8_t *end = memchr(bytes, 0, width);
+    return end ? (size_t)(end - bytes) : width;
+}
+
+static void decode_active_preset_name(char *label, const uint8_t *record, bool mini)
+{
+    size_t length = mini ? fixed_name_length(record, PRESET_NAME_SIZE) : PRESET_NAME_SIZE;
+    decode_name(label, record, length);
+}
+
 static int read_preset_label_for_layout(struct session *session, unsigned slot,
                                         char label[PRESET_NAME_SIZE + 1], bool mini)
 {
@@ -525,9 +549,7 @@ static int read_preset_label_for_layout(struct session *session, unsigned slot,
             fprintf(stderr, "Active preset name: %s\n", error);
             return 1;
         }
-        const uint8_t *terminator = mini ? memchr(record, 0, sizeof(record)) : NULL;
-        size_t length = terminator ? (size_t)(terminator - record) : sizeof(record);
-        decode_name(label, record, length);
+        decode_active_preset_name(label, record, mini);
         return 0;
     }
 
@@ -692,19 +714,18 @@ static const char *query_name(struct session *session, unsigned channel, uint8_t
     return query_record(session, channel_name_address(channel, false, NULL), record, CHANNEL_NAME_SIZE);
 }
 
-#ifdef DSP408_ENABLE_USB
-enum { MINI_CHANNEL_COUNT = OUT_1 + MINI_OUTPUT_COUNT };
-
 static unsigned mini_name_address(unsigned channel)
 {
     return channel < OUT_1 ? 16 + MINI_INPUT_STRIDE * channel : 112 + MINI_OUTPUT_STRIDE * (channel - OUT_1);
 }
 
-static int read_mini_config_blocks(struct session *session, const uint8_t *blocks, size_t block_count,
+#ifdef DSP408_ENABLE_USB
+static int read_mini_config_blocks(struct session *session, uint32_t blocks,
                                    uint8_t config[MINI_CONFIG_SIZE])
 {
-    for (size_t i = 0; i < block_count; i++) {
-        unsigned block = blocks[i];
+    for (unsigned block = 0; block < MINI_BLOCK_COUNT; block++) {
+        if (!(blocks & (UINT32_C(1) << block)))
+            continue;
         const char *error = query_mini_block(session, (uint8_t)block);
         if (error != NULL) {
             fprintf(stderr, "DSP block 0x%02X: %s\n", block, error);
@@ -769,9 +790,8 @@ static void print_mini_link_bank(const uint8_t *config, unsigned first, bool jso
 
 int read_mini_links(struct session *session, const char *name, bool json)
 {
-    static const uint8_t blocks[] = {0, 1, 2, 3, 5, 6, 8};
     uint8_t config[MINI_CONFIG_SIZE];
-    if (read_mini_config_blocks(session, blocks, sizeof(blocks), config) != 0)
+    if (read_mini_config_blocks(session, MINI_CHANNEL_BLOCKS, config) != 0)
         return 1;
     if (json)
         printf("{\"firmware\":\"%s\",", name);
@@ -785,22 +805,29 @@ int read_mini_links(struct session *session, const char *name, bool json)
         puts("}");
     return 0;
 }
+#endif
 
+static void decode_mini_channel_name(char *label, const uint8_t *bytes)
+{
+    // The editor stops at NUL, keeps spaces and uses its Windows ANSI code page.
+    size_t length = fixed_name_length(bytes, CHANNEL_NAME_SIZE);
+    for (size_t index = 0; index < length; index++)
+        label[index] = printable_ascii(bytes[index]) ? (char)bytes[index] : '?';
+    label[length] = '\0';
+}
+
+#ifdef DSP408_ENABLE_USB
 static int read_mini_names(struct session *session, const char *name)
 {
-    static const uint8_t blocks[] = {0, 1, 2, 3, 5, 6};
     uint8_t config[MINI_CONFIG_SIZE];
-    if (read_mini_config_blocks(session, blocks, sizeof(blocks), config) != 0)
+    if (read_mini_config_blocks(session, MINI_NAME_BLOCKS, config) != 0)
         return 1;
 
     printf("DSP: %s\n", name);
     for (unsigned channel = 0; channel < MINI_CHANNEL_COUNT; channel++) {
-        const uint8_t *label = config + mini_name_address(channel);
-        printf("%s Name ", channels[channel]);
-        // The editor stops at NUL, keeps spaces and uses its Windows ANSI code page.
-        for (unsigned i = 0; i < CHANNEL_NAME_SIZE && label[i] != 0; i++)
-            putchar(printable_ascii(label[i]) ? label[i] : '?');
-        putchar('\n');
+        char label[CHANNEL_NAME_SIZE + 1];
+        decode_mini_channel_name(label, config + mini_name_address(channel));
+        printf("%s Name %s\n", channels[channel], label);
     }
     return 0;
 }
@@ -854,11 +881,11 @@ static double delay_ms(unsigned raw)
     return (double)raw / DELAY_STEPS_PER_MS;
 }
 
-static void write_delay_json(FILE *out, unsigned raw)
+static void write_delay_json(FILE *out, unsigned raw, unsigned steps_per_ms)
 {
     // Round up to a millionth of a millisecond so truncating this value recovers the raw step.
-    unsigned fraction = ((raw % DELAY_STEPS_PER_MS) * 1000000u + DELAY_STEPS_PER_MS - 1) / DELAY_STEPS_PER_MS;
-    fprintf(out, "%u.%06u", raw / DELAY_STEPS_PER_MS, fraction);
+    unsigned fraction = ((raw % steps_per_ms) * 1000000u + steps_per_ms - 1) / steps_per_ms;
+    fprintf(out, "%u.%06u", raw / steps_per_ms, fraction);
 }
 
 static const char *phase_state(unsigned raw)
@@ -1029,18 +1056,16 @@ static bool decode_configuration(const uint8_t *config, struct channel_state sta
 }
 
 #ifdef DSP408_ENABLE_USB
-static int read_mini_channels(struct session *session, const char *name)
+static int read_mini_channel_configuration(struct session *session, uint8_t config[MINI_CONFIG_SIZE],
+                                           struct channel_state state[MINI_CHANNEL_COUNT])
 {
     enum {
         INPUT_GAIN_ADDRESS = 34, OUTPUT_GAIN_ADDRESS = 178,
-        INPUT_MUTE_ADDRESS = 408, OUTPUT_MUTE_ADDRESS = 410, OUTPUT_DELAY_STEPS_PER_MS = 48
+        INPUT_MUTE_ADDRESS = 408, OUTPUT_MUTE_ADDRESS = 410
     };
-    static const uint8_t blocks[] = {0, 1, 2, 3, 5, 6, 8};
-    uint8_t config[MINI_CONFIG_SIZE];
-    if (read_mini_config_blocks(session, blocks, sizeof(blocks), config) != 0)
+    if (read_mini_config_blocks(session, MINI_CHANNEL_BLOCKS, config) != 0)
         return 1;
 
-    struct channel_state state[MINI_CHANNEL_COUNT];
     for (unsigned channel = 0; channel < MINI_CHANNEL_COUNT; channel++) {
         bool input = channel < OUT_1;
         unsigned index = input ? channel : channel - OUT_1;
@@ -1053,17 +1078,25 @@ static int read_mini_channels(struct session *session, const char *name)
             .muted = (mask & (1u << index)) != 0
         };
         if (!check_raw(channel, SET_GAIN, state[channel].gain, GAIN_RAW_MAX) ||
-            !check_raw(channel, SET_DELAY, state[channel].delay, DELAY_MS_MAX * OUTPUT_DELAY_STEPS_PER_MS))
+            !check_raw(channel, SET_DELAY, state[channel].delay, DELAY_MS_MAX * MINI_DELAY_STEPS_PER_MS))
             return 1;
     }
+    return 0;
+}
 
+static int read_mini_channels(struct session *session, const char *name)
+{
+    uint8_t config[MINI_CONFIG_SIZE];
+    struct channel_state state[MINI_CHANNEL_COUNT];
+    if (read_mini_channel_configuration(session, config, state) != 0)
+        return 1;
     printf("DSP: %s\n", name);
     for (unsigned channel = 0; channel < MINI_CHANNEL_COUNT; channel++) {
         printf("%-4s Gain %6.1f dB  Delay ", channels[channel], gain_db(state[channel].gain));
         if (channel < OUT_1)
             fputs("n/a", stdout);
         else
-            printf("%.3f ms", (double)state[channel].delay / OUTPUT_DELAY_STEPS_PER_MS);
+            printf("%.3f ms", (double)state[channel].delay / MINI_DELAY_STEPS_PER_MS);
         printf("  Phase %s  Mute %s\n", phase_state(state[channel].phase), mute_state(state[channel].muted));
     }
     return 0;
@@ -1108,29 +1141,40 @@ static void write_status_json(FILE *out, const char *name, const uint8_t *config
                               uint8_t enabled_limiters, const struct output_dynamics *dynamics)
 {
     enum meter_scale scale = meter_scale_for(name);
+    bool mini = scale == METER_MINI;
     bool v0104 = scale == METER_V0104;
     const struct compact_dsp_profile *compact = compact_dsp_profile_for(name);
     char preset[PRESET_NAME_SIZE + 1];
-    decode_name(preset, config + ACTIVE_PRESET_NAME_OFFSET, PRESET_NAME_SIZE);
+    decode_active_preset_name(preset, config + ACTIVE_PRESET_NAME_OFFSET, mini);
     fputs("{\"firmware\":", out);
     write_json_string(out, name);
     fputs(",\"preset_name\":", out);
     write_json_string(out, preset);
+    if (meters && mini)
+        write_mini_input_indicators(out, meters);
     fputs(",\"channels\":[", out);
-    for (unsigned index = 0; index < status_channel_count(compact); index++) {
+    unsigned count = mini ? MINI_CHANNEL_COUNT : status_channel_count(compact);
+    uint8_t active_limiters = meters && !mini ? meters[METER_LIMITER_MASK] & enabled_limiters : 0;
+    for (unsigned index = 0; index < count; index++) {
         unsigned channel = status_channel(index, compact);
         char label[CHANNEL_NAME_SIZE + 1];
-        decode_name(label, config + channel_name_address(channel, v0104, compact), CHANNEL_NAME_SIZE);
+        if (mini)
+            decode_mini_channel_name(label, config + mini_name_address(channel));
+        else
+            decode_name(label, config + channel_name_address(channel, v0104, compact), CHANNEL_NAME_SIZE);
         const char *muted = state[channel].muted ? "true" : "false";
         fprintf(out, "%s{\"id\":", channel == 0 ? "" : ",");
         write_json_string(out, channels[channel]);
         fputs(",\"name\":", out);
         write_json_string(out, label);
         fprintf(out, ",\"gain_db\":%.1f,\"delay_ms\":", gain_db(state[channel].gain));
-        write_delay_json(out, state[channel].delay);
+        if (mini && channel < OUT_1)
+            fputs("null", out);
+        else
+            write_delay_json(out, state[channel].delay, mini ? MINI_DELAY_STEPS_PER_MS : DELAY_STEPS_PER_MS);
         fprintf(out, ",\"phase\":\"%s\",\"muted\":%s", phase_state(state[channel].phase), muted);
         if (meters != NULL)
-            write_meter_fields(out, meters, channel, scale, meters[METER_LIMITER_MASK] & enabled_limiters, dynamics);
+            write_meter_fields(out, meters, channel, scale, active_limiters, dynamics);
         fputc('}', out);
     }
     fputs("]}", out);
@@ -1186,10 +1230,21 @@ int read_status(struct session *session, const char *name, bool include_meters)
     struct channel_state state[CHANNEL_COUNT];
     const struct compact_dsp_profile *compact = compact_dsp_profile_for(name);
     bool v0104 = compact || strcasecmp(name, dsp408_v0104_firmware) == 0;
-    uint32_t blocks = status_blocks(v0104, true, compact);
-    if (read_status_blocks(session, blocks, config, v0104, compact) != 0 ||
-        !decode_configuration(config, state, v0104, compact))
-        return 1;
+    bool mini = false;
+    uint32_t blocks = MINI_CHANNEL_BLOCKS;
+#ifdef DSP408_ENABLE_USB
+    mini = session->usb && mini_firmware_for(name) != NULL;
+    if (mini) {
+        if (read_mini_channel_configuration(session, config, state) != 0)
+            return 1;
+    } else
+#endif
+    {
+        blocks = status_blocks(v0104, true, compact);
+        if (read_status_blocks(session, blocks, config, v0104, compact) != 0 ||
+            !decode_configuration(config, state, v0104, compact))
+            return 1;
+    }
 
     const uint8_t *meters = NULL;
     uint8_t copy[V0104_METER_BYTES];
@@ -1204,10 +1259,13 @@ int read_status(struct session *session, const char *name, bool include_meters)
         if (v0104) {
             read_v0104_meter_dynamics(session, compact, copy, config, blocks, dynamics);
             meters = copy;
+        } else if (mini) {
+            read_mini_meter_dynamics(session, copy, config, blocks, dynamics);
+            meters = copy;
         }
     }
 
-    write_status_json(stdout, name, config, state, meters, UINT8_MAX, v0104 ? dynamics : NULL);
+    write_status_json(stdout, name, config, state, meters, UINT8_MAX, v0104 || mini ? dynamics : NULL);
     putchar('\n');
     if (fflush(stdout) == EOF || ferror(stdout)) {
         fputs("DSP status: Failed to write JSON output\n", stderr);
@@ -1269,9 +1327,9 @@ static void print_matrix_row_json(unsigned channel, unsigned route, const unsign
 #ifdef DSP408_ENABLE_USB
 static int read_mini_matrix(struct session *session, const char *name, bool json)
 {
-    static const uint8_t blocks[] = {2, 3, 5, 6};
+    enum { MATRIX_BLOCKS = (1u << 2) | (1u << 3) | (1u << 5) | (1u << 6) };
     uint8_t config[MINI_CONFIG_SIZE];
-    if (read_mini_config_blocks(session, blocks, sizeof(blocks), config) != 0)
+    if (read_mini_config_blocks(session, MATRIX_BLOCKS, config) != 0)
         return 1;
 
     printf(json ? "{\"firmware\":\"%s\",\"outputs\":[" : "DSP: %s\n", name);
@@ -1436,7 +1494,7 @@ static void print_setting_readback(enum mode mode, unsigned channel, unsigned va
         fputs(value ? "true" : "false", stdout);
     } else if (mode == SET_DELAY) {
         start_write_readback(channel, "delay_ms");
-        write_delay_json(stdout, value);
+        write_delay_json(stdout, value, DELAY_STEPS_PER_MS);
     } else if (mode == SET_PHASE) {
         start_write_readback(channel, "phase");
         print_json_string(phase_state(value));

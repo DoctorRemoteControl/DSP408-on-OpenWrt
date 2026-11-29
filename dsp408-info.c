@@ -178,6 +178,7 @@ static int run(struct session *session, const struct dsp_loan *loan, enum mode m
         return 1;
     }
     if (mini && (meter_read || mode == DUMP || mode == CHANNELS || mode == NAMES ||
+                 mode == STATUS || mode == CHANNEL_STATUS ||
                  mode == MATRIX || mode == CROSSOVERS || mode == PEQ || mode == GATES || mode == OUTPUT_COMPRESSORS)) {
         if (reset_deadline(session) != 0)
             return 1;
@@ -185,6 +186,8 @@ static int run(struct session *session, const struct dsp_loan *loan, enum mode m
             return dump_configuration(session, handshake_frames, mini);
         if (mode == CHANNELS)
             return read_channels(session, mini);
+        if (mode == STATUS || mode == CHANNEL_STATUS)
+            return read_status(session, mini, mode == STATUS);
         if (mode == NAMES)
             return read_names(session, mini);
         if (mode == MATRIX)
