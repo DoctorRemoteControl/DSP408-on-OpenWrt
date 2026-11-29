@@ -6,6 +6,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title data-i18n>Wi-Fi settings · Archer C50</title>
   <link rel="stylesheet" href="./wlan.css">
+  <link rel="stylesheet" href="../control-icons.css">
   <script type="module" src="./wlan.js"></script>
 </head>
 <body>
@@ -25,11 +26,11 @@
       <h2 id="current" data-i18n>Current connection</h2>
       <p id="status" role="status" data-i18n>Waiting for connection status.</p>
       <a id="login" data-i18n hidden>Sign in over HTTPS</a>
-      <button id="refresh" type="button" data-i18n disabled>Refresh status</button>
+      <button id="refresh" class="icon-only" data-icon="refresh" title="Refresh status" data-i18n-title type="button" data-i18n disabled>Refresh status</button>
     </section>
     <section aria-labelledby="selection">
       <h2 id="selection" data-i18n>Select a network</h2>
-      <button class="primary" id="scan" type="button" data-i18n disabled>Scan for networks</button>
+      <button class="primary" id="scan" data-icon="wifi" type="button" data-i18n disabled>Scan for networks</button>
       <p id="notice" role="status"></p>
       <form id="join" method="post">
         <fieldset id="networks" aria-label="Available Wi-Fi networks" data-i18n-aria hidden></fieldset>

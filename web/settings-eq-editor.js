@@ -54,9 +54,13 @@ export function openEqEditor(device, { channel, count, specs, readBands, onStatu
   title.id = "eq-editor-title";
   dialog.setAttribute("aria-labelledby", title.id);
   const close = button(t("Close"));
-  close.setAttribute("aria-label", t("Close EQ editor"));
+  close.className = "icon-only";
+  close.dataset.icon = "close";
+  close.title = t("Close EQ editor");
+  close.setAttribute("aria-label", close.title);
   close.autofocus = true;
   const fullscreen = button(t("Full screen"));
+  fullscreen.className = "icon-only";
   header.append(title, fullscreen, close);
   dialog.append(header);
 

@@ -6,6 +6,7 @@
   <meta name="theme-color" content="#07110a">
   <title data-i18n>DSP408 · Control Panel</title>
   <link rel="stylesheet" href="./style.css">
+  <link rel="stylesheet" href="./control-icons.css">
   <script type="module" src="./app.js"></script>
 </head>
 <body>
@@ -33,11 +34,11 @@
   <main class="shell">
     <noscript><p lang="en">Enable JavaScript to connect to the DSP.</p><p lang="de">Für die Verbindung zum DSP bitte JavaScript aktivieren.</p></noscript>
     <nav class="view-nav" data-i18n-aria aria-label="Control panel views">
-      <button id="nav-overview" type="button" data-view="overview" aria-controls="view-overview" aria-current="page" data-i18n>Overview</button>
-      <button id="nav-channel" type="button" data-view="channel" aria-controls="view-channel" data-i18n>Channel</button>
-      <button id="nav-routing" type="button" data-view="routing" aria-controls="view-routing" data-i18n>Routing</button>
-      <button id="nav-crossover" type="button" data-view="crossover" aria-controls="view-crossover" data-i18n>Crossovers</button>
-      <button id="nav-diagnostics" type="button" data-view="diagnostics" aria-controls="view-diagnostics" data-i18n>Diagnostics</button>
+      <button id="nav-overview" data-icon="meters" type="button" data-view="overview" aria-controls="view-overview" aria-current="page" data-i18n>Overview</button>
+      <button id="nav-channel" data-icon="channel" type="button" data-view="channel" aria-controls="view-channel" data-i18n>Channel</button>
+      <button id="nav-routing" data-icon="routing" type="button" data-view="routing" aria-controls="view-routing" data-i18n>Routing</button>
+      <button id="nav-crossover" data-icon="crossover" type="button" data-view="crossover" aria-controls="view-crossover" data-i18n>Crossovers</button>
+      <button id="nav-diagnostics" data-icon="diagnostics" type="button" data-view="diagnostics" aria-controls="view-diagnostics" data-i18n>Diagnostics</button>
       <div id="level-leds" class="level-leds" role="group" data-i18n-aria aria-label="Channel level indicators"></div>
     </nav>
 
@@ -61,12 +62,12 @@
           </dl>
           <p id="live-meter-status" class="live-meter-status" data-state="idle" role="status" hidden></p>
         </div>
-        <button id="open-soundcheck" type="button" aria-haspopup="dialog" aria-controls="soundcheck" data-i18n>Soundcheck meters</button>
+        <button id="open-soundcheck" data-icon="meters" type="button" aria-haspopup="dialog" aria-controls="soundcheck" data-i18n>Soundcheck meters</button>
       </div>
       <dialog id="soundcheck" class="workspace-dialog soundcheck" aria-labelledby="soundcheck-title">
         <header>
           <h2 id="soundcheck-title" data-i18n>Soundcheck meters</h2>
-          <div class="soundcheck-actions"><button id="close-soundcheck" type="button" autofocus data-i18n>Close</button></div>
+          <div class="soundcheck-actions"><button id="close-soundcheck" class="icon-only" data-icon="close" title="Close" data-i18n-title type="button" autofocus data-i18n>Close</button></div>
         </header>
         <div class="soundcheck-banks">
           <section aria-labelledby="soundcheck-input-title">
@@ -104,21 +105,21 @@
     <div id="view-routing" class="view" role="region" aria-labelledby="routing-view-title" hidden>
       <header class="routing-heading">
         <h2 id="routing-view-title" data-i18n>Routing matrix</h2>
-        <button type="button" id="open-routing-workspace" data-i18n-aria aria-label="Full screen routing"
+        <button type="button" id="open-routing-workspace" class="icon-only" data-icon="expand" title="Full screen routing" data-i18n-title data-i18n-aria aria-label="Full screen routing"
           aria-haspopup="dialog" aria-controls="routing-workspace" disabled data-i18n>Full screen</button>
       </header>
       <div id="routing-controls"></div>
       <dialog id="routing-workspace" class="workspace-dialog routing-workspace" aria-labelledby="routing-workspace-title">
         <header>
           <h2 id="routing-workspace-title" data-i18n>Routing matrix</h2>
-          <button type="button" data-i18n-aria aria-label="Close routing workspace" autofocus data-i18n>Close</button>
+          <button type="button" class="icon-only" data-icon="close" title="Close routing workspace" data-i18n-title data-i18n-aria aria-label="Close routing workspace" autofocus data-i18n>Close</button>
         </header>
       </dialog>
     </div>
     <div id="view-crossover" class="view" role="region" aria-labelledby="crossover-title" hidden>
       <header class="routing-heading">
         <h2 id="crossover-title" data-i18n>Output crossovers</h2>
-        <button type="button" id="open-crossover-workspace" data-i18n-aria aria-label="Full screen crossovers"
+        <button type="button" id="open-crossover-workspace" class="icon-only" data-icon="expand" title="Full screen crossovers" data-i18n-title data-i18n-aria aria-label="Full screen crossovers"
           aria-haspopup="dialog" aria-controls="crossover-workspace" disabled data-i18n>Full screen</button>
       </header>
       <div id="crossover-controls"></div>
@@ -126,14 +127,14 @@
         <header>
           <h2 id="crossover-workspace-title" data-i18n>Crossovers</h2>
           <div class="crossover-workspace-actions">
-            <button type="button" data-i18n-aria aria-label="Close crossover workspace" autofocus data-i18n>Close</button>
+            <button type="button" class="icon-only" data-icon="close" title="Close crossover workspace" data-i18n-title data-i18n-aria aria-label="Close crossover workspace" autofocus data-i18n>Close</button>
           </div>
         </header>
       </dialog>
     </div>
     <div id="view-diagnostics" class="view" role="region" aria-labelledby="diagnostic-view-title" hidden>
       <h2 id="diagnostic-view-title" data-i18n>Device diagnostics</h2>
-      <p class="diagnostic-links"><a id="router-wlan" hidden data-i18n>Router Wi-Fi settings</a>
+      <p class="diagnostic-links"><a id="router-wlan" data-icon="wifi" hidden data-i18n>Router Wi-Fi settings</a>
         <a href="./openapi.json" download data-i18n>Download the OpenAPI specification</a></p>
       <div id="diagnostic-controls"></div>
     </div>

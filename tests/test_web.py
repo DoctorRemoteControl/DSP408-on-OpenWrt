@@ -1338,6 +1338,7 @@ printf '{"operation":"%s"}\n' "$PATH_INFO"
             self.addCleanup(executable.unlink, missing_ok=True)
             executable.write_bytes(bundle.extractfile("dsp408-info").read())
             executable.chmod(0o700)
+            self.assertIn("www/control-icons.css", bundle.getnames())
             self.assertIn("www/test-tone.js", bundle.getnames())
             self.assertIn("www/settings-fields.js", bundle.getnames())
 

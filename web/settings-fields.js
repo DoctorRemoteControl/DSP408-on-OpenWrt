@@ -115,6 +115,9 @@ export function channelLabel(channels, id) {
 
 export function reloadButton(parent, onReload) {
   const actions = element("div", "settings-actions");
-  appendButton(actions, t("Refresh values"), onReload);
+  const refresh = appendButton(actions, t("Refresh values"), onReload);
+  refresh.className = "icon-only";
+  refresh.dataset.icon = "refresh";
+  refresh.title = refresh.textContent;
   parent.append(actions);
 }

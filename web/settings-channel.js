@@ -234,6 +234,7 @@ export function createChannelView(device, settings, forms, channelSelect, channe
       return { bands: data.bands, settingsVersion: data.settings_version };
     };
     const open = button(t("Open EQ editor"));
+    open.dataset.icon = "eq";
     open.addEventListener("click", () => {
       openEqEditor(device, {
         channel, count, specs: filterFields, readBands, onStatusUpdate,

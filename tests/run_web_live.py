@@ -22,7 +22,7 @@ LIVE_DIR = re.compile(r"/tmp/dsp408-(?:live|web)\.[A-Za-z0-9]{8}")
 METER_SAMPLE = "initial-meters.json"
 STATUS_SAMPLE = "initial-status.json"
 LIVE_ASSETS = ("live.js", "i18n.js", "messages-console.js", "messages-settings.js", "messages-wlan.js",
-               "level-leds.js", "meter-indicators.js", "test-tone.js", "settings-fields.js", "style.css", METER_SAMPLE)
+               "level-leds.js", "meter-indicators.js", "test-tone.js", "settings-fields.js", "style.css", "control-icons.css", METER_SAMPLE)
 CONSOLE_ASSETS = (*WEB_ASSETS, STATUS_SAMPLE)
 CONSOLE_MARKER = b'data-live-console="true"'
 STATUS_CHANNELS = ("InA", "InB", "InC", "InD", "Out1", "Out2", "Out3", "Out4",

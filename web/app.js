@@ -1041,6 +1041,7 @@ syncSettings = mountSettings({
   get capabilities() { return capabilities; },
   get channels() { return currentChannels; },
   get cachedReady() { return liveMetering && statusValid; },
+  get cachedError() { return connection.dataset.state === "error" ? connection.textContent : ""; },
   get cachedRecordedAt() { return cachedRecordedAt; },
   get cachedSettingsVersion() { return cachedSettingsVersion; },
   get firmware() { return deviceFirmware; },

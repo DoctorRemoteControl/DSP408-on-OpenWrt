@@ -317,11 +317,20 @@ export function createSettingForms(device, { onStatusUpdate, sameView, settingSu
     const result = status(parent);
     parent.append(content);
     if (fromCache) {
+      let showingCacheStatus = false;
       const sync = () => {
         if (!parent.isConnected || loading || Date.now() < retryAfter) return;
         if (!device.cachedReady) {
-          if (loadedAt === undefined) feedback(result, "pending", t("Waiting for channel settings…"));
+          const error = device.cachedError;
+          if (error || loadedAt === undefined || showingCacheStatus) {
+            feedback(result, error ? "error" : "pending", error || t("Waiting for channel settings…"));
+            showingCacheStatus = true;
+          }
           return;
+        }
+        if (showingCacheStatus) {
+          feedback(result, "", "");
+          showingCacheStatus = false;
         }
         if (loadedAt !== device.cachedRecordedAt && canRefresh(document.activeElement)) read();
       };

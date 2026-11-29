@@ -29,7 +29,8 @@ API_PATH = "/cgi-bin/dsp/v1"
 
 def web_assets(project=PROJECT):
     modules = sorted(path.name for path in (project / "web").glob("*.js") if path.name != "live.js")
-    return ("style.css", "openapi.json", *modules)
+    styles = sorted(path.name for path in (project / "web").glob("*.css"))
+    return (*styles, "openapi.json", *modules)
 
 
 WEB_ASSETS = web_assets()

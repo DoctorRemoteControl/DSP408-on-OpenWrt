@@ -381,3 +381,31 @@ test("standalone live meters read both crossover banks for DSP408 V0104", async 
       `${cutoff.format(2000)} Hz · ${translate("Bypass")}`]);
   }
 });
+
+test("an offline settings workspace explains the wait and recovers with the same snapshot", async (ctx) => {
+  const panel = setupDocument(ctx);
+  let sync;
+  const device = {
+    cachedReady: false, cachedError: translate("DSP offline"), cachedRecordedAt: "recording",
+    queueTask: (task) => task(),
+  };
+  const forms = createSettingForms(device, { onStatusUpdate: (listener) => { sync = listener; }, sameView: () => true });
+  let reads = 0;
+  forms.manualRead(panel, "", 1, () => { reads++; }, true);
+  await new Promise(setImmediate);
+  const result = panel.querySelector(".control-feedback");
+  assert.equal(result.textContent, device.cachedError);
+  assert.equal(reads, 0);
+  device.cachedReady = true;
+  sync();
+  await new Promise(setImmediate);
+  assert.equal(result.textContent, "");
+  assert.equal(reads, 1);
+  device.cachedReady = false;
+  sync();
+  assert.equal(result.textContent, device.cachedError);
+  device.cachedReady = true;
+  sync();
+  assert.equal(result.textContent, "");
+  assert.equal(reads, 1);
+});

@@ -22,8 +22,10 @@ export function showWorkspaceDialog(dialog, { fullscreen = false, toggle } = {})
     if (!pending && !doc.fullscreenElement && fullscreenOwner === signal) fullscreenOwner = undefined;
     if (!toggle) return;
     toggle.disabled = pending || unavailable;
+    toggle.dataset.icon = doc.fullscreenElement ? "collapse" : "expand";
     toggle.textContent = unavailable ? t("Full screen unavailable") :
       doc.fullscreenElement ? t("Exit full screen") : t("Full screen");
+    toggle.title = toggle.textContent;
   }
 
   function release() {

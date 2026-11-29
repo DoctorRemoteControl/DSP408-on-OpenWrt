@@ -65,7 +65,7 @@ test("a rejected request gives the workspace no ownership over later fullscreen 
 
 test("a queued close event from before reopening keeps the current controls active", async () => {
   const { document, dialog } = workspace();
-  const toggle = new EventTarget();
+  const toggle = Object.assign(new EventTarget(), { dataset: {} });
   document.documentElement.requestFullscreen = async () => {
     document.fullscreenElement = document.documentElement;
     document.dispatchEvent(new Event("fullscreenchange"));
@@ -79,4 +79,19 @@ test("a queued close event from before reopening keeps the current controls acti
   assert.equal(document.fullscreenElement, document.documentElement);
   dialog.close();
   assert.equal(document.fullscreenElement, null);
+});
+
+test("the full screen symbol and accessible caption follow the browser state", () => {
+  const { document, dialog } = workspace();
+  document.documentElement.requestFullscreen = async () => {};
+  const toggle = Object.assign(new EventTarget(), { dataset: {} });
+  showWorkspaceDialog(dialog, { toggle });
+  assert.equal(toggle.dataset.icon, "expand");
+  assert.equal(toggle.title, "Full screen");
+  document.fullscreenElement = document.documentElement;
+  document.dispatchEvent(new Event("fullscreenchange"));
+  assert.equal(toggle.dataset.icon, "collapse");
+  assert.equal(toggle.title, "Exit full screen");
+  assert.equal(toggle.textContent, toggle.title);
+  dialog.close();
 });
