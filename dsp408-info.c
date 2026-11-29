@@ -126,6 +126,8 @@ static int run(struct session *session, const struct dsp_loan *loan, enum mode m
         compact_read = false;
 #endif
     bool compact_lan = compact && direct_lan;
+    bool v0104_crossover_write = mode == SET_CROSSOVER && direct_lan && !loan && !session->cached_config &&
+                                  strcmp(name, dsp408_v0104_firmware) == 0;
     if (mode == TEST_TONE || mode == SET_TEST_TONE_SOURCE || mode == SET_TEST_TONE_SINE) {
         bool v0104 = strcmp(name, dsp408_v0104_firmware) == 0;
         bool mini_read = mode == TEST_TONE && !direct_lan && mini_firmware_for(name) != NULL;
@@ -207,7 +209,7 @@ static int run(struct session *session, const struct dsp_loan *loan, enum mode m
         bool supports_v0104 = channel_read || preset_read || mode == DUMP || mode == METERS_JSON ||
                               mode == MATRIX || mode == CROSSOVERS || mode == CLIP;
         if (identity_match != 0 && !(v0104 && supports_v0104) &&
-            !compact_read && !compact_crossover_write && !supports_compact_lan &&
+            !compact_read && !compact_crossover_write && !v0104_crossover_write && !supports_compact_lan &&
             !v0104p_read && !v0115p_meter_read) {
             const char *operation = "Channel state reads and writes";
             if (mode == DUMP)
@@ -314,11 +316,11 @@ static int run(struct session *session, const struct dsp_loan *loan, enum mode m
         if (mode == SET_CROSSOVER) {
             if (compact_crossover_write)
                 return write_compact_crossover(session, compact, channel, input, crossover, json);
-            if (!setting_supports_channel(mode, channel)) {
+            if (!v0104_crossover_write && !setting_supports_channel(mode, channel)) {
                 fputs("Crossover writes on this firmware require an output channel.\n", stderr);
                 return 2;
             }
-            return write_crossover(session, channel, input, crossover, json);
+            return write_crossover(session, channel, input, crossover, v0104_crossover_write, json);
         }
         if (mode == SET_NAME)
             return write_name(session, channel, channel_name, json);
@@ -716,7 +718,7 @@ int run_dsp_command(int argc, char **argv, const struct dsp_loan *loan, struct d
                         "        %s (--set-test-tone-sine | --set-test-tone-sine-json) <0..30> <IPv4-address> [Port]\n"
                         "        %s --set-peq <Channel> <Band> <Frequency_Hz> <Q> <Gain_dB> <Type> "
                         "<on|off> <IPv4-address> [Port]\n"
-                        "        %s --set-crossover <InA|InB|Out1..Out8> <hp|lp> <Frequency_Hz> <Mode> <IPv4-address> [Port]\n"
+                        "        %s --set-crossover <InA..InD|Out1..Out8> <hp|lp> <Frequency_Hz> <Mode> <IPv4-address> [Port]\n"
                         "        %s --set-name <Channel> <Name> <IPv4-address> [Port]\n"
                         "        %s --set-fir-generator <Out1|Out2|Out8> <bypass|lowpass|highpass|bandpass> "
                         "<Window> <HP_Hz> <LP_Hz> <Taps> <IPv4-address> [Port]\n"

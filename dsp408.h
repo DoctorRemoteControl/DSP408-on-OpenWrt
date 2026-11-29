@@ -285,7 +285,8 @@ const char *query_fir_record(struct session *session, unsigned output, uint8_t r
 int write_peq(struct session *session, unsigned channel, unsigned band, const struct peq_band *target);
 int write_compact_peq(struct session *session, const struct compact_dsp_profile *compact,
                       unsigned channel, unsigned band, const struct peq_band *target);
-int write_crossover(struct session *session, unsigned channel, unsigned pass, const struct crossover *target, bool json);
+int write_crossover(struct session *session, unsigned channel, unsigned pass, const struct crossover *target,
+                    bool classic_v0104, bool json);
 int write_compact_crossover(struct session *session, const struct compact_dsp_profile *compact,
                             unsigned channel, unsigned pass, const struct crossover *target, bool json);
 int write_fir_generator(struct session *session, unsigned channel, const uint8_t target[FIR_RECORD_SIZE]);

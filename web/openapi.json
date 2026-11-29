@@ -1567,7 +1567,7 @@
         "operationId": "setCrossover",
         "tags": ["Filters and dynamics"],
         "summary": "Set an IIR high-pass or low-pass filter",
-        "description": "FIR408 V0113P supports output writes and cached version checks. Direct LAN requests on DSP204 and DSP206 V0104/V0104P support independent physical inputs and outputs. Set readback to 1 to receive both verified filters.",
+        "description": "FIR408 V0113P supports output writes and cached version checks. Direct LAN requests on DSP204 and DSP206 V0104/V0104P or DSP408 V0104 support independent physical inputs and outputs. These writes verify both filters and the channel link bank. Set readback to 1 to receive both verified filters.",
         "servers": [{"url": "https://192.0.2.1:8443", "description": "OpenWrt LAN (sign in as dsp)"}],
         "security": [{"BasicAuth": []}],
         "parameters": [{"$ref": "#/components/parameters/PostHeader"}, {"$ref": "#/components/parameters/Origin"}],
@@ -1582,7 +1582,7 @@
                   "settings_version": {"$ref": "#/components/schemas/SettingsVersion"},
                   "channel": {
                     "type": "string",
-                    "enum": ["InA", "InB", "Out1", "Out2", "Out3", "Out4", "Out5", "Out6", "Out7", "Out8"]
+                    "enum": ["InA", "InB", "InC", "InD", "Out1", "Out2", "Out3", "Out4", "Out5", "Out6", "Out7", "Out8"]
                   },
                   "value": {"title": "High-pass or low-pass filter", "type": "string", "enum": ["hp", "lp"]},
                   "arg1": {"title": "Frequency in Hz", "type": "number", "minimum": 19.686266, "maximum": 20160},
@@ -1630,7 +1630,7 @@
           "403": {"$ref": "#/components/responses/Forbidden"},
           "405": {"$ref": "#/components/responses/ReadOnly"},
           "409": {
-            "description": "The snapshot changed, the DSP reports unsupported crossover settings, or the compact target is linked.",
+            "description": "The snapshot changed, the DSP reports unsupported crossover settings, or the direct LAN target is linked or has an invalid link bank.",
             "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ApiError"}}}
           },
           "502": {"$ref": "#/components/responses/DeviceError"},

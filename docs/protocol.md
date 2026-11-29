@@ -277,7 +277,15 @@ and API endpoints, see the operation reference.
   bypass masks. The FIR408 GUI capture of a switch to sine has identical
   before and after block data. A readback for the active test-tone
   source and frequency is still unverified.[^fir408-test-tone]
-- `--crossovers` reads ten distinct configuration blocks with `0x27`.
+- On DSP408 V0104, `--set-crossover` sends the five-byte body
+  `31/32 <channel> <frequency_lo> <frequency_hi> <mode>`. The selector
+  spans `00`–`0B`. The firmware propagates the selected pass to the
+  addressed channel's link group. The driver reads the bank's 16-bit
+  group words at `154 + 140 × input` or `678 + 104 × output`, requires an
+  independent target, and compares the complete bank and both filter
+  passes after the exact ACK. Out2 requires complete blocks `0D` and
+  `0E`. V0104P crossover access is read-only.
+- On FIR408 V0113P, `--crossovers` reads ten distinct configuration blocks with `0x27`.
   For `Out2`, both frequencies are in block `0x0D`. The active mode bytes
   and Q bytes are in block `0x0E`. The FIR408 field library records
   checks of output fields against the original software and block data.
@@ -285,7 +293,7 @@ and API endpoints, see the operation reference.
   outputs. See the FIR408 field library[^fir408-field-library], DSP Raider overview for
   `Out1` through `Out8`[^output-iir-overview], `Out8` readback map[^out8-iir-readback], and Java test for
   verified support.[^verified-support-test]
-- `--set-crossover` uses the captured six-byte FIR408 body. Command
+- On FIR408 V0113P, `--set-crossover` uses the captured six-byte body. Command
   `0x32` for HP or `0x31` for LP is followed by the channel byte (`0x04`
   through `0x0B`), frequency as a little-endian 16-bit value, mode byte,
   and the previously read Q byte for that filter. Mode `0x00`

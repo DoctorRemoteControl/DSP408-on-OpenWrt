@@ -31,7 +31,7 @@ and these addresses are covered in the [installation guide](docs/installation.md
 | --- | --- | --- |
 | FIR408 V0113P | Persistent configuration sync, live levels, and verified writes on the supported channels. External FIR files can be backed up and imported on `InA`, `InB` and `Out8`. | Read-only configuration and meter access. |
 | FIR408 V0115P | Read-only meter access with editor-scale levels and CLIP. Verified with firmware emulation and simulated replies. | Read-only meter access. |
-| DSP408 V0104 | Channel settings, routing, crossovers, presets, configuration dumps and meters. Stored test tone with checked writes. | Read-only channel settings, routing, crossovers, configuration dumps, meters and stored test tone. |
+| DSP408 V0104 | Channel settings, routing, crossovers, presets, configuration dumps and meters. Checked crossover and test-tone writes. | Read-only channel settings, routing, crossovers, configuration dumps, meters and stored test tone. |
 | DSP204 and DSP206 V0104 | Identification, meters, raw dumps, channel status, routing, crossovers, parametric EQ and dynamics. Checked routing and crosspoint gain writes. Gain, mute, delay, crossover, EQ band and dynamics writes require independent channels. | Identification, meters, raw dumps and crossover reads. |
 | DSP204 and DSP206 V0104P | Identification, meters, raw dumps, channel status, routing, crossovers, parametric EQ and dynamics. Checked routing and crosspoint gain writes. Gain, mute, delay, crossover, EQ band and dynamics writes require independent channels. | Identification, meters and crossover reads. |
 | DSP408 V0104P | Identification, native editor levels, CLIP, panel LIMIT, crossovers, input gates, output compressors, output limiters and stored test tone. | The same read-only operations. |
@@ -42,17 +42,18 @@ Use the [operation reference](docs/reference.md) and the `capabilities`
 API operation for channel and firmware requirements. For meter data on
 the three classic models, see [V0104 and V0104P metering](docs/classic-v0104-meters.md).
 The [crossover reference](docs/reference.md#run-on-the-archer-c50)
-covers the direct commands for the compact DSP204 and DSP206.
+covers the direct commands for DSP204, DSP206 and DSP408.
 
 The standalone **Live Meters** page reads the high-pass and low-pass of
 every physical channel on DSP204, DSP206 and DSP408 with V0104 or V0104P.
 On DSP408 V0104P it also reads input gates, output compressors and output
 limiters. It reads the stored test tone on DSP408 V0104 and V0104P.
-Read both crossover passes with `--crossovers-json` or the directly addressed CGI. On DSP204 and DSP206, use `--set-crossover`
-or the write-enabled direct LAN CGI to
-edit an independent channel. The driver checks both passes and the link words
-after the ACK. These compact LAN edits were tested against the manufacturer
-firmware in emulation. [Direct meter and CGI setup](docs/reference.md#standalone-metering)
+Read both crossover passes with `--crossovers-json` or the directly
+addressed CGI. On DSP204 and DSP206 V0104/V0104P and DSP408 V0104, use
+`--set-crossover` or the write-enabled direct LAN CGI to edit an independent
+channel. The driver compares both passes and the complete link bank after
+the DSP ACK. These LAN edits were tested against the original firmware in
+emulation. [Direct meter and CGI setup](docs/reference.md#standalone-metering)
 
 The direct LAN commands and API also read gain, mute, delay and polarity
 for the physical DSP204 and DSP206 channels. Checked gain, mute and delay

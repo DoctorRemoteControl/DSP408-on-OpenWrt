@@ -538,6 +538,11 @@ share a `--meters-only` service. Direct status responses omit
 `readback=1`. Operations that require an independent channel return HTTP
 409 for linked channels or invalid link banks.
 
+DSP408 V0104 also supports `crossover` writes on all twelve independent
+channels through a write-enabled, directly addressed LAN CGI. The driver
+compares the entire link bank and both filters after the ACK. Linked targets
+or invalid link banks return HTTP 409.
+
 For `crossover`, send the selected pass (`hp` or `lp`) in `value`,
 frequency in Hz in `arg1`, and mode in `arg2`. Set `readback=1` to receive
 both filters verified during the same write. Use `settings_version` from
@@ -749,7 +754,7 @@ DSP408 V0104 and V0104P report four inputs and eight outputs. FIR408 V0113P repo
 eight outputs. `--crossovers-json` and the direct HTTP endpoints provide
 the same readback, including with the optional local USB transport.
 The [standalone Live Meters preview](#standalone-metering) offers a
-separate **Read crossovers** button for DSP204, DSP206 and DSP408 V0104P.
+separate **Read crossovers** button for DSP204, DSP206 and DSP408 V0104 and V0104P.
 
 `--fir <IPv4> [Port]` reads the saved FIR settings for `Out1` through
 `Out8` on FIR408 V0113P. For `bypass`, it shows only the filter type.
@@ -975,8 +980,10 @@ edits the selected band. The channel-wide bypass is available as a read.
 sets the frequency and mode of one filter. FIR408 V0113P supports
 `Out1` through `Out8`. DSP204 and DSP206 V0104 and V0104P support `InA`,
 `InB` and the physical outputs over a directly addressed LAN session.
-The compact writer verifies that the target is independent, checks the
-ACK and compares both filters and the channel link masks after writing.
+DSP408 V0104 supports `InA` through `InD` and `Out1` through `Out8`
+over direct LAN. On these three models, the writer verifies that the
+target is independent, checks the ACK and compares both filters and the
+complete channel link bank after writing.
 `--set-crossover-json` returns both confirmed filters.
 Frequency input ranges from 19.686266 to 20160 Hz and uses a decimal point.
 The program uses the same frequency selectors as PEQ and displays the

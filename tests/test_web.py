@@ -31,7 +31,8 @@ from test_info import (ACK, COMPACT_TONE_PROFILES, compact_tone_frame, compact_t
                        compact_dynamics_data, compact_dynamics_request,
                        compact_matrix_data, compact_matrix_request, compact_peq_data, compact_peq_request,
                        compact_status_indices, compact_v0104_handshake,
-                       preset_write_request, v0104_crossover_blocks, v0104_matrix_blocks, v0104_preset_catalog, v0104_preset_requests,
+                       preset_write_request, v0104_crossover_blocks, v0104_crossover_edit_exchange,
+                       v0104_matrix_blocks, v0104_preset_catalog, v0104_preset_requests,
                        v0104_status_blocks, v0104p_settings_exchanges, V0104P_SETTINGS_INDICES,
                        DSP408_TONE_BLOCK, V0104_TONE_READING, V0104P_TONE_HANDSHAKE, V0104P_TONE_READING,
                        dsp408_tone_frame, with_checksum)
@@ -372,8 +373,8 @@ esac
                         channels = capabilities["write_channels"].get(f"--set-{name}")
                         if channels:
                             if name == "crossover":
-                                # The capability response describes FIR408. Direct compact LAN requests also allow InA and InB writes.
-                                channels = ["InA", "InB", *channels]
+                                # Capabilities describe the persistent FIR408 console. The direct V0104 path also writes inputs.
+                                channels = [*CHANNELS[:4], *channels]
                             channel = schema["properties"]["channel"]
                             if "$ref" in channel:
                                 channel = document["components"]["schemas"][channel["$ref"].rsplit("/", 1)[1]]
@@ -1087,6 +1088,22 @@ esac
         self.assertEqual([row["channel"] for row in reply["inputs"] + reply["outputs"]], CHANNELS)
         self.assertEqual(reply["inputs"][0]["hp"], {"frequency_hz": 19.69, "mode": "bypass"})
         self.assertEqual(reply["outputs"][1]["hp"], {"frequency_hz": 1000.00, "mode": "lr24"})
+
+    def test_v0104_crossover_http_write_checks_the_pair_and_link_bank(self):
+        form = control_form("InD", "hp", 2000, "bw18") | {"readback": "1"}
+        reply = self.assert_api_response("post", "crossover", self.request(
+            v0104_crossover_edit_exchange(3, 0, 200, 6),
+            path_info="/v1/crossover", method="POST", body=urlencode(form)), 200)
+        validate(request_schema("crossover"), form, "crossover")
+        self.assertEqual(reply["readback"]["hp"], {"frequency_hz": 2000, "mode": "bw18"})
+        self.assertEqual(reply["readback"]["lp"]["mode"], "bs18")
+
+        form = control_form("Out2", "lp", 2000, "lr36") | {"readback": "1"}
+        for failure, status in (("linked", 409), ("changed-bank", 502), ("companion", 502)):
+            with self.subTest(failure=failure):
+                self.assert_api_response("post", "crossover", self.request(
+                    v0104_crossover_edit_exchange(5, 1, 200, 15, failure),
+                    path_info="/v1/crossover", method="POST", body=urlencode(form)), status)
 
     def test_v0104p_http_settings_return_the_exact_profile_and_channel_banks(self):
         groups = {"crossovers": ["inputs", "outputs"], "gates": ["inputs"],

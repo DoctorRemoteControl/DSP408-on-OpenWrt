@@ -239,15 +239,66 @@ CROSSOVER_MODE_LABELS = (
 )
 
 
-def v0104_crossover_blocks():
+V0104_CROSSOVER_POSITIONS = (142, 282, 422, 562, 594, 698, 802, 906, 1010, 1114, 1218, 1322)
+V0104_LINK_POSITIONS = (154, 294, 434, 574, 678, 782, 886, 990, 1094, 1198, 1302, 1406)
+
+
+def v0104_crossover_data():
     data = bytearray([0xA5]) * 1448
-    positions = (142, 282, 422, 562, 594, 698, 802, 906, 1010, 1114, 1218, 1322)
-    for channel, position in enumerate(positions):
+    for channel, position in enumerate(V0104_CROSSOVER_POSITIONS):
         hp = 170 if channel == 5 else 13 * channel
         struct.pack_into("<HHBB", data, position, hp, 300 - 11 * channel,
                          (2 * channel) % 21, (2 * channel + 1) % 21)
+        struct.pack_into("<H", data, V0104_LINK_POSITIONS[channel], 1 << (channel - 4 if channel >= 4 else channel))
+    return data
+
+
+def v0104_crossover_blocks():
+    data = v0104_crossover_data()
     return {index: configuration_frame(index, data[50 * index:50 * (index + 1)])
             for index in V0104_CROSSOVER_INDICES}
+
+
+def v0104_crossover_edit_exchange(channel, pass_index, frequency, mode, failure=None):
+    before = v0104_crossover_data()
+    bank = V0104_LINK_POSITIONS[:4] if channel < 4 else V0104_LINK_POSITIONS[4:]
+    position = V0104_CROSSOVER_POSITIONS[channel]
+    link_blocks = [address // 50 for address in bank]
+    pair_blocks = list(range(position // 50, (position + 5) // 50 + 1))
+
+    def exchange_blocks(data, indices, short_block=None):
+        return [(block_request(index), configuration_frame(
+            index, data[index * 50:min(len(data), (index + 1) * 50 - (index == short_block))]))
+            for index in indices]
+
+    frames = list(zip(REQUESTS, V0104_RESPONSES, strict=True))
+    if failure == "linked":
+        struct.pack_into("<H", before, bank[0], 0x0003)
+        struct.pack_into("<H", before, bank[1], 0)
+    elif failure == "invalid-bank":
+        struct.pack_into("<H", before, bank[-1], 0)
+    frames.extend(exchange_blocks(before, link_blocks))
+    if failure in ("linked", "invalid-bank"):
+        return frames
+
+    frames.extend(exchange_blocks(before, pair_blocks))
+    after = bytearray(before)
+    struct.pack_into("<H", after, position + 2 * pass_index, frequency)
+    after[position + 4 + pass_index] = mode
+    command = bytes((0x31 if pass_index else 0x32, channel)) + struct.pack("<HB", frequency, mode)
+    command = with_checksum(b"\x10\x02\x00\x01\x05" + command + b"\x10\x03")
+    if failure == "foreign-ack":
+        return [*frames, (command, with_checksum(bytes.fromhex("10 02 02 00 01 01 10 03")))]
+    frames.append((command, ACK))
+    if failure == "changed-bank":
+        struct.pack_into("<H", after, bank[-1], 0)
+    frames.extend(exchange_blocks(after, link_blocks))
+    if failure == "changed-bank":
+        return frames
+    if failure == "companion":
+        after[position + 4 + (1 - pass_index)] = 20
+    frames.extend(exchange_blocks(after, pair_blocks, pair_blocks[-1] if failure == "short-block" else None))
+    return frames
 
 
 V0104P_SETTINGS_INDICES = {
@@ -2973,6 +3024,51 @@ class InfoTest(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn(expected, " ".join(result.stdout.split()))
 
+    def test_v0104_crossover_write_verifies_inputs_and_split_outputs(self):
+        for channel, name, pass_index, mode in ((3, "InD", 0, 6), (5, "Out2", 1, 0)):
+            with self.subTest(channel=name):
+                exchange = v0104_crossover_edit_exchange(channel, pass_index, 200, mode)
+                requests, responses = zip(*exchange, strict=True)
+                result = self.exchange(responses, requests=requests,
+                                       options=("--set-crossover-json", name, "lp" if pass_index else "hp",
+                                                "2000", CROSSOVER_MODE_LABELS[mode]))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                readback = json.loads(result.stdout)["readback"]
+                self.assertEqual(readback["channel"], name)
+                self.assertEqual(readback["lp" if pass_index else "hp"],
+                                 {"frequency_hz": 2000, "mode": CROSSOVER_MODE_LABELS[mode]})
+
+    def test_v0104_crossover_rejects_a_linked_or_invalid_bank_before_the_setter(self):
+        for channel, name, failure in ((0, "InA", "linked"), (1, "InB", "linked"),
+                                       (4, "Out1", "linked"), (5, "Out2", "linked"),
+                                       (5, "Out2", "invalid-bank")):
+            with self.subTest(channel=name, failure=failure):
+                requests, responses = zip(*v0104_crossover_edit_exchange(channel, 1, 200, 15, failure), strict=True)
+                result = self.exchange(responses, requests=requests,
+                                       options=("--set-crossover-json", name, "lp", "2000", "lr36"))
+                self.assertEqual(result.returncode, 7, result.stderr)
+                self.assertIn("independent channel", result.stderr)
+                self.assertEqual(result.stdout, "")
+
+    def test_v0104_crossover_requires_its_ack_and_both_filters_and_the_bank(self):
+        for failure, message in (("companion", "different raw values"), ("short-block", "readback failed"),
+                                 ("changed-bank", "links changed"), ("foreign-ack", "ACK is missing or invalid")):
+            with self.subTest(failure=failure):
+                requests, responses = zip(*v0104_crossover_edit_exchange(5, 1, 200, 15, failure), strict=True)
+                result = self.exchange(responses, requests=requests,
+                                       options=("--set-crossover-json", "Out2", "lp", "2000", "lr36"))
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(message, result.stderr)
+                self.assertEqual(result.stdout, "")
+
+    def test_v0104p_crossover_writes_remain_unsupported(self):
+        for firmware in ("DSP408 V0104P", "dsp408 v0104"):
+            with self.subTest(firmware=firmware):
+                result = self.exchange(compact_v0104_handshake(firmware),
+                                       options=("--set-crossover", "Out2", "lp", "2000", "lr36"))
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn("Firmware", result.stderr)
+
     def test_crossover_write_requires_the_block_with_q(self):
         result = self.exchange(
             (*RESPONSES, BLOCKS[0x1A], BLOCKS[0x1C]), options=OUT8_LP_OPTIONS,
@@ -3038,7 +3134,6 @@ class InfoTest(unittest.TestCase):
 
     def test_crossover_write_rejects_invalid_options_before_connecting(self):
         for options, error in (
-            (("InC", "hp", "40", "bw48"), r"channel|output"),
             (("Out9", "hp", "40", "bw48"), r"channel|output"),
             (("Out2", "band", "40", "bw48"), r"hp|lp"),
             (("Out2", "hp", "40", "lr18"), r"[Mm]ode"),

@@ -763,28 +763,80 @@ int write_compact_crossover(struct session *session, const struct compact_dsp_pr
     return print_crossover_write(channel, pass, actual, json);
 }
 
-int write_crossover(struct session *session, unsigned channel, unsigned pass, const struct crossover *target, bool json)
+static const char *query_v0104_crossover_links(struct session *session, unsigned channel, uint16_t *links)
 {
+    bool input = channel < OUT_1;
+    unsigned first_address = input ? 154 : 678;
+    unsigned stride = input ? CLASSIC_INPUT_RECORD_STRIDE : V0104_OUTPUT_RECORD_STRIDE;
+    unsigned count = input ? OUT_1 : OUTPUT_COUNT;
+    for (unsigned index = 0; index < count; index++) {
+        uint8_t raw[2];
+        const char *error = query_v0104_record(session, first_address + index * stride, raw, sizeof(raw));
+        if (error != NULL)
+            return error;
+        links[index] = read_u16(raw);
+    }
+    return NULL;
+}
+
+int write_crossover(struct session *session, unsigned channel, unsigned pass, const struct crossover *target,
+                    bool classic_v0104, bool json)
+{
+    bool input = channel < OUT_1;
+    unsigned count = input ? OUT_1 : OUTPUT_COUNT;
+    uint16_t links[OUTPUT_COUNT];
+    const char *error;
+    if (classic_v0104) {
+        error = query_v0104_crossover_links(session, channel, links);
+        if (error != NULL) {
+            fprintf(stderr, "%s Crossover: could not verify channel links (%s).\n", channels[channel], error);
+            return 1;
+        }
+        unsigned index = input ? channel : channel - OUT_1;
+        // A grouped channel propagates the selected pass to its peers.
+        if (!compact_link_bank_valid(links, count) || !compact_channel_independent(links, count, index)) {
+            fprintf(stderr, "%s Crossover: writes require a confirmed independent channel.\n", channels[channel]);
+            return CROSSOVER_CHANNEL_LINKED;
+        }
+    }
+
     struct crossover before[CROSSOVER_PASS_COUNT];
-    const char *error = query_crossover(session, channel, before);
+    error = classic_v0104 ? query_v0104_crossover(session, channel, NULL, before)
+                          : query_crossover(session, channel, before);
     if (error != NULL) {
         fprintf(stderr, "%s %s: could not read the previous crossover settings (%s).\n",
                 channels[channel], crossover_passes[pass], error);
         return 1;
     }
-    if (!can_write_crossover(channel, pass, before))
+    if (classic_v0104) {
+        if (!valid_crossover_settings(channel, before))
+            return CROSSOVER_SETTINGS_UNSUPPORTED;
+    } else if (!can_write_crossover(channel, pass, before)) {
         return session->loan ? CROSSOVER_SETTINGS_UNSUPPORTED : 1;
+    }
 
     uint8_t body[] = {
         pass == CROSSOVER_HP ? WRITE_CROSSOVER_HP : WRITE_CROSSOVER_LP, (uint8_t)channel,
         0, 0, (uint8_t)target->mode, before[pass].q_raw
     };
     write_u16(body + 2, target->frequency);
-    if (!write_ack(session, SET_CROSSOVER, channel, body))
+    unsigned size = classic_v0104 ? sizeof(body) - 1 : sizeof(body);
+    if (!write_ack_sized(session, SET_CROSSOVER, channel, body, size))
         return 1;
 
     struct crossover actual[CROSSOVER_PASS_COUNT];
-    error = query_crossover(session, channel, actual);
+    if (classic_v0104) {
+        uint16_t actual_links[OUTPUT_COUNT];
+        error = query_v0104_crossover_links(session, channel, actual_links);
+        if (error == NULL && memcmp(links, actual_links, count * sizeof(links[0])) != 0) {
+            fprintf(stderr, "%s Crossover: DSP ACK received. Channel links changed during readback.\n", channels[channel]);
+            return 1;
+        }
+        if (error == NULL)
+            error = query_v0104_crossover(session, channel, NULL, actual);
+    } else {
+        error = query_crossover(session, channel, actual);
+    }
     if (error != NULL) {
         fprintf(stderr, "%s %s: DSP ACK received. The readback failed (%s).\n",
                 channels[channel], crossover_passes[pass], error);
@@ -972,14 +1024,14 @@ bool parse_peq(char *const args[], unsigned channel, unsigned *band, struct peq_
 
 bool crossover_write_channel(unsigned channel)
 {
-    return channel < COMPACT_INPUT_COUNT || setting_supports_channel(SET_CROSSOVER, channel);
+    return channel < CHANNEL_COUNT;
 }
 
 bool parse_crossover(char *const args[], unsigned *channel, unsigned *pass, struct crossover *target)
 {
     *channel = find_channel(args[0], strlen(args[0]));
     if (!crossover_write_channel(*channel)) {
-        fputs("Invalid crossover channel. Use InA, InB or Out1 through Out8.\n", stderr);
+        fputs("Invalid crossover channel. Use InA through InD or Out1 through Out8.\n", stderr);
         return false;
     }
     if (strcasecmp(args[1], crossover_passes[CROSSOVER_HP]) == 0)
