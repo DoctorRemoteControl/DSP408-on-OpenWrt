@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { locale, t as translate } from "../web/i18n.js";
-import { createChannelView } from "../web/settings-channel.js";
+import { createDynamicsView } from "../web/settings-dynamics.js";
+import { populateFirGenerator } from "../web/settings-fir.js";
 import { populateCrossovers } from "../web/settings-crossover.js";
 import { createSettingForms } from "../web/settings-forms.js";
 
@@ -90,8 +91,8 @@ function setupDocument(t) {
   return channelControls;
 }
 
-async function crossoverView(t) {
-  const channelControls = setupDocument(t);
+async function filterWorkspace(t, view = "crossover") {
+  const controls = setupDocument(t);
   let current = snapshot("1", 80, "lr24");
   let polledVersion = current.settings_version;
   let ready = true;
@@ -105,7 +106,7 @@ async function crossoverView(t) {
     canRead: () => true,
     inputIds: ["InA"], outputIds: ["Out1"], liveConsole: true, liveWrites: true, cachedSettings: true,
     get cachedReady() { return ready; }, get cachedRecordedAt() { return polledVersion; },
-    firmware, capabilities: { firmware }, activeView: "channel", channels: new Map(),
+    firmware, capabilities: { firmware }, activeView: view, channels: new Map(),
     writableStatus: () => ready, busy: false,
     handleWriteError() {}, invalidateStatus() { ready = false; }, showReadError() {},
     postSetting: async (...args) => {
@@ -118,7 +119,7 @@ async function crossoverView(t) {
   };
   const settings = {
     beginView: () => 1, sameView: (token) => token === 1,
-    settingSupported: (op) => op === "crossover" || op === "fir-generator",
+    settingSupported: (op) => ["crossover", "fir-generator", "limiter"].includes(op),
     onStatusUpdate: (update) => updates.push(update),
     firImportSupported: () => false,
     async readStructured(op) {
@@ -141,18 +142,27 @@ async function crossoverView(t) {
     while (pending.length) await Promise.all(pending.splice(0));
   };
   const forms = createSettingForms(device, settings);
-  createChannelView(device, settings, forms, { value: "Out1" }, channelControls)();
+  if (view === "dynamics") {
+    createDynamicsView(device, settings, forms, { value: "Out1" }, controls)();
+  } else {
+    const render = view === "generator" ? (panel) => populateFirGenerator(panel, device, settings, forms, "Out1", 1) :
+      (panel, invalidateRead) => populateCrossovers(panel, device, settings, forms, 1, {
+        selection: { channel: "Out1" }, invalidateRead,
+      });
+    forms.manualRead(controls, "", 1, render, true);
+  }
   await flush();
   return {
-    generator: () => channelControls.querySelectorAll("form").find((form) => form.dataset.op === "fir-generator"),
-    pass: (index) => channelControls.querySelectorAll("form").filter((form) => form.dataset.op === "crossover")[index],
+    form: (op) => controls.querySelectorAll("form").find((form) => form.dataset.op === op),
+    controls,
+    pass: (index) => controls.querySelectorAll("form").filter((form) => form.dataset.op === "crossover")[index],
     async refresh(next) {
       current = next;
       polledVersion = current.settings_version;
       ready = true;
       updates.forEach((update) => update());
       await flush();
-      forms.enableForms(channelControls);
+      forms.enableForms(controls);
     },
     verifyWrite(verified, observed) {
       resultAfterWrite = verified.outputs[0];
@@ -165,19 +175,19 @@ async function crossoverView(t) {
 
 const values = (form) => form.querySelectorAll("input, select").map((field) => field.value);
 const feedback = (form) => form.querySelector(".control-feedback").textContent;
-function draftFrequency(form, value) {
+function draftNumber(form, value) {
   const field = form.querySelector("input");
   field.value = value;
   form.querySelector("fieldset").fire("input", field);
 }
 
 test("a FIR generator draft requires review when the DSP changes its window, cutoff and taps", async (t) => {
-  const view = await crossoverView(t);
-  draftFrequency(view.generator(), "250");
+  const view = await filterWorkspace(t, "generator");
+  draftNumber(view.form("fir-generator"), "250");
   const newer = snapshot("2", 80, "lr24");
   newer.generator = { hp_hz: 500, window: "kaiser", taps: 1024 };
   await view.refresh(newer);
-  const form = view.generator();
+  const form = view.form("fir-generator");
   assert.deepEqual(values(form), ["lowpass", "kaiser", "250", "2000", "1024"]);
   assert.match(feedback(form), /500.*1024/);
   form.fire("submit");
@@ -186,6 +196,20 @@ test("a FIR generator draft requires review when the DSP changes its window, cut
   form.fire("submit");
   await view.flush();
   assert.deepEqual(view.writes[0], ["fir-generator", "Out1", ["lowpass", "kaiser", "250", "2000", "1024"], "2"]);
+});
+
+test("the dynamics workspace reads the selected output limiter and submits its snapshot version", async (t) => {
+  const view = await filterWorkspace(t, "dynamics");
+  const tabs = view.controls.querySelector(".processor-tabs").querySelectorAll("button");
+  assert.deepEqual(tabs.map((tab) => [tab.textContent, tab.disabled]), [
+    ["Gate", true], ["Compressor", true], ["Limiter", false],
+  ]);
+  const form = view.form("limiter");
+  assert.deepEqual(values(form), ["0.0", "0", "1", "10", "0"]);
+  draftNumber(form, "-6");
+  form.fire("submit");
+  await view.flush();
+  assert.deepEqual(view.writes, [["limiter", "Out1", ["-6", "0", "1", "10", "0"], "1"]]);
 });
 
 test("crossover readback refreshes linked output details and unlocks a newly independent channel", async (t) => {
@@ -232,8 +256,8 @@ test("a cached owner, follower or unknown link keeps the crossover visible and r
 });
 
 test("a crossover frequency draft requires review when its mode changed", async (t) => {
-  const view = await crossoverView(t);
-  draftFrequency(view.pass(0), "120");
+  const view = await filterWorkspace(t);
+  draftNumber(view.pass(0), "120");
   await view.refresh(snapshot("2", 80, "bypass"));
   const hp = view.pass(0);
   assert.deepEqual(values(hp), ["120", "bypass"]);
@@ -247,11 +271,11 @@ test("a crossover frequency draft requires review when its mode changed", async 
 });
 
 test("crossover readback refreshes the other pass while keeping its draft", async (t) => {
-  const view = await crossoverView(t);
-  draftFrequency(view.pass(1), "2400");
+  const view = await filterWorkspace(t);
+  draftNumber(view.pass(1), "2400");
   const verified = snapshot("2", 120.01, "lr24");
   view.verifyWrite(verified, snapshot("3", 120.01, "lr24", 2200, "bs24"));
-  draftFrequency(view.pass(0), "120");
+  draftNumber(view.pass(0), "120");
   view.pass(0).fire("submit");
   await view.flush();
   const lp = view.pass(1);
@@ -266,9 +290,9 @@ test("crossover readback refreshes the other pass while keeping its draft", asyn
 });
 
 test("crossover confirmation distinguishes a later different snapshot", async (t) => {
-  const view = await crossoverView(t);
+  const view = await filterWorkspace(t);
   view.verifyWrite(snapshot("2", 120.01, "lr24"), snapshot("3", 500, "bypass"));
-  draftFrequency(view.pass(0), "120");
+  draftNumber(view.pass(0), "120");
   view.pass(0).fire("submit");
   await view.flush();
   assert.deepEqual(values(view.pass(0)), ["500.00", "bypass"]);
@@ -276,29 +300,31 @@ test("crossover confirmation distinguishes a later different snapshot", async (t
 });
 
 test("after a failed write and readback, a fresh read of the same version restores crossover editing", async (t) => {
-  const view = await crossoverView(t);
+  const view = await filterWorkspace(t);
   view.failWrite(Object.assign(new Error("DSP is unavailable"), { httpStatus: 503 }));
-  draftFrequency(view.pass(0), "120");
+  draftNumber(view.pass(0), "120");
   view.pass(0).fire("submit");
   await view.flush();
   assert.equal(view.pass(0).querySelector("button").disabled, true);
   assert.equal(view.pass(1).querySelector("button").disabled, true);
   await view.refresh(snapshot("1", 80, "lr24"));
   assert.equal(view.pass(0).querySelector("button").disabled, false);
+  assert.equal(view.pass(1).querySelector("button").disabled, true);
+  draftNumber(view.pass(1), "2400");
   assert.equal(view.pass(1).querySelector("button").disabled, false);
   assert.deepEqual(values(view.pass(0)), ["120", "lr24"]);
 });
 
 test("a new paired read replaces success feedback from an earlier different crossover", async (t) => {
-  const view = await crossoverView(t);
+  const view = await filterWorkspace(t);
   const lowPassWrite = snapshot("2", 80, "lr24", 2200, "bw24");
   view.verifyWrite(lowPassWrite, lowPassWrite);
-  draftFrequency(view.pass(1), "2200");
+  draftNumber(view.pass(1), "2200");
   view.pass(1).fire("submit");
   await view.flush();
   assert.match(feedback(view.pass(1)), /confirmed/);
   view.verifyWrite(snapshot("3", 120, "lr24", 2200, "bw24"), snapshot("4", 120, "lr24", 5000, "bypass"));
-  draftFrequency(view.pass(0), "120");
+  draftNumber(view.pass(0), "120");
   view.pass(0).fire("submit");
   await view.flush();
   assert.deepEqual(values(view.pass(1)), ["5000.00", "bypass"]);
@@ -331,7 +357,7 @@ test("the crossover bank compares confirmed frequencies and keeps drafts when se
   rows[0].fire("click");
   const form = editors[0].querySelector("form");
   assert.equal(form.querySelector("button").disabled, true);
-  draftFrequency(form, "120");
+  draftNumber(form, "120");
   assert.equal(form.querySelector("button").disabled, false);
   assert.equal(rows[0].dataset.draft, "true");
   assert.equal(rows[0].querySelector(".crossover-hp").textContent, "80");
@@ -371,7 +397,7 @@ test("DSP408 V0104 compares the eight output pairs independently of its read-onl
   assert.match(panel.querySelector(".crossover-warning").textContent, /same frequency/);
 });
 
-test("the V0104 channel card reads an input pair even when write controls are available", async (t) => {
+test("the V0104 crossover view reads an input pair even when write controls are available", async (t) => {
   const panel = setupDocument(t);
   const data = { firmware: "DSP408 V0104", inputs: [
     { channel: "InB", hp: { frequency_hz: 80, mode: "bs24" }, lp: { frequency_hz: 2000, mode: "lr48" } },

@@ -1,0 +1,27 @@
+.eq-inline {
+  display: grid;
+  min-width: 0;
+  border: 1px solid var(--line);
+  background: var(--surface-deep);
+}
+
+.eq-inline > header {
+  display: flex;
+  align-items: center;
+  gap: .7rem;
+  padding: .5rem .75rem;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+}
+
+.eq-inline > header h2 {
+  flex: 1;
+  margin: 0;
+  font-size: clamp(1rem, 3vw, 1.3rem);
+}
+
+@media (orientation: landscape) and (min-width: 34rem) {
+  .eq-inline .eq-editor-layout {
+    min-height: clamp(17rem, 52dvh, 32rem);
+  }
+}

@@ -12,7 +12,7 @@ A proposed FIR408 configuration may consume up to 4096 active taps across
 both banks.
 
 On a C50 with the [LAN link editor installed](installation.md#install-the-lan-channel-link-editor),
-sign in to the HTTPS console and open **Diagnostics → Channel links**.
+sign in to the HTTPS console and open **Channels → Channel links**.
 Read the current groups, select the operation and channels, then review and
 confirm the plan. The browser keeps the saved plan if readback is interrupted.
 

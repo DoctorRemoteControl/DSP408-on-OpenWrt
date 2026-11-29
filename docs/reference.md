@@ -54,12 +54,17 @@ clips. The marker stays until a newer clip, a firmware change, or a page reload.
   for up to two seconds after its last active sample. A failed level read
   marks the last reading as stale. The standalone manual meter view shows
   its indicators for two seconds after a read.
-- **Channel** shows and edits gain, mute, name, delay, polarity, and
-  parametric EQ. All four inputs have gate and compressor controls. All
-  eight outputs have limiter, crossover, and FIR/IIR controls. In HTTPS edit mode, **Import FIR
-  file** accepts text files with 512 coefficients for `InA`, `InB` and `Out8`.
-  Choose **Open EQ editor** below the channel selector for a full-screen editor.
-  On a landscape phone the editor opens full screen when supported. Swipe up
+- **Routing** displays one row per output and one column per input. Select
+  a cell to inspect its gain and the inputs feeding that output. Use the
+  corresponding **Apply** button to send an edit. **Full screen** opens
+  the matrix beside the crosspoint controls in landscape. Closing this
+  workspace keeps your selection and draft. Leaving the Routing tab asks for
+  confirmation if you have unapplied changes.
+- **Channels** shows gain, mute, name, delay, polarity and channel links.
+  In HTTPS edit mode, **Import FIR file** accepts text files with 512
+  coefficients for `InA`, `InB` and `Out8`.
+- **EQ** opens the selected channel’s parametric EQ and its response curve.
+  Choose **Full screen** to expand it. On a landscape phone, swipe up
   from the plot background to the selected band's controls. Swipe down from
   the top of the controls to return, or tap **Curve** and **Band** in the header.
   Turning the phone or changing pages keeps the selection and drafts. Larger landscape screens show
@@ -74,29 +79,26 @@ clips. The marker stays until a newer clip, a firmware change, or a page reload.
   Select a band number in the table to edit that band. **Apply** sends only the
   selected band to the DSP and reads back the stored values.
   [Audio EQ Cookbook](https://www.w3.org/TR/audio-eq-cookbook/)
-- **Routing** displays one row per output and one column per input. Select
-  a cell to inspect its gain and the inputs feeding that output. Use the
-  corresponding **Apply** button to send an edit. **Full screen** opens
-  the matrix beside the crosspoint controls in landscape. Closing this
-  workspace keeps your selection and draft. Leaving the Routing tab asks for
-  confirmation if you have unapplied changes.
 - **Crossovers** compares the confirmed IIR high-pass and low-pass settings of
   all eight outputs on one logarithmic scale from 20 Hz to 20 kHz. Each row
   shows cutoff frequencies and modes. A bypassed filter has an open end.
   Select a row to edit either filter. An asterisk marks an output with a
   draft. Its chart updates after readback. Switch rows or open **Full screen**
   to keep working on the same drafts. In landscape, the editor sits beside
-  the chart. **Compare outputs** on an output channel opens its row directly.
-  The V0104 Channel view also shows read-only high-pass and low-pass
-  settings for all four inputs.
+  the chart. On FIR408 V0113P, select **IIR** or **FIR** under **Signal path**.
+  In IIR mode, choose **FIR generator** to prepare the stored filter while the IIR
+  pair stays active. FIR mode opens the generator directly.
+  On DSP408 V0104, select an input for its read-only high-pass and low-pass settings.
   In this console, DSP408 V0104 provides read-only output filters.
   FIR408 V0113P supports individual high-pass and low-pass writes in edit
   mode. Use the [direct LAN commands](#run-on-the-archer-c50) for verified
   independent-channel writes on DSP408 V0104.
-- **Diagnostics** shows the active preset and loads the 19 user slots
-  when you open **Presets**. The preset name in the header opens the same controls.
-  In edit mode you can recall `F00` or `U01` through `U19` and save the
-  active settings to a user slot. Diagnostics also exports the 32
+- **Dynamics** shows the selected channel’s processing. FIR408 V0113P has a
+  **Gate** and **Compressor** on each input and a **Limiter** on each output.
+- **Presets** shows the active preset and loads the 19 FIR408 user slots.
+  The preset name in the header opens the same controls. In edit mode you can
+  recall `F00` or `U01` through `U19` and save the active settings to a user slot.
+- **Device settings** (gear) exports the 32
   configuration blocks for DSP Raider, individual FIR windows for `InA`,
   and all 512 FIR coefficients for `InA`, `InB` and `Out8`. Choose
   **Prepare FIR backup**, then **Download FIR file** to get a text file
@@ -307,7 +309,7 @@ DSP408 V0104P offers **Read dynamics**.
 The mobile console and external clients use the same operation paths
 under `/cgi-bin/dsp/v1/`. Download the complete OpenAPI specification at
 `http://192.168.0.2:8080/openapi.json` on the C50 or in the console under
-**Diagnostics**. It documents read and write operations, input fields,
+**Device settings**. It documents read and write operations, input fields,
 value ranges, and responses. `uhttpd` serves the API through `dsp408-info`.
 Calls using `op` still work at `/cgi-bin/dsp` and `/cgi-bin/dsp/v1`.
 [OpenAPI specification](../web/openapi.json)
@@ -319,7 +321,7 @@ Calls using `op` still work at `/cgi-bin/dsp` and `/cgi-bin/dsp/v1`.
 DSP204 and DSP206 V0104 and V0104P expose the test-tone source and stored sine
 frequency on direct LAN. DSP408 V0104 and V0104P support test-tone reads
 on direct LAN or USB. Mini and Mini Pro V010 support the CLI and API reads
-over USB. In the LAN console, open **Diagnostics → Test tone** and
+over USB. In the LAN console, open **Device settings → Test tone** and
 choose **Read test tone**. The standalone **Live Meters** page also offers
 this read for both DSP408 profiles.
 
@@ -410,7 +412,7 @@ sessions finish before running it.
 ### Wi-Fi uplink
 
 The C50 installation includes a separate Wi-Fi settings page. Choose
-**Diagnostics → Router Wi-Fi settings** or open
+**Device settings → Router Wi-Fi settings** or open
 `https://192.168.0.2:8443/wlan.html` on the reference setup. Sign in with
 the same `dsp` credentials as the HTTPS console. The page can join an
 open or WPA2-Personal network even when the DSP is offline. The C50
@@ -862,14 +864,14 @@ ssh -T archer-c50 flock -xn /tmp/dsp408-live-meters.lock.manual \
 ```
 
 In the browser, sign in over HTTPS and wait for the C50 to synchronize.
-Under **Channel**, select `InA`, `InB` or `Out8`, then choose
-**Import FIR file**. Save the current coefficients with **Diagnostics →
+Under **Channels**, select `InA`, `InB` or `Out8`, then choose
+**Import FIR file**. Save the current coefficients with **Device settings →
 Prepare FIR backup → Download FIR file** before replacing a filter. For
 restoration, upload that text file and enter the stored name shown with
 the backup. The file contains only the coefficients. The output's
 signal path and filter type are separate settings.
 
-Channel shows the stored FIR filename from the C50 snapshot.
+**Channels** shows the stored FIR filename from the C50 snapshot.
 The name is independent of the signal path.[^channel-bench] `--fir-file-name <Channel> <IPv4> [Port]`
 provides the same read over SSH. On `Out8`, the filter takes effect in FIR mode.
 Set it in the **Signal path** panel. The FIR408 returned all 512
@@ -1044,7 +1046,8 @@ writes the window, both frequencies, and the tap count. For `Out3`
 through `Out7`, use `--fir` to read the settings. Enabling writes on
 these outputs requires direct verification.
 
-The C50 channel view exposes the same generator under **FIR**. The versioned
+In **Crossovers**, select an output and choose **FIR generator**. The generator
+can be configured while IIR remains active. The versioned
 `GET /v1/fir-json` response reports all eight outputs, including tap count and
 filename for external filters. Applying a generator change checks the settings
 version and reads back the stored record. On the crossover page, the snapshot
@@ -1135,9 +1138,8 @@ input fields against the documented limits.
 
 The mobile console loads `web/app.js` as a JavaScript module. It handles
 API access, device status, and Overview. `web/settings.js` connects
-navigation to the views in `settings-channel.js`, `settings-crossover.js`, `settings-routing.js`,
-and `settings-diagnostics.js`. The console loads those views when you
-open them. Preset controls are in `settings-presets.js`.
+navigation to the channel, routing, EQ, crossover, dynamics, preset and
+device settings modules. The console loads a view when you open it.
 Shared fields and write forms live in `settings-fields.js` and
 `settings-forms.js`. The standalone Wi-Fi page lives in `web/wlan/`.
 The updater packages the program and web assets from the selected Git commit.

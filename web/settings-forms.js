@@ -291,13 +291,13 @@ export function createSettingForms(device, { onStatusUpdate, sameView, settingSu
           const focused = document.activeElement;
           if (!sameView(token) || (fromCache && !canRefresh(focused))) return;
           const focusKey = fromCache && content.contains(focused) && focused.dataset.refreshFocus;
-          if (fromCache || parent.closest("#channel-controls, #crossover-controls")) replaceWithDrafts(content, next, savedForms);
+          if (fromCache || parent.closest("#channel-controls, #crossover-controls, #dynamics-controls")) replaceWithDrafts(content, next, savedForms);
           else content.replaceChildren(next);
           if (focusKey && document.activeElement === document.body) {
             content.querySelector(`[data-refresh-focus="${CSS.escape(focusKey)}"]`)?.focus({ preventScroll: true });
           }
           loadedAt = recording;
-          if (liveWrites) enableForms(content);
+          if (liveWrites || device.host) enableForms(content);
           feedback(result, "", "");
         } catch (error) {
           retryAfter = Date.now() + 3000;
@@ -343,6 +343,7 @@ export function createSettingForms(device, { onStatusUpdate, sameView, settingSu
       onStatusUpdate(sync);
       queueMicrotask(sync);
     }
+    return read;
   }
 
   return { changeForm, enableForms, hasDrafts, manualRead, registerForm, replaceWithDrafts, valueFields };

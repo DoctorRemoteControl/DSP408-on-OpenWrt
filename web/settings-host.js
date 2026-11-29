@@ -43,7 +43,7 @@ export function mountMiniReports(grid, run, device, settings) {
 export function mountHostLinks(grid, run, settings) {
   const panel = controlCard(grid, t("Channel links"));
   const content = element("div"), result = status(panel);
-  appendButton(panel, t("Read channel links"), () => run(result, t("Reading channel links…"), async () => {
+  const read = appendButton(panel, t("Read channel links"), () => run(result, t("Reading channel links…"), async () => {
     const data = await settings.readStructured("links-json");
     const list = element("dl", "control-values");
     for (const row of [...data.inputs, ...data.outputs]) {
@@ -54,6 +54,7 @@ export function mountHostLinks(grid, run, settings) {
     content.replaceChildren(list);
   }));
   panel.append(content);
+  return busy => { read.disabled = busy; };
 }
 
 export function mountHostPresets(panel, run, device, settings) {

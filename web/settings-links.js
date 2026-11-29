@@ -210,8 +210,16 @@ export function mountLinkEdits(panel, device, settings, token) {
   for (const control of [operation, bank]) control.addEventListener("change", () => { render(); sync(); });
   render();
   sync();
-  if (device.host) Promise.allSettled(device.pendingWork).then(() => {
-    if (settings.sameView(token) && !device.busy && !state) read.click();
-  });
+  function loadHostLinks() {
+    if (!settings.sameView(token) || state || working) return;
+    const pending = device.pendingWork;
+    if (pending.length) {
+      void Promise.allSettled(pending).then(loadHostLinks);
+      return;
+    }
+    sync();
+    read.click();
+  }
+  if (device.host) queueMicrotask(loadHostLinks);
   return sync;
 }

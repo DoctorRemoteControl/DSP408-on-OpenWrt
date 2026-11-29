@@ -830,11 +830,12 @@ async function startLiveOverview() {
       linkEditorOnly = true;
       document.querySelector("#live-edit-hint").hidden = true;
       document.querySelector("#channel-reading").hidden = true;
-      for (const tab of document.querySelectorAll(".view-nav button[data-view]"))
-        tab.hidden = tab.dataset.view !== "diagnostics";
+      for (const tab of document.querySelectorAll(".view-tabs button[data-view]"))
+        tab.hidden = tab.dataset.view !== "channel" || !liveWrites;
+      document.querySelector("#open-presets").disabled = true;
       if (liveWrites) {
         setConnection("online", t("Channel link editor"));
-        document.querySelector('.view-nav button[data-view="diagnostics"]').click();
+        document.querySelector("#nav-channel").click();
       } else {
         document.querySelector("#view-overview").hidden = true;
         setConnection("online", t("Sign in over HTTPS to edit channel links."));

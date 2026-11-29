@@ -6,6 +6,7 @@
   <meta name="theme-color" content="#07110a">
   <title data-i18n>DSP408 · Control Panel</title>
   <link rel="stylesheet" href="./style.css">
+  <link rel="stylesheet" href="./eq-inline.css">
   <link rel="stylesheet" href="./control-icons.css">
   <script type="module" src="./app.js"></script>
 </head>
@@ -21,7 +22,7 @@
       </div>
       <dl class="preset">
         <dt data-i18n>Active preset</dt>
-        <dd><button id="open-presets" type="button" aria-controls="view-diagnostics"><span id="preset">—</span><span class="preset-arrow" aria-hidden="true"> ›</span><span class="sr-only"> · <span data-i18n>Open presets</span></span></button></dd>
+        <dd><button id="open-presets" type="button" aria-controls="view-presets"><span id="preset">—</span><span class="preset-arrow" aria-hidden="true"> ›</span><span class="sr-only"> · <span data-i18n>Open presets</span></span></button></dd>
       </dl>
       <p id="connection" class="connection" data-state="loading" role="status" data-i18n>Connecting to the DSP …</p>
       <select id="ui-language" class="language-picker" aria-label="Language / Sprache">
@@ -35,17 +36,27 @@
     <div id="mini-input-flags" class="mini-input-flags" hidden><span><span data-i18n>Input signal</span> <output>—</output></span><span><span data-i18n>Input clip</span> <output>—</output></span></div>
     <noscript><p lang="en">Enable JavaScript to connect to the DSP.</p><p lang="de">Für die Verbindung zum DSP bitte JavaScript aktivieren.</p></noscript>
     <nav class="view-nav" data-i18n-aria aria-label="Control panel views">
-      <button id="nav-overview" data-icon="meters" type="button" data-view="overview" aria-controls="view-overview" aria-current="page" data-i18n>Overview</button>
-      <button id="nav-channel" data-icon="channel" type="button" data-view="channel" aria-controls="view-channel" data-i18n>Channel</button>
-      <button id="nav-routing" data-icon="routing" type="button" data-view="routing" aria-controls="view-routing" data-i18n>Routing</button>
-      <button id="nav-crossover" data-icon="crossover" type="button" data-view="crossover" aria-controls="view-crossover" data-i18n>Crossovers</button>
-      <button id="nav-diagnostics" data-icon="diagnostics" type="button" data-view="diagnostics" aria-controls="view-diagnostics" data-i18n>Diagnostics</button>
+      <div class="view-tabs">
+        <button id="nav-overview" data-icon="meters" type="button" data-view="overview" aria-controls="view-overview" aria-current="page" data-i18n>Overview</button>
+        <button id="nav-routing" data-icon="routing" type="button" data-view="routing" aria-controls="view-routing" data-i18n>Routing</button>
+        <button id="nav-channel" data-icon="channel" type="button" data-view="channel" aria-controls="view-channel" data-i18n>Channels</button>
+        <button id="nav-eq" data-icon="eq" type="button" data-view="eq" aria-controls="view-eq">EQ</button>
+        <button id="nav-crossover" data-icon="crossover" type="button" data-view="crossover" aria-controls="view-crossover" data-i18n>Crossovers</button>
+        <button id="nav-dynamics" data-icon="dynamics" type="button" data-view="dynamics" aria-controls="view-dynamics" data-i18n>Dynamics</button>
+        <button id="nav-presets" data-icon="presets" type="button" data-view="presets" aria-controls="view-presets" data-i18n>Presets</button>
+      </div>
+      <button id="nav-diagnostics" class="icon-only" data-icon="settings" type="button" data-view="diagnostics"
+        aria-controls="view-diagnostics" title="Device settings" data-i18n-title data-i18n>Device settings</button>
       <div id="level-leds" class="level-leds" role="group" data-i18n-aria aria-label="Channel level indicators"></div>
     </nav>
 
     <div id="live-access" class="live-access" hidden>
       <a id="live-edit-login" href="./" hidden data-i18n>Sign in to edit</a>
       <p id="live-edit-hint" hidden data-i18n>Read the current channel status in Overview before making changes to the DSP.</p>
+    </div>
+    <div id="shared-channel-picker" class="channel-picker" hidden>
+      <label for="channel-select" data-i18n>Select channel</label>
+      <select id="channel-select"></select>
     </div>
 
     <div id="view-overview" class="view" role="region" aria-labelledby="nav-overview">
@@ -95,12 +106,7 @@
         </section>
       </div>
     </div>
-    <div id="view-channel" class="view" role="region" aria-labelledby="channel-view-title" hidden>
-      <h2 id="channel-view-title" data-i18n>Edit channel</h2>
-      <div class="channel-picker">
-        <label for="channel-select" data-i18n>Select channel</label>
-        <select id="channel-select"></select>
-      </div>
+    <div id="view-channel" class="view" role="region" aria-labelledby="nav-channel" hidden>
       <div id="channel-controls"></div>
     </div>
     <div id="view-routing" class="view" role="region" aria-labelledby="routing-view-title" hidden>
@@ -117,9 +123,12 @@
         </header>
       </dialog>
     </div>
-    <div id="view-crossover" class="view" role="region" aria-labelledby="crossover-title" hidden>
+    <div id="view-eq" class="view" role="region" aria-labelledby="nav-eq" hidden>
+      <div id="eq-controls"></div>
+    </div>
+    <div id="view-crossover" class="view" role="region" aria-labelledby="nav-crossover" hidden>
       <header class="routing-heading">
-        <h2 id="crossover-title" data-i18n>Output crossovers</h2>
+        <h2 data-i18n>Crossovers</h2>
         <button type="button" id="open-crossover-workspace" class="icon-only" data-icon="expand" title="Full screen crossovers" data-i18n-title data-i18n-aria aria-label="Full screen crossovers"
           aria-haspopup="dialog" aria-controls="crossover-workspace" disabled data-i18n>Full screen</button>
       </header>
@@ -133,8 +142,14 @@
         </header>
       </dialog>
     </div>
+    <div id="view-dynamics" class="view" role="region" aria-labelledby="nav-dynamics" hidden>
+      <div id="dynamics-controls"></div>
+    </div>
+    <div id="view-presets" class="view" role="region" aria-labelledby="nav-presets" hidden>
+      <div id="preset-controls"></div>
+    </div>
     <div id="view-diagnostics" class="view" role="region" aria-labelledby="diagnostic-view-title" hidden>
-      <h2 id="diagnostic-view-title" data-i18n>Device diagnostics</h2>
+      <h2 id="diagnostic-view-title" data-i18n>Device settings</h2>
       <p class="diagnostic-links"><a id="router-wlan" data-icon="wifi" hidden data-i18n>Router Wi-Fi settings</a>
         <a href="./openapi.json" download data-i18n>Download the OpenAPI specification</a></p>
       <div id="diagnostic-controls"></div>

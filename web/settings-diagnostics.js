@@ -116,70 +116,96 @@ function mountTestTone(grid, device, settings, run) {
   return sync;
 }
 
+function viewRunner(device, settings, token, sync) {
+  return (result, message, work) => {
+    if (!settings.sameView(token) || device.busy) return;
+    feedback(result, "pending", message);
+    const task = device.queueTask(async () => {
+      try {
+        if (!settings.sameView(token)) return;
+        await work();
+        if (settings.sameView(token) && result.dataset.state === "pending") feedback(result, "", "");
+      } catch (error) {
+        if (settings.sameView(token)) feedback(result, "error", t("Operation failed · {0}", error.message));
+      }
+    });
+    sync();
+    void task.then(sync, sync);
+  };
+}
+
+function syncViewControls(device, settings, sync) {
+  sync();
+  if (device.cachedSettings) settings.onStatusUpdate(sync);
+  if (device.pendingWork.length) void Promise.allSettled(device.pendingWork).then(sync);
+}
+
+export function createPresetsView(device, settings, presetControls) {
+  return function showPresets() {
+    const token = settings.beginView();
+    presetControls.replaceChildren();
+    if (device.linkEditorOnly) return;
+    const panel = element("section", "control-card");
+    panel.id = "presets-panel";
+    panel.tabIndex = -1;
+    panel.setAttribute("aria-label", t("Presets"));
+    presetControls.append(panel);
+    const run = viewRunner(device, settings, token, sync);
+    const render = device.host ? mountHostPresets(panel, run, device, settings) :
+      mountPresetControls(panel, token, run, device, settings);
+    if (panel.hidden) {
+      panel.hidden = false;
+      feedback(status(panel), "", t("Unavailable for this device connection"));
+      return;
+    }
+    const buttons = panel.querySelectorAll("button");
+    function sync() {
+      if (!settings.sameView(token)) return;
+      for (const button of buttons) button.disabled = device.busy;
+      render(device.busy);
+    }
+    syncViewControls(device, settings, sync);
+  };
+}
+
+export function mountChannelLinks(grid, device, settings, token) {
+  const editable = device.linkEditorOnly || !device.host ? device.liveWrites :
+    device.canRead("link-edit-capabilities") && device.canWriteOp("link-edit-preview") && device.canWriteOp("link-edit-apply");
+  if (editable) return mountLinkEdits(controlCard(grid, t("Channel links")), device, settings, token);
+  if (device.linkEditorOnly || !device.host || !device.canRead("links-json")) return;
+  const run = viewRunner(device, settings, token, sync);
+  const render = mountHostLinks(grid, run, settings);
+  function sync() {
+    if (settings.sameView(token)) render(device.busy);
+  }
+  sync();
+  return sync;
+}
+
 export function createDiagnosticsView(device, settings, diagnosticControls) {
-  const { cachedSettings, queueTask } = device;
-  const { beginView, onStatusUpdate, readStructured, readText, sameView, settingRead } = settings;
+  const { cachedSettings } = device;
+  const { beginView, readStructured, readText, sameView, settingRead } = settings;
 
   function showDiagnostics() {
     const token = beginView();
     diagnosticControls.replaceChildren();
+    if (device.linkEditorOnly) return;
     const grid = element("div", "control-grid");
-    if (device.linkEditorOnly) {
-      if (device.liveWrites) {
-        const syncLinks = mountLinkEdits(controlCard(grid, t("Channel links")), device, settings, token);
-        onStatusUpdate(syncLinks);
-        diagnosticControls.append(grid);
-      }
-      return;
-    }
-    const presetsPanel = cachedSettings ? element("details", "control-card") : controlCard(grid, "Presets");
-    presetsPanel.id = "presets-panel";
-    presetsPanel.tabIndex = -1;
-    if (cachedSettings) {
-      presetsPanel.append(element("summary", "", "Presets"));
-      grid.append(presetsPanel);
-    }
+    const run = viewRunner(device, settings, token, syncControls);
     const reportsPanel = cachedSettings || device.host ? null : controlCard(grid, t("Device status"));
     const firPanel = controlCard(grid, t("FIR coefficients"));
     const dumpPanel = controlCard(grid, t("Configuration"));
     const syncTestTone = (!device.host || device.canRead("test-tone")) && mountTestTone(grid, device, settings, run);
-    const editLinks = device.liveWrites || (device.host && device.canRead("link-edit-capabilities") &&
-      device.canWriteOp("link-edit-preview") && device.canWriteOp("link-edit-apply"));
-    const syncLinks = editLinks ?
-      mountLinkEdits(controlCard(grid, t("Channel links")), device, settings, token) : undefined;
+    if (device.host && device.canRead("mini-links-json")) mountMiniReports(grid, run, device, settings);
     diagnosticControls.append(grid);
 
     function syncControls() {
       if (!sameView(token)) return;
-      const busy = device.busy;
-      for (const panel of [presetsPanel, reportsPanel, firPanel, dumpPanel]) {
-        for (const control of panel?.querySelectorAll("button") ?? []) control.disabled = busy;
+      for (const panel of [reportsPanel, firPanel, dumpPanel]) {
+        for (const control of panel?.querySelectorAll("button") ?? []) control.disabled = device.busy;
       }
-      renderPresets(busy);
       if (syncTestTone) syncTestTone();
-      syncLinks?.();
     }
-
-    function run(result, message, work) {
-      if (!sameView(token) || device.busy) return;
-      feedback(result, "pending", message);
-      const task = queueTask(async () => {
-        try {
-          if (!sameView(token)) return;
-          await work();
-          if (sameView(token) && result.dataset.state === "pending") feedback(result, "", "");
-        } catch (error) {
-          if (sameView(token)) feedback(result, "error", t("Operation failed · {0}", error.message));
-        }
-      });
-      syncControls();
-      void task.then(syncControls, syncControls);
-    }
-
-    const renderPresets = device.host ? mountHostPresets(presetsPanel, run, device, settings) :
-      mountPresetControls(presetsPanel, token, run, device, settings);
-    if (device.host && !editLinks && device.canRead("links-json")) mountHostLinks(grid, run, settings);
-    if (device.host && device.canRead("mini-links-json")) mountMiniReports(grid, run, device, settings);
 
     function outputFor(panel, includeFirDownload = false) {
       const output = element("pre", "diagnostic-output");
@@ -281,20 +307,8 @@ export function createDiagnosticsView(device, settings, diagnosticControls) {
     }
     dumpPanel.hidden = !dumpActions.childElementCount;
     dumpPanel.insertBefore(dumpActions, dumpPanel.querySelector(".control-feedback"));
-    syncControls();
-    if (device.cachedSettings) onStatusUpdate(syncControls);
-    if (device.pendingWork.length) {
-      void Promise.allSettled(device.pendingWork).then(syncControls);
-    }
+    syncViewControls(device, settings, syncControls);
   }
 
-  function openPresets() {
-    const panel = diagnosticControls.querySelector("#presets-panel");
-    if (!panel) return;
-    if (panel.tagName === "DETAILS") panel.open = true;
-    (panel.querySelector("summary") ?? panel).focus({ preventScroll: true });
-    panel.scrollIntoView({ block: "start" });
-  }
-
-  return { show: showDiagnostics, openPresets };
+  return { show: showDiagnostics };
 }

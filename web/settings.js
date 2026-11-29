@@ -10,14 +10,29 @@ export function mountSettings(device) {
     document.querySelector("#nav-routing").hidden = !device.canRead("matrix-json");
     document.querySelector("#nav-crossover").hidden = !device.canRead("crossovers-json");
     document.querySelector(".diagnostic-links").hidden = true;
-    document.querySelector("#open-presets").disabled = !device.canRead("active-preset-slot") && !device.canRead("presets-json") &&
+    const noPresets = !device.canRead("active-preset-slot") && !device.canRead("presets-json") &&
       !device.canWriteOp("preset-store") && !device.canWriteOp("preset-recall");
+    document.querySelector("#open-presets").disabled = noPresets;
+    document.querySelector("#nav-presets").disabled = noPresets;
   }
+  const channelPicker = document.querySelector("#shared-channel-picker");
   const channelSelect = document.querySelector("#channel-select");
+  const channelIds = [...inputIds, ...outputIds];
+  let selectedChannel;
+  const channelViews = new Set(["channel", "eq", "crossover", "dynamics"]);
   const channelControls = document.querySelector("#channel-controls");
   const routingControls = document.querySelector("#routing-controls");
   const crossoverControls = document.querySelector("#crossover-controls");
-  const crossoverSelection = { channel: outputIds[0] };
+  const eqControls = document.querySelector("#eq-controls");
+  const dynamicsControls = document.querySelector("#dynamics-controls");
+  const presetControls = document.querySelector("#preset-controls");
+  const crossoverSelection = {
+    channel: outputIds[0],
+    select(channel) {
+      this.channel = selectedChannel = channel;
+      channelSelect.value = channel;
+    },
+  };
   const diagnosticControls = document.querySelector("#diagnostic-controls");
   let revision = 0;
   const statusUpdates = new Set();
@@ -80,6 +95,23 @@ export function mountSettings(device) {
     }
   }
 
+  function syncChannelPicker(view) {
+    channelPicker.hidden = !channelViews.has(view) || device.linkEditorOnly;
+    if (channelPicker.hidden) return;
+    const eligible = view !== "crossover" ? channelIds : channelIds.filter((id) => {
+      if (device.host && !device.canRead("crossovers-json", id)) return false;
+      return outputIds.includes(id) || device.firmware === "DSP408 V0104" ||
+        device.host?.readChannels?.["crossovers-json"]?.includes(id);
+    });
+    const fallback = view === "crossover" && eligible.includes(crossoverSelection.channel) ?
+      crossoverSelection.channel : eligible[0];
+    const current = eligible.includes(selectedChannel) ? selectedChannel : fallback;
+    channelSelect.replaceChildren(...eligible.map((id) => option(id, channelLabel(device.channels, id))));
+    channelSelect.disabled = !eligible.length;
+    channelSelect.value = current ?? "";
+    if (view === "crossover") crossoverSelection.channel = current;
+  }
+
   async function readDeviceStatus(options) {
     try {
       if (!liveConsole && !device.capabilities) await getCapabilities();
@@ -93,26 +125,22 @@ export function mountSettings(device) {
   }
 
   function discardPresetDrafts() {
-    channelControls.replaceChildren();
-    routingControls.replaceChildren();
-    crossoverControls.replaceChildren();
+    for (const root of [channelControls, routingControls, eqControls, crossoverControls, dynamicsControls]) root.replaceChildren();
     device.discardGainDrafts();
   }
 
   function refreshPresetView() {
     const active = device.activeView;
-    if (active === "channel" || active === "routing" || active === "crossover") void showView(active);
+    if (channelViews.has(active) || active === "routing") void showView(active);
   }
 
   const settings = {
     discardCrossoverReadback() { crossoverControls.replaceChildren(); },
-    openCrossovers(channel) { openView("crossover", () => { crossoverSelection.channel = channel; }); },
     beginView, sameView, onStatusUpdate, settingSupported, firImportSupported, settingRead, readText, readStructured,
     updateChannelLabels, readDeviceStatus, discardPresetDrafts, refreshPresetView,
   };
   let formsReady;
   let forms;
-  let diagnostics;
   function loadForms() {
     formsReady ??= import("./settings-forms.js")
       .then(({ createSettingForms }) => {
@@ -126,7 +154,8 @@ export function mountSettings(device) {
     return formsReady;
   }
 
-  const viewRoots = { channel: channelControls, routing: routingControls, crossover: crossoverControls, diagnostics: diagnosticControls };
+  const viewRoots = { channel: channelControls, routing: routingControls, eq: eqControls, crossover: crossoverControls,
+    dynamics: dynamicsControls, presets: presetControls, diagnostics: diagnosticControls };
   const loadViews = {
     async channel() {
       const [{ createChannelView }, forms] = await Promise.all([import("./settings-channel.js"), loadForms()]);
@@ -136,20 +165,34 @@ export function mountSettings(device) {
       const [{ createRoutingView }, forms] = await Promise.all([import("./settings-routing.js"), loadForms()]);
       return createRoutingView(device, settings, forms, routingControls);
     },
+    async eq() {
+      const { createEqView } = await import("./settings-eq.js");
+      return createEqView(device, settings, channelSelect, eqControls);
+    },
     async crossover() {
       const [{ createCrossoverView }, forms] = await Promise.all([import("./settings-crossover.js"), loadForms()]);
       return createCrossoverView(device, settings, forms, crossoverControls, crossoverSelection);
     },
     async diagnostics() {
       const { createDiagnosticsView } = await import("./settings-diagnostics.js");
-      diagnostics = createDiagnosticsView(device, settings, diagnosticControls);
-      return diagnostics.show;
+      return createDiagnosticsView(device, settings, diagnosticControls).show;
+    },
+    async dynamics() {
+      const [{ createDynamicsView }, forms] = await Promise.all([import("./settings-dynamics.js"), loadForms()]);
+      return createDynamicsView(device, settings, forms, channelSelect, dynamicsControls);
+    },
+    async presets() {
+      const { createPresetsView } = await import("./settings-diagnostics.js");
+      return createPresetsView(device, settings, presetControls);
     },
   };
   const loadedViews = new Map();
 
   let renderedView;
+  let disposeView;
   async function showView(name, afterRender) {
+    disposeView?.();
+    disposeView = undefined;
     renderedView = undefined;
     const token = beginView();
     const root = viewRoots[name];
@@ -162,7 +205,7 @@ export function mountSettings(device) {
     try {
       const show = await loadedViews.get(name);
       if (sameView(token)) {
-        show();
+        disposeView = show();
         renderedView = name;
         afterRender?.();
       }
@@ -175,61 +218,75 @@ export function mountSettings(device) {
     }
   }
 
-  function canLeaveView(view) {
-    const messages = { channel: t("Discard unapplied changes to this channel?"),
-      routing: t("Discard unapplied routing changes?"), crossover: t("Discard unapplied crossover changes?") };
-    return !messages[view] || !forms?.hasDrafts(viewRoots[view]) || window.confirm(messages[view]);
+  function hasViewDrafts(view) {
+    const root = viewRoots[view];
+    return Boolean(root && (forms?.hasDrafts(root) || root.querySelector(".eq-band-list .draft, .eq-point.draft") ||
+      root.querySelector("[data-preset-draft]")?.value));
   }
 
-  function openView(next, afterRender) {
-    if (next !== device.activeView && !canLeaveView(device.activeView)) return;
+  function canLeaveView(view) {
+    const messages = { channel: "Discard unapplied changes to this channel?", routing: "Discard unapplied routing changes?",
+      crossover: "Discard unapplied crossover changes?", eq: "Discard unapplied EQ changes?" };
+    return !hasViewDrafts(view) || window.confirm(t(messages[view] ?? "Discard unapplied changes?"));
+  }
+
+  function openView(next, { channel, afterRender } = {}) {
+    const switching = next !== device.activeView;
+    if ((switching || channel && channel !== selectedChannel) && !canLeaveView(device.activeView)) return false;
+    if (channel) selectedChannel = channel;
     const pinnedTop = Number.parseFloat(getComputedStyle(navigation).insetBlockStart);
-    if (navigation.getBoundingClientRect().top <= pinnedTop + 1) {
+    if (switching && navigation.getBoundingClientRect().top <= pinnedTop + 1) {
       navigation.parentElement.scrollIntoView({ block: "start" });
     }
-    if (next === device.activeView) {
-      if (afterRender) {
+    if (!switching) {
+      if (channel) {
+        syncChannelPicker(next);
+        void showView(next, afterRender);
+      } else if (afterRender) {
         if (renderedView === next) afterRender();
         else void showView(next, afterRender);
       }
-      return;
+      return true;
     }
     viewRoots[device.activeView]?.closest("dialog[open]")?.close();
     device.selectView(next);
     for (const tab of views) {
       const active = tab.dataset.view === next;
       document.getElementById(tab.getAttribute("aria-controls")).hidden = !active;
-      if (active) tab.setAttribute("aria-current", "page");
-      else tab.removeAttribute("aria-current");
+      if (active) {
+        tab.setAttribute("aria-current", "page");
+        if (tab.closest(".view-tabs")) tab.scrollIntoView({ block: "nearest", inline: "nearest" });
+      } else tab.removeAttribute("aria-current");
     }
+    syncChannelPicker(next);
     device.refreshPreview();
     void showView(next, afterRender);
+    return true;
   }
 
   for (const nav of views) {
     nav.addEventListener("click", () => openView(nav.dataset.view));
   }
-  document.querySelector("#open-presets")?.addEventListener("click", () => {
-    openView("diagnostics", () => diagnostics.openPresets());
+  document.querySelector("#open-presets").addEventListener("click", () => {
+    openView("presets", { afterRender: () => presetControls.querySelector("#presets-panel")?.focus({ preventScroll: true }) });
   });
-  channelSelect.append(...[...inputIds, ...outputIds].map((id) => option(id)));
-  let selectedChannel = channelSelect.value;
   document.querySelector("#view-overview").addEventListener("click", (event) => {
     const button = event.target.closest(".channel-name button");
     if (!button) return;
-    selectedChannel = button.closest(".channel").dataset.channel;
-    channelSelect.value = selectedChannel;
-    openView("channel");
-    channelSelect.focus();
+    if (openView("channel", { channel: button.closest(".channel").dataset.channel })) channelSelect.focus();
   });
   channelSelect.addEventListener("change", () => {
-    if (channelSelect.value === selectedChannel) return;
-    if (!canLeaveView("channel")) {
-      channelSelect.value = selectedChannel;
-      return;
+    const next = channelSelect.value;
+    const view = device.activeView;
+    if (view === "crossover") {
+      const row = Array.from(crossoverControls.querySelectorAll(".crossover-row"))
+        .find((item) => item.getAttribute("aria-controls") === "crossover-editor-" + next);
+      if (row) {
+        row.click();
+        return;
+      }
     }
-    selectedChannel = channelSelect.value;
-    void showView("channel");
+    if (!openView(view, { channel: next })) syncChannelPicker(view);
   });
   function sync() {
     updateChannelLabels(device.channels);
@@ -237,9 +294,7 @@ export function mountSettings(device) {
     const view = viewRoots[device.activeView];
     if (view) forms?.enableForms(view);
   }
-  sync.hasDrafts = () => {
-    const view = viewRoots[device.activeView];
-    return Boolean(document.querySelector("dialog[open] .eq-band-list .draft, dialog[open] .eq-point.draft") || view && (forms?.hasDrafts(view) || view.querySelector("[data-preset-draft]")?.value));
-  };
+  sync.hasDrafts = () => Boolean(document.querySelector("dialog[open] .eq-band-list .draft, dialog[open] .eq-point.draft") ||
+    hasViewDrafts(device.activeView));
   return sync;
 }

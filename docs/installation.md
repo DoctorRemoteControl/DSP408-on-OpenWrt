@@ -149,7 +149,7 @@ available on the SSH command path, and enables `/etc/init.d/dsp408`.
 Use the same MIPS binary and HTTPS credential directory for the LAN
 link editor. Pass `--link-editor` as the install mode in place of
 `--sample`. This starts the meter service and enables checked LAN link
-editing in **Diagnostics → Channel links** and through `dspctl`.
+editing in **Channels → Channel links** and through `dspctl`.
 
 ```sh
 credentials="$HOME/.local/share/dsp408/web-access"

@@ -1,5 +1,8 @@
-import { basicFields, compressor, crossoverFields, crossoverPasses, dynamicsSettingsEditable, filterFields,
-  firImportName, firImportSize, firMode, gate, limiter, peqBands } from "../web/settings-channel.js";
+import { basicFields, firImportName, firImportSize } from "../web/settings-channel.js";
+import { crossoverFields, crossoverPasses } from "../web/settings-crossover.js";
+import { compressor, dynamicsSettingsEditable, gate, limiter } from "../web/settings-dynamics.js";
+import { filterFields, peqBands } from "../web/settings-eq.js";
+import { firMode } from "../web/settings-fir.js";
 import { formatFirBackup, firWindowField, testToneSineField, testToneSourceField } from "../web/settings-diagnostics.js";
 import { presetName, userPresets } from "../web/settings-presets.js";
 import { matrixGainField } from "../web/settings-routing.js";

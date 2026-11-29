@@ -142,7 +142,7 @@ function createBank(panel) {
 
 // The channel card and the comparison view share the same verified pair and draft handling.
 export async function populateCrossovers(panel, device, settings, forms, token, { channel, selection, invalidateRead }) {
-  const ids = selection ? device.outputIds : [channel];
+  const ids = selection ? device.outputIds.filter((id) => !device.host || device.canRead("crossovers-json", id)) : [channel];
   const crossoverRow = (data, id) => {
     const group = (device.host || data.firmware === "DSP408 V0104") && device.inputIds?.includes(id) ? data.inputs : data.outputs;
     return Array.isArray(group) ? group.find((item) => item?.channel === id) : undefined;
@@ -263,7 +263,8 @@ export async function populateCrossovers(panel, device, settings, forms, token, 
       draftStatus.hidden = true;
       heading.append(draftStatus);
       const marker = cutoffRow(bank.list, id, label, () => {
-        selection.channel = id;
+        if (selection.select) selection.select(id);
+        else selection.channel = id;
         showSelection(true);
       });
       back.addEventListener("click", () => marker.row.focus());
@@ -274,18 +275,20 @@ export async function populateCrossovers(panel, device, settings, forms, token, 
     record.linkNote = element("p", "crossover-link-note", linkNote(record.link));
     parent.append(record.linkNote);
     const passes = element("div", "crossover-passes");
-    if (initial.firmware === "FIR408 V0113P" && device.outputIds.includes(id) && device.canRead("fir-mode-json", id)) {
-      const modePanel = element("section", "crossover-signal-path");
-      parent.append(modePanel);
+    if (initial.firmware === "FIR408 V0113P" && device.outputIds.includes(id)) {
       let generator;
-      const onMode = (mode) => {
-        record.mode = mode;
-        const firActive = mode === "fir";
-        passes.hidden = firActive;
-        if (record.warning) record.warning.hidden = firActive;
-        record.marker?.setMode(mode);
-        if (firActive && !generator && device.canRead("fir-json", id)) {
+      let showStandby = false;
+      const generatorId = "crossover-fir-" + id;
+      const generatorButton = device.canRead("fir-json", id) && button(t("FIR generator"));
+      function syncGenerator() {
+        if (!generatorButton) return;
+        const firActive = record.mode === "fir";
+        const visible = firActive || showStandby;
+        generatorButton.hidden = firActive;
+        generatorButton.setAttribute("aria-expanded", String(visible));
+        if (visible && !generator) {
           generator = element("section", "crossover-fir");
+          generator.id = generatorId;
           generator.append(element("h4", "", t("FIR generator")));
           parent.append(generator);
           forms.manualRead(generator, t("Read FIR generator"), token,
@@ -297,18 +300,38 @@ export async function populateCrossovers(panel, device, settings, forms, token, 
               },
             }), device.cachedSettings);
         }
-        if (generator) generator.hidden = !firActive;
+        if (generator) generator.hidden = !visible;
+      }
+      if (generatorButton) {
+        generatorButton.className = "crossover-generator-toggle";
+        generatorButton.setAttribute("aria-controls", generatorId);
+        generatorButton.setAttribute("aria-expanded", "false");
+        generatorButton.addEventListener("click", () => {
+          showStandby = !showStandby;
+          syncGenerator();
+        });
+        record.generatorButton = generatorButton;
+      }
+      const onMode = (mode) => {
+        record.mode = mode;
+        passes.hidden = mode === "fir";
+        if (record.warning) record.warning.hidden = passes.hidden;
+        record.marker?.setMode(mode);
+        syncGenerator();
         drawPlot(record);
       };
-      const showModeError = (error) => {
-        if (settings.sameView(token)) feedback(status(modePanel), "error", t("Read failed · {0}", error.message));
-      };
-      const modeRead = populateFirMode(modePanel, device, settings, forms, id, token, {
-        onMode, onReadBack: () => readBack(), canEdit: () => record.link.state === "independent",
-      }).then((refresh) => {
-        if (refresh) record.refreshMode = () => refresh().catch(showModeError);
-      }).catch(showModeError);
-      modeReads.push(modeRead);
+      if (device.canRead("fir-mode-json", id)) {
+        const modePanel = element("section", "crossover-signal-path");
+        parent.append(modePanel);
+        const showModeError = (error) => {
+          if (settings.sameView(token)) feedback(status(modePanel), "error", t("Read failed · {0}", error.message));
+        };
+        modeReads.push(populateFirMode(modePanel, device, settings, forms, id, token, {
+          onMode, onReadBack: () => readBack(), canEdit: () => record.link.state === "independent",
+        }).then((refresh) => {
+          if (refresh) record.refreshMode = () => refresh().catch(showModeError);
+        }).catch(showModeError));
+      }
     }
     if (bank) {
       const canDrag = (pass) => record.cutoffs.has(pass) &&
@@ -325,6 +348,7 @@ export async function populateCrossovers(panel, device, settings, forms, token, 
     }
     drawPlot(record);
     parent.append(passes);
+    if (record.generatorButton) parent.append(record.generatorButton);
     record.renderPasses = (output) => {
       passes.replaceChildren();
       record.updates.clear();
@@ -409,8 +433,10 @@ export function createCrossoverView(device, settings, forms, controls, selection
   return function show() {
     const token = settings.beginView();
     controls.replaceChildren();
-    const populate = (panel, invalidateRead) =>
-      populateCrossovers(panel, device, settings, forms, token, { selection, invalidateRead });
+    const populate = (panel, invalidateRead) => {
+      const filterScope = device.inputIds.includes(selection.channel) ? { channel: selection.channel } : { selection };
+      return populateCrossovers(panel, device, settings, forms, token, { ...filterScope, invalidateRead });
+    };
     if (device.liveConsole) {
       forms.manualRead(controls, t("Read crossovers"), token, populate, device.cachedSettings);
       return;

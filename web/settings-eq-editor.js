@@ -6,7 +6,7 @@ import { showWorkspaceDialog } from "./workspace-fullscreen.js";
 const bandValues = (band) => !band ? ["", "", "", "", ""] : [band.frequency_hz.toFixed(2), band.q.toFixed(3), band.gain_db.toFixed(1),
   band.type, band.bypass ? "on" : "off"];
 
-function configurePhonePages(dialog, editor, plot, controls, fullscreen, mode) {
+function configurePhonePages(editor, plot, controls, fullscreen, mode, signal) {
   const landscape = window.matchMedia("(pointer: coarse) and (orientation: landscape) and (min-width: 32rem) and (max-height: 32rem)");
   const switcher = element("div", "eq-page-switch");
   switcher.setAttribute("role", "group");
@@ -29,8 +29,9 @@ function configurePhonePages(dialog, editor, plot, controls, fullscreen, mode) {
   function show(next) {
     page = next;
     const paged = landscape.matches;
-    if (paged) dialog.dataset.eqPage = page;
-    else delete dialog.dataset.eqPage;
+    const surface = editor.parentElement;
+    if (paged) surface.dataset.eqPage = page;
+    else delete surface.dataset.eqPage;
     switcher.hidden = !paged || editor.hidden;
     const leaving = page === "curve" ? controls : plot;
     if (paged && leaving.contains(document.activeElement)) {
@@ -44,12 +45,17 @@ function configurePhonePages(dialog, editor, plot, controls, fullscreen, mode) {
   }
 
   const sync = () => show(page);
-  curve.addEventListener("click", () => show("curve"));
-  band.addEventListener("click", () => show("band"));
-  landscape.addEventListener("change", sync);
-  dialog.addEventListener("close", () => landscape.removeEventListener("change", sync), { once: true });
+  curve.addEventListener("click", () => show("curve"), { signal });
+  band.addEventListener("click", () => show("band"), { signal });
+  landscape.addEventListener("change", sync, { signal });
 
-  dialog.addEventListener("touchstart", event => {
+  // Both nodes travel with the editor between its tab and fullscreen dialog.
+  function listen(type, handler) {
+    for (const node of [fullscreen.parentElement, editor]) {
+      node.addEventListener(type, handler, { passive: true, signal });
+    }
+  }
+  listen("touchstart", event => {
     start = undefined;
     if (!landscape.matches || editor.hidden || event.touches.length !== 1 ||
         event.target.closest(".eq-point, input, select, textarea")) return;
@@ -58,9 +64,9 @@ function configurePhonePages(dialog, editor, plot, controls, fullscreen, mode) {
     if (scroll && (page === "band" ? scroll.scrollTop > 1 :
         scroll.scrollTop + scroll.clientHeight < scroll.scrollHeight - 1)) return;
     start = event.touches[0];
-  }, { passive: true });
-  dialog.addEventListener("touchcancel", () => { start = undefined; });
-  dialog.addEventListener("touchend", event => {
+  });
+  listen("touchcancel", () => { start = undefined; });
+  listen("touchend", event => {
     const from = start;
     start = undefined;
     if (!from || event.touches.length || !landscape.matches) return;
@@ -68,12 +74,12 @@ function configurePhonePages(dialog, editor, plot, controls, fullscreen, mode) {
     const dy = end.clientY - from.clientY;
     if (Math.abs(dy) < 44 || Math.abs(dy) < 1.4 * Math.abs(end.clientX - from.clientX)) return;
     show(dy < 0 ? "band" : "curve");
-  }, { passive: true });
+  });
   sync();
   return { landscape, sync, select(index) { band.textContent = t("Band {0}", index + 1); } };
 }
 
-function createBandTable(count, selectBand) {
+function createBandTable(count, selectBand, signal) {
   const panel = element("div", "eq-band-table");
   panel.hidden = true;
   const table = element("table");
@@ -92,7 +98,7 @@ function createBandTable(count, selectBand) {
     heading.scope = "row";
     heading.append(control);
     row.append(heading);
-    control.addEventListener("click", () => selectBand(index));
+    control.addEventListener("click", () => selectBand(index), { signal });
     const cells = Array.from({ length: 5 }, () => row.insertCell());
     return { control, cells };
   });
@@ -114,7 +120,11 @@ function createBandTable(count, selectBand) {
   };
 }
 
-export function openEqEditor(device, { channel, count, specs, readBands, onStatusUpdate, isCurrent, canEdit }) {
+/** Mount in an EQ tab or open a standalone dialog. Dispose when retiring the owning view. */
+export function openEqEditor(device, { channel, count, specs, readBands, onStatusUpdate, isCurrent, canEdit, mount }) {
+  const lifetime = new AbortController();
+  const { signal } = lifetime;
+  const inline = mount ? element("section", "eq-editor eq-inline") : null;
   const dialog = element("dialog", "workspace-dialog eq-editor");
   const header = element("header");
   const label = channelLabel(device.channels, channel);
@@ -123,6 +133,7 @@ export function openEqEditor(device, { channel, count, specs, readBands, onStatu
   title.append(element("span", "eq-title-wide", title.title), element("span", "eq-title-phone", "PEQ · " + label));
   title.id = "eq-editor-title";
   dialog.setAttribute("aria-labelledby", title.id);
+  inline?.setAttribute("aria-labelledby", title.id);
   const close = button(t("Close"));
   close.className = "icon-only";
   close.dataset.icon = "close";
@@ -131,8 +142,14 @@ export function openEqEditor(device, { channel, count, specs, readBands, onStatu
   close.autofocus = true;
   const fullscreen = button(t("Full screen"));
   fullscreen.className = "icon-only";
+  const expand = inline ? button(t("Full screen")) : null;
+  if (expand) {
+    expand.className = "icon-only";
+    expand.dataset.icon = "expand";
+    expand.title = expand.textContent;
+  }
   header.append(title, fullscreen, close);
-  dialog.append(header);
+  if (expand) header.append(expand);
 
   const loading = element("div", "eq-editor-loading");
   const loadResult = status(loading);
@@ -146,16 +163,16 @@ export function openEqEditor(device, { channel, count, specs, readBands, onStatu
   viewSwitch.setAttribute("aria-label", t("EQ view"));
   const phoneMode = element("select", "eq-phone-mode");
   phoneMode.setAttribute("aria-label", t("EQ view"));
-  phoneMode.addEventListener("change", () => showView(phoneMode.value));
+  phoneMode.addEventListener("change", () => showView(phoneMode.value), { signal });
   const viewButtons = [["magnitude", t("Magnitude")], ["phase", "Phase"], ["bands", t("Band values")]].map(([key, label]) => {
     const control = button(label);
     control.setAttribute("aria-pressed", String(key === "magnitude"));
-    control.addEventListener("click", () => showView(key));
+    control.addEventListener("click", () => showView(key), { signal });
     viewSwitch.append(control);
     phoneMode.add(new Option(label, key));
     return [key, control];
   });
-  const table = createBandTable(count, selectBand);
+  const table = createBandTable(count, selectBand, signal);
   plot.append(viewSwitch, table.panel);
   const sidebar = element("div", "eq-editor-controls");
   const bandList = element("div", "eq-band-list");
@@ -164,7 +181,7 @@ export function openEqEditor(device, { channel, count, specs, readBands, onStatu
   const bandButtons = Array.from({ length: count }, (_, index) => {
     const control = button(String(index + 1));
     control.setAttribute("aria-label", `Band ${index + 1}`);
-    control.addEventListener("click", () => selectBand(index));
+    control.addEventListener("click", () => selectBand(index), { signal });
     bandList.append(control);
     return control;
   });
@@ -179,8 +196,9 @@ export function openEqEditor(device, { channel, count, specs, readBands, onStatu
   readOnly.textContent = t("Read only · Editing requires current channel status and write access");
   sidebar.append(bandList, form);
   editor.append(plot, sidebar);
-  dialog.append(loading, editor);
-  const pages = configurePhonePages(dialog, editor, plot, sidebar, fullscreen, phoneMode);
+  const content = [header, loading, editor];
+  (inline ?? dialog).append(...content);
+  const pages = configurePhonePages(editor, plot, sidebar, fullscreen, phoneMode, signal);
 
   const drafts = new Map();
   let bands = [];
@@ -189,7 +207,8 @@ export function openEqEditor(device, { channel, count, specs, readBands, onStatu
   let view = "magnitude";
   let saving = false;
   let needsRead = false;
-  const editable = () => Boolean(bands[selected]) && dialog.open && isCurrent() && !saving && !needsRead && canEdit();
+  const active = () => !signal.aborted && (dialog.open || inline?.isConnected);
+  const editable = () => Boolean(bands[selected]) && active() && isCurrent() && !saving && !needsRead && canEdit();
   const curve = createEqCurve(plot, {
     count, selectBand, editable, valuesForBand, phoneLayout: pages.landscape,
     dragBand(frequency, gain) {
@@ -240,7 +259,7 @@ export function openEqEditor(device, { channel, count, specs, readBands, onStatu
   }
 
   function syncWriteAccess() {
-    if (!dialog.open || editor.hidden) return;
+    if (!active() || editor.hidden) return;
     const enabled = editable();
     fields.disabled = !enabled;
     apply.disabled = !enabled || !drafts.get(selected)?.valid;
@@ -290,11 +309,11 @@ export function openEqEditor(device, { channel, count, specs, readBands, onStatu
     try {
       const loaded = await device.queueTask(async () => {
         await device.ready;
-        if (dialog.open && isCurrent()) return readBands();
+        if (active() && isCurrent()) return readBands();
       });
-      if (!dialog.open) return;
+      if (!active()) return;
       if (!loaded || !isCurrent()) {
-        dialog.close();
+        dispose();
         return;
       }
       loadBands(loaded);
@@ -303,14 +322,14 @@ export function openEqEditor(device, { channel, count, specs, readBands, onStatu
       pages.sync();
       showBand();
     } catch (error) {
-      if (!dialog.open) return;
+      if (!active()) return;
       if (device.liveWrites) device.showReadError(error);
       feedback(loadResult, "error", t("Read failed · {0}", error.message));
       retry.hidden = false;
     }
   }
 
-  form.addEventListener("input", updateDraft);
+  form.addEventListener("input", updateDraft, { signal });
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     const draft = drafts.get(selected);
@@ -326,7 +345,7 @@ export function openEqEditor(device, { channel, count, specs, readBands, onStatu
     feedback(result, "pending", t("Applying band {0}…", index + 1));
     try {
       await device.queueTask(async () => {
-        if (!isCurrent() || !canEdit()) {
+        if (!active() || !isCurrent() || !canEdit()) {
           feedback(result, "error", t("Read the current channel status in Overview first"));
           return;
         }
@@ -339,7 +358,10 @@ export function openEqEditor(device, { channel, count, specs, readBands, onStatu
         }
         const message = writeError ? t("Change could not be confirmed · {0}", writeError.message) : t("DSP acknowledged the change");
         try {
-          loadBands(await readBands());
+          if (!active() || !isCurrent()) return;
+          const freshBands = await readBands();
+          if (!active() || !isCurrent()) return;
+          loadBands(freshBands);
           if (writeError?.httpStatus !== 409) drafts.delete(index);
           else if (device.host && drafts.has(index)) drafts.get(index).version = settingsVersion;
           feedback(result, writeError ? "error" : response?.acknowledgedOnly ? "" : "success", writeError ? message : response?.acknowledgedOnly ? t("Command accepted · Readback pending") : t("Change confirmed"));
@@ -352,28 +374,68 @@ export function openEqEditor(device, { channel, count, specs, readBands, onStatu
       });
     } finally {
       saving = false;
-      showBand();
+      if (active()) showBand();
     }
-  });
+  }, { signal });
 
   function requestClose() {
-    if (saving || (drafts.size && !window.confirm(t("Discard unapplied EQ changes?")))) return;
+    if (saving || (!inline && drafts.size && !window.confirm(t("Discard unapplied EQ changes?")))) return;
     dialog.close();
   }
 
-  close.addEventListener("click", requestClose);
-  retry.addEventListener("click", load);
+  close.addEventListener("click", requestClose, { signal });
+  retry.addEventListener("click", load, { signal });
   dialog.addEventListener("cancel", (event) => {
     event.preventDefault();
     requestClose();
-  });
+  }, { signal });
   const stopStatusUpdates = onStatusUpdate(syncWriteAccess);
-  dialog.addEventListener("close", () => {
+  function dispose() {
+    if (signal.aborted) return;
+    lifetime.abort();
     stopStatusUpdates();
     curve.disconnect();
+    if (dialog.open) dialog.close();
     dialog.remove();
-  }, { once: true });
-  document.body.append(dialog);
-  showWorkspaceDialog(dialog, { fullscreen: pages.landscape.matches, toggle: fullscreen });
+    inline?.remove();
+  }
+
+  function mountInline() {
+    fullscreen.hidden = true;
+    close.hidden = true;
+    expand.hidden = false;
+    inline.append(...content);
+    mount.append(inline);
+    pages.sync();
+  }
+
+  function openDialog() {
+    if (signal.aborted || dialog.open) return;
+    if (inline) {
+      expand.hidden = true;
+      fullscreen.hidden = false;
+      close.hidden = false;
+      dialog.append(...content);
+      inline.remove();
+    }
+    document.body.append(dialog);
+    pages.sync();
+    showWorkspaceDialog(dialog, { fullscreen: Boolean(inline) || pages.landscape.matches, toggle: fullscreen });
+    // The shared workspace restores the LEDs and releases fullscreen before the header moves back.
+    dialog.addEventListener("close", () => {
+      if (!inline) { dispose(); return; }
+      dialog.remove();
+      if (!signal.aborted) {
+        mountInline();
+        expand.focus({ preventScroll: true });
+      }
+    }, { once: true });
+  }
+
+  if (inline) {
+    expand.addEventListener("click", openDialog, { signal });
+    mountInline();
+  } else openDialog();
   void load();
+  return dispose;
 }

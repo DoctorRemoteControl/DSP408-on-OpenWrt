@@ -1,33 +1,8 @@
 import { t } from "./i18n.js";
-import { button, channelLabel, controlCard, displayDecimal, element, errorCard, feedback, firTapCount, gainRange, makeField,
+import { button, channelLabel, controlCard, element, errorCard, feedback, firTapCount, gainRange, makeField,
   numberField, readOnlyValues, reloadButton, selectField, status } from "./settings-fields.js";
-import { openEqEditor } from "./settings-eq-editor.js";
+import { mountChannelLinks } from "./settings-diagnostics.js";
 
-import { populateCrossovers } from "./settings-crossover.js";
-import { firMode, populateFirGenerator, populateFirMode } from "./settings-fir.js";
-export { crossoverFields, crossoverPasses } from "./settings-crossover.js";
-export { firMode } from "./settings-fir.js";
-
-const frequencyField = () => numberField(t("Frequency (Hz)"), 19.686266, 20160);
-const settingsVersionPattern = /^[1-9][0-9]{0,18}$/;
-const ratioLabels = ["1:1.0", "1:1.1", "1:1.3", "1:1.5", "1:1.7", "1:2.0", "1:2.5", "1:3.0",
-  "1:3.5", "1:4.0", "1:5.0", "1:6.0", "1:8.0", "1:10", "1:20", t("Limit")];
-const compressorTypeLabels = ["Bypass", "LC6", "LC12", "HC6", "HC12", "1.0", "2.0", "3.0", "5.0", "10.0"];
-const indexedChoices = (labels) => labels.map((label, index) => [String(index), displayDecimal(label)]);
-const dynamicsFields = [
-  numberField(t("Threshold (dB)"), -90, 20),
-  selectField(t("Ratio"), indexedChoices(ratioLabels)),
-  numberField(t("Attack (ms)"), 1, 999, 1),
-  numberField(t("Release (ms)"), 10, 3000, 1),
-  numberField(t("Knee (dB)"), 0, 12, 1),
-];
-export const filterFields = [
-  frequencyField(),
-  numberField("Q", 0.4, 128),
-  numberField(t("Gain (dB)"), -12, 12),
-  selectField(t("Filter type"), ["peak", "low-shelf", "high-shelf", "lp6", "lp12", "hp6", "hp12", "allpass1", "allpass2"]),
-  selectField("Bypass", [["off", t("Off")], ["on", t("On")]]),
-];
 export const firImportSize = 32768;
 const firNamePattern = /^[\x20-\x7E]{1,8}$/;
 export const firImportName = {
@@ -35,36 +10,6 @@ export const firImportName = {
 };
 const firDecimalPattern = /^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$/;
 const firFloat32Overflow = 2 ** 128 - 2 ** 103;
-const dynamicsKeys = ["threshold_db", "ratio", "attack_ms", "release_ms", "knee_db"];
-export const gate = {
-  title: "Gate",
-  api: "gates-json",
-  op: "gate",
-  keys: ["threshold_db", "attack_ms", "release_ms", "hold_ms"],
-  fields: [numberField(t("Threshold (dB)"), -90, 0), dynamicsFields[2], dynamicsFields[3], numberField(t("Hold (ms)"), 10, 999, 1)],
-};
-export const compressor = {
-  title: t("Input compressor"),
-  api: "input-compressors-json",
-  op: "input-compressor",
-  keys: [...dynamicsKeys, "frequency_hz", "type"],
-  fields: [...dynamicsFields, frequencyField(), selectField(t("Type"), indexedChoices(compressorTypeLabels))],
-};
-export const limiter = {
-  title: "Limiter",
-  api: "limiters-json",
-  op: "limiter",
-  keys: dynamicsKeys,
-  fields: dynamicsFields,
-};
-export function dynamicsSettingsEditable(config, values) {
-  const ratio = config.keys.indexOf("ratio");
-  if (ratio === -1) return true;
-  const knee = config.keys.indexOf("knee_db");
-  return config.fields[ratio].choices.some(([choice]) => choice === values[ratio]) &&
-    Number(values[knee]) >= config.fields[knee].min && Number(values[knee]) <= config.fields[knee].max;
-}
-
 const muteField = selectField(t("Mute"), [["off", t("Unmuted")], ["on", t("Muted")]]);
 const muteValue = (muted) => typeof muted === "boolean" ? (muted ? "on" : "off") : undefined;
 
@@ -76,16 +21,12 @@ export const basicFields = [
   { op: "name", key: "name", field: { label: t("Channel name"), type: "text", maxLength: 8, pattern: "[\\x20-\\x7E]*", required: false } },
 ];
 
-export function peqBands(isInput) {
-  return Array.from({ length: isInput ? 8 : 9 }, (_, index) => String(index + 1));
-}
-
 export function createChannelView(device, settings, forms, channelSelect, channelControls) {
-  const { inputIds, outputIds, liveConsole, liveWrites, previewMode, writableStatus, cachedSettings,
+  const { outputIds, liveConsole, liveWrites, previewMode, writableStatus, cachedSettings,
     request, operationUrl, handleWriteError, queueTask } = device;
-  const { beginView, sameView, onStatusUpdate, settingSupported, updateChannelLabels, readDeviceStatus,
+  const { beginView, sameView, onStatusUpdate, updateChannelLabels, readDeviceStatus,
     readStructured, firImportSupported } = settings;
-  const { enableForms, manualRead, registerForm, replaceWithDrafts, valueFields } = forms;
+  const { enableForms, manualRead, registerForm, valueFields } = forms;
 
   async function showLiveChannelStatus(basic, fir, channel, token) {
     await device.ready;
@@ -208,88 +149,6 @@ export function createChannelView(device, settings, forms, channelSelect, channe
     };
     onStatusUpdate(render);
     render();
-  }
-
-  function peqControl(navigation, channel, token) {
-    const count = device.host?.bandCounts?.[channel] ??
-      (device.host && /^4x4MINI/i.test(device.firmware) ? 7 : peqBands(inputIds.includes(channel)).length);
-    const readBands = async () => {
-      const data = await readStructured("peq-json", { channel });
-      if (data.channel !== channel || !Array.isArray(data.bands) || data.bands.length !== count) {
-        throw new Error(t("Incomplete EQ response for {0}", channel));
-      }
-      if (cachedSettings && (typeof data.settings_version !== "string" ||
-          !settingsVersionPattern.test(data.settings_version))) {
-        throw new Error(t("The current EQ settings version is unavailable"));
-      }
-      const bands = data.bands.map((band, index) => {
-        if (device.host && (band == null || (band.band === index + 1 &&
-            (band.frequency_hz == null || band.q == null || band.gain_db == null || band.type === "unknown" || band.bypass == null)))) return null;
-        if (band?.band !== index + 1 || !Number.isFinite(band.frequency_hz) || !Number.isFinite(band.q) ||
-            !Number.isFinite(band.gain_db) || !filterFields[3].choices.includes(band.type) ||
-            typeof band.bypass !== "boolean") {
-          throw new Error(t("Invalid EQ band {0} for {1}", index + 1, channel));
-        }
-        return band;
-      });
-      return { bands, settingsVersion: data.settings_version };
-    };
-    const open = button(t("Open EQ editor"));
-    open.dataset.icon = "eq";
-    open.addEventListener("click", () => {
-      openEqEditor(device, {
-        channel, count, specs: filterFields, readBands, onStatusUpdate,
-        isCurrent: () => sameView(token),
-        canEdit: () => writableStatus() && settingSupported("peq", channel),
-      });
-    });
-    navigation.append(open);
-  }
-
-  async function populateDynamics(panel, config, channel, token) {
-    let settingsVersion;
-    const readBack = async () => {
-      settingsVersion = undefined;
-      if (liveConsole && !device.firmware) throw new Error(t("Read the current channel status in Overview first"));
-      const data = await readStructured(config.api);
-      const isInput = inputIds.includes(channel);
-      const rows = isInput ? data.inputs : data.outputs;
-      const row = Array.isArray(rows) && rows.find(item => item?.channel === channel);
-      if (row?.channel !== channel) throw new Error(t("Missing {0} settings for {1}", config.title.toLowerCase(), channel));
-      const values = config.keys.map((key, index) => {
-        const value = row[key];
-        const { choices, step } = config.fields[index];
-        if (!Number.isFinite(value) || ((key === "ratio" || step === 1) && !Number.isInteger(value)) ||
-            (choices && key !== "ratio" && !choices.some(([choice]) => choice === String(value)))) {
-          throw new Error(t("Invalid {0} settings for {1}", config.title.toLowerCase(), channel));
-        }
-        if (key === "threshold_db") return value.toFixed(1);
-        if (key === "frequency_hz") return value.toFixed(2);
-        return String(value);
-      });
-      if (dynamicsSettingsEditable(config, values)) {
-        if (cachedSettings && (typeof data.settings_version !== "string" ||
-            !settingsVersionPattern.test(data.settings_version))) {
-          throw new Error(t("The DSP settings snapshot is unavailable"));
-        }
-        settingsVersion = data.settings_version;
-      }
-      return values;
-    };
-    const values = await readBack();
-    if (!sameView(token)) return;
-    if (!dynamicsSettingsEditable(config, values)) {
-      readOnlyValues(panel, config.fields, values);
-      panel.append(element("p", "control-feedback", t("The DSP reports Ratio or Knee outside the supported editing range.")));
-      return;
-    }
-    const transport = device.host?.transport ?? device.host?.target?.transport;
-    const readOnlyMessage = liveConsole && !device.liveWrites ? t("Sign in over HTTPS to make changes") :
-      transport === "usb" && !settings.settingSupported(config.op, channel) ?
-        t("Read-only over this USB connection") : undefined;
-    valueFields(panel, { op: config.op, channel, token, specs: config.fields, values, readBack,
-      readOnlyMessage, fromCache: cachedSettings,
-      getSettingsVersion: (cachedSettings || device.host) ? () => settingsVersion : undefined });
   }
 
   function firFileNameControl(panel, channel, token) {
@@ -453,110 +312,17 @@ export function createChannelView(device, settings, forms, channelSelect, channe
     const channel = channelSelect.value;
     const token = beginView();
     channelControls.replaceChildren();
-    const navigation = element("nav", "channel-tools");
-    navigation.setAttribute("aria-label", t("Channel processing"));
-    if (device.canRead("peq-json", channel)) peqControl(navigation, channel, token);
-    const basic = element("div");
     const workspace = element("div", "channel-workspace");
-    workspace.append(basic);
-    channelControls.append(navigation);
-
-    function jumpToPanel(panel, title) {
-      panel.tabIndex = -1;
-      const jump = button(title);
-      jump.setAttribute("aria-controls", panel.id);
-      jump.addEventListener("click", () => {
-        panel.focus({ preventScroll: true });
-        panel.scrollIntoView({ block: "start" });
-      });
-      navigation.append(jump);
-      return jump;
-    }
-
-    function processingGroup(id, title) {
-      const panel = element("div", "channel-process-group");
-      panel.id = `channel-${id}`;
-      panel.setAttribute("role", "group");
-      panel.setAttribute("aria-label", title);
-      const jump = jumpToPanel(panel, title);
-      workspace.append(panel);
-      return { panel, jump };
-    }
-
-    const reads = [];
-    function settingCard(group, title, label, populate) {
-      const panel = controlCard(group, title);
-      if (liveConsole) {
-        manualRead(panel, label, token, populate, cachedSettings);
-      } else {
-        const content = element("div");
-        const savedForms = new Map();
-        panel.append(content);
-        reads.push(async () => {
-          const next = document.createDocumentFragment();
-          try {
-            await populate(next);
-          } catch (error) {
-            errorCard(next, error);
-          }
-          if (sameView(token)) replaceWithDrafts(content, next, savedForms);
-        });
-      }
-      return panel;
-    }
-
-    const dynamics = element("div", "channel-process-group");
-    dynamics.id = "channel-dynamics";
-    dynamics.setAttribute("role", "group");
-    dynamics.setAttribute("aria-label", t("Dynamics"));
-    const isInput = inputIds.includes(channel);
-    const fixedLimiter = device.host && !/^FIR408/i.test(device.firmware)
-      ? { ...limiter, keys: dynamicsKeys.filter(key => key !== "ratio"), fields: dynamicsFields.filter((_, index) => index !== 1) }
-      : limiter;
-    const outputCompressor = { id: "output-compressor", title: t("Output compressor"), api: "output-compressors-json",
-      op: "output-compressor", keys: dynamicsKeys, fields: dynamicsFields };
-    const configs = isInput
-      ? [[gate, "Gate", "Read gate"], [compressor, "Compressor", "Read compressor"]]
-      : [[fixedLimiter, "Limiter", "Read limiter"]];
-    if (!isInput && device.host) {
-      if (!device.canRead(outputCompressor.api) && device.canRead("compressors-json")) {
-        outputCompressor.api = "compressors-json";
-        outputCompressor.op = "compressor";
-      }
-      configs.push([outputCompressor, "Compressor", "Read compressor"]);
-    }
-    for (const [config, shortcut, label] of configs) {
-      if (!device.canRead(config.api, channel)) continue;
-      const panel = settingCard(dynamics, config.title, t(label),
-        (panel) => populateDynamics(panel, config, channel, token));
-      panel.id = `channel-${config.id ?? config.op}`;
-      jumpToPanel(panel, t(shortcut));
-    }
-    if (dynamics.childElementCount) workspace.append(dynamics);
-    const crossoverTitle = t(isInput ? "IIR Crossover" : "Crossover");
-    const { panel: crossovers, jump: crossoverJump } = processingGroup("crossover", crossoverTitle);
-    function syncCrossoverScope() {
-      crossovers.hidden = device.host ? !device.canRead("crossovers-json", channel) : isInput && device.firmware !== "DSP408 V0104";
-      crossoverJump.hidden = crossovers.hidden;
-    }
-    syncCrossoverScope();
-    if (isInput) onStatusUpdate(syncCrossoverScope);
-    settingCard(crossovers, crossoverTitle, t("Read crossover"), (panel, invalidateRead) => {
-      if (!crossovers.hidden) return populateCrossovers(panel, device, settings, forms, token, { channel, invalidateRead });
-    });
-    if (!isInput) {
-      const compare = button(t("Compare outputs"));
-      compare.addEventListener("click", () => settings.openCrossovers(channel));
-      crossovers.querySelector(".control-card").append(compare);
-    }
-    const { panel: firGroup, jump: firJump } = processingGroup("fir", "FIR");
-    if (!isInput) {
-      if (device.host ? device.canRead("fir-json", channel) : cachedSettings || device.firmware === "FIR408 V0113P" || previewMode)
-        settingCard(firGroup, t("FIR generator"), t("Read FIR generator"), (panel) => populateFirGenerator(panel, device, settings, forms, channel, token));
-      if (device.canRead("fir-mode-json", channel)) settingCard(firGroup, firMode.title, t("Read FIR/IIR mode"), (panel) => populateFirMode(panel, device, settings, forms, channel, token));
-    }
+    const basic = element("div");
     const fir = element("div", "channel-fir-file");
-    firGroup.append(fir);
+    const links = element("div", "control-grid");
+    workspace.append(basic, fir, links);
+    const syncLinks = mountChannelLinks(links, device, settings, token);
+    if (syncLinks) onStatusUpdate(syncLinks);
+    if (device.linkEditorOnly) {
+      channelControls.append(workspace);
+      return;
+    }
 
     if (liveConsole) {
       channelControls.append(workspace);
@@ -581,16 +347,8 @@ export function createChannelView(device, settings, forms, channelSelect, channe
           if (!sameView(token)) return;
           if (updateBasic) updateBasic(channels.get(channel), true);
           else updateBasic = basicSettings(basic, channel, token, channels.get(channel));
-          syncCrossoverScope();
-          for (const read of reads) {
-            if (!sameView(token)) return;
-            await read();
-          }
-          if (!sameView(token)) return;
           enableForms(workspace);
           if (firImportSupported(channel) && !fir.firstChild) firImportControls(fir, channel, token);
-          firGroup.hidden = !fir.firstChild && firGroup.childElementCount === 1;
-          firJump.hidden = firGroup.hidden;
           feedback(result, "", "");
         } catch (error) {
           if (sameView(token)) feedback(result, "error", t("Read failed · {0}", error.message));

@@ -115,7 +115,7 @@ export function mountPresetControls(panel, token, run, device, settings) {
   }
 
   function canReadDirectory() {
-    return sameView(token) && panel.open && !document.hidden && device.cachedReady;
+    return sameView(token) && !document.hidden && device.cachedReady;
   }
 
   async function loadCachedDirectory() {
@@ -313,7 +313,7 @@ export function mountPresetControls(panel, token, run, device, settings) {
       }
       if (!busy && !directoryCurrent() && canReadDirectory() && performance.now() >= directoryReadAfter) {
         run(directoryResult, t("Loading presets…"), loadCachedDirectory);
-      } else if (panel.open && !device.cachedReady && !directory && !directoryResult.textContent) {
+      } else if (!device.cachedReady && !directory && !directoryResult.textContent) {
         feedback(directoryResult, "pending", t("Waiting for channel settings…"));
       }
     }
@@ -325,10 +325,5 @@ export function mountPresetControls(panel, token, run, device, settings) {
     render(device.busy);
   });
   nameField.addEventListener("input", () => nameField.setCustomValidity(""));
-  if (cachedSettings) {
-    panel.addEventListener("toggle", () => {
-      if (sameView(token)) render(device.busy);
-    });
-  }
   return render;
 }
