@@ -62,6 +62,8 @@ and `--matrix` or `--matrix-json` for input assignments to each output.
 Mini matrix crosspoint gains are unavailable and appear as `null` in JSON.
 Use `--crossovers` or `--crossovers-json` for the high-pass and low-pass
 settings of Out1 through Out4. JSON preserves both raw fields per filter.
+Use `--peq` or `--peq-json` followed by an output ID for its seven EQ bands
+and separate band and output bypass settings.
 Use `--meters` or `--meters-json` to read all eight channel levels and
 `--clip` for the shared input CLIP state.
 See the [Mini USB reference](mini-usb-meters.md) for the readback fields.
@@ -100,6 +102,7 @@ For Mini and Mini Pro, use `GET /v1/dump` for all configuration frames,
 `GET /v1/channels` for the decoded channel settings, `GET /v1/names` for
 the names, and `GET /v1/matrix` or `GET /v1/matrix-json` for routing.
 `GET /v1/crossovers` and `GET /v1/crossovers-json` read output crossovers.
+`GET /v1/peq-json?channel=Out1` reads EQ for the selected physical output.
 `GET /v1/meters` reads a level snapshot, `GET /v1/clip` reads the shared
 input CLIP state, and `GET /v1/live-meters` reads live samples through the
 meter daemon. The Live Meters view shows the physical channels and the

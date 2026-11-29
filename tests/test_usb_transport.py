@@ -421,6 +421,72 @@ class UsbTransportTests(unittest.TestCase):
         self.assertEqual(cli["outputs"][-1]["channel"], "Out6")
         self.assertEqual(self.cgi("/v1/crossovers-json", exchanges=exchanges), cli)
 
+    def test_mini_usb_reads_seven_eq_bands_and_two_bypass_states(self):
+        config = bytearray(480)
+        gain_words = (0, 60, 119, 120, 121, 180, 240)
+        q_codes = (0, 16, 20, 21, 61, 62, 100)
+        for output, start in enumerate((128, 202, 276, 350)):
+            for band in range(7):
+                pack_into("<HHBB", config, start + 6 * band, gain_words[band], 110 + 30 * band, q_codes[band], band)
+            pack_into("<H", config, 412 + 2 * output, 0x8000 | (1 << output) | 0x40)
+        pack_into("<H", config, 428, 0xA50A)
+        for firmware in ("4x4MINI V010", "4x4MINIPRO V010"):
+            for output, blocks in enumerate(((2, 3, 8), (4, 8), (5, 6, 8), (7, 8))):
+                with self.subTest(firmware=firmware, output=output + 1):
+                    channel = f"Out{output + 1}"
+                    reads = [(block_request(index), [configuration_frame(index, config[index * 50:(index + 1) * 50])])
+                             for index in blocks]
+                    exchanges = handshake(mini_handshake(firmware)) + reads
+                    status, text, error = self.run_usb(("--peq-json", channel), exchanges)
+                    self.assertEqual(status, 0, error)
+                    settings = json.loads(text)
+                    self.assertEqual(settings["firmware"], firmware)
+                    self.assertEqual(settings["channel"], channel)
+                    self.assertIs(settings["global_bypass"], output in (1, 3))
+                    self.assertEqual([item["band"] for item in settings["bands"]], list(range(1, 8)))
+                    self.assertEqual([item["gain_db"] for item in settings["bands"]], [-12, -6, -0.1, 0, 0.1, 6, 12])
+                    self.assertEqual([item["frequency_hz"] for item in settings["bands"]],
+                                     [250, 500, 1000, 2000, 4000, 8000, 16000])
+                    self.assertEqual([item["q"] for item in settings["bands"]], [0.4, 1.0, 1.26, 1.3, 13.5, 14, 128])
+                    self.assertEqual([item["type"] for item in settings["bands"]],
+                                     ["peak", "low-shelf", "high-shelf", "lp12", "hp12", "allpass1", "allpass2"])
+                    self.assertEqual([item["bypass"] for item in settings["bands"]],
+                                     [band == output or band == 6 for band in range(7)])
+                    self.assertEqual(self.cgi("/v1/peq-json", exchanges=exchanges, query=f"channel={channel}"), settings)
+                    validate_response("get", "peq-json", 200, settings)
+
+    def test_mini_usb_peq_preserves_out_of_range_values_with_raw_fields(self):
+        setup = handshake(mini_handshake("4x4MINI V010"))
+        output_record = bytearray(50)
+        pack_into("<HHBB", output_record, 0, 241, 301, 101, 7)
+        reads = [(block_request(7), [configuration_frame(7, output_record)]),
+                 (block_request(8), [configuration_frame(8, bytes(50))])]
+        status, text, error = self.run_usb(("--peq-json", "Out4"), setup + reads)
+        self.assertEqual(status, 0, error)
+        settings = json.loads(text)
+        self.assertEqual(settings["bands"][0], {
+            "band": 1, "gain_db": None, "frequency_hz": None, "q": None, "type": "unknown", "bypass": False,
+            "gain_raw": 241, "frequency_raw": 301, "q_raw": 101, "type_raw": 7,
+        })
+        validate_response("get", "peq-json", 200, settings)
+        status, text, error = self.run_usb(("--peq", "Out4"), setup + reads)
+        self.assertEqual(status, 0, error)
+        self.assertEqual(text.splitlines()[1], "Out4 PEQ1 Frequency unknown (raw 301) Q unknown (raw 101) "
+                                               "Gain unknown (raw 241) Type unknown (raw 7) Bypass off")
+
+    def test_mini_usb_peq_restricts_channels_and_requires_the_complete_record(self):
+        setup = handshake(mini_handshake("4x4MINIPRO V010"))
+        for channel in ("InA", "Out5"):
+            with self.subTest(channel=channel):
+                status, output, error = self.run_usb(("--peq", channel), setup)
+                self.assertEqual((status, output), (2, ""))
+                self.assertIn("Out1 through Out4", error)
+        reads = [(block_request(index), [configuration_frame(index, bytes(length))])
+                 for index, length in ((2, 50), (3, 49))]
+        status, output, error = self.run_usb(("--peq-json", "Out1"), setup + reads)
+        self.assertEqual((status, output), (1, ""))
+        self.assertIn("Out1 PEQ: unexpected block reply length", error)
+
     def test_v0104p_reads_verified_settings_over_usb_cli_and_cgi(self):
         for operation in V0104P_SETTINGS_INDICES:
             with self.subTest(operation=operation):
@@ -528,7 +594,7 @@ class UsbTransportTests(unittest.TestCase):
         self.assertEqual(result["write"], {})
         self.assertEqual(set(result["read"]), {
             "capabilities", "status", "channel-status", "channels", "names", "matrix", "matrix-json",
-            "dump", "meters", "clip", "live-meters", "crossovers", "crossovers-json",
+            "dump", "meters", "clip", "live-meters", "crossovers", "crossovers-json", "peq-json",
             "gates", "gates-json", "limiters", "limiters-json", "output-compressors", "output-compressors-json", "test-tone",
         })
         result = self.cgi("/v1/capabilities")

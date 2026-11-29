@@ -447,7 +447,7 @@ curl -fsS -H 'X-HTTP-Method-Override: GET' "$dsp_api/live-meters"
 | `channels`, `names`, `matrix`, `clip`, `gates`, `input-compressors`, `output-compressors`, `limiters`, `crossovers`, `fir`, `presets` | | JSON with the device output in `text` |
 | `peq`, `fir-mode` | `channel` | JSON with the selected channel's output in `text` |
 | `preset-name` | `value=active` or `U01` through `U19` | JSON with the preset name in `text` |
-| `peq-json` | `channel` | `bands` with frequency in Hz, Q, gain in dB, type and individual bypass, plus `global_bypass` on compact DSP LAN |
+| `peq-json` | `channel` | `bands` with frequency in Hz, Q, gain in dB, type and individual bypass, plus `global_bypass` on compact DSP LAN and Mini USB |
 | `matrix-json` | | `outputs` with the physical crosspoints, each with `enabled` and its saved `gain_db` |
 | `gates-json` | | `inputs` with threshold in dB and attack, release, and hold times in milliseconds |
 | `input-compressors-json` | | `inputs` with threshold and knee in dB, attack and release in milliseconds, frequency in Hz, and ratio and type indices |

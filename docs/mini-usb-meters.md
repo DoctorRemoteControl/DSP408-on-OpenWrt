@@ -90,3 +90,27 @@ write filter coefficients, so the stored value alone leaves the applied
 filter unknown. JSON includes `frequency_raw` and `mode_raw` on every Mini
 filter and reports `frequency_hz: null` for cutoffs outside the editor
 range and `mode: "unknown"` for modes beyond 10.
+
+## Output parametric EQ
+
+Use `--peq Out1`, `--peq-json Out1` or `GET /v1/peq-json?channel=Out1`
+through the USB transport. Out1 through Out4 each have seven EQ bands.
+For zero-based output index `i` and band index `j`, the six-byte record
+starts at offset `128 + 74 × i + 6 × j`. It stores little-endian U16 gain
+and frequency, followed by one Q byte and one type byte. Band bypass is
+bit `j` of the little-endian word at `412 + 2 × i`. Whole-output EQ bypass
+is bit `i` of the separate word at offset `428`.
+
+Gain uses `(raw − 120) / 10` dB for raw codes 0 through 240. Frequency
+uses the crossover scale. The reported nominal Q matches the original
+editor, which rounds `2^((raw − 16) / 12)` to two decimal places for
+codes 0–20, one for 21–61 and an integer for 62–100. Both firmware builds
+calculate filter coefficients with a slightly different Q scale.
+
+The filter types 0 through 6 are `peak`, `low-shelf`, `high-shelf`,
+`lp12`, `hp12`, `allpass1` and `allpass2`, based on the generated
+firmware coefficients and the original editor's plotted response. The
+editor's menu labels codes 3 and 4 `Low Cut` and `High Cut` respectively.
+JSON also retains the raw frequency, gain, Q
+and type values. Out-of-range numeric codes are displayed as unavailable
+and unknown types appear as `unknown`.

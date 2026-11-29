@@ -74,7 +74,7 @@ static const struct read_operation {
     { "channels", "--channels", 0, CACHED_TEXT | USB_READ },
     { "clip", "--clip", 0, TEXT | USB_READ },
     { "peq", "--peq", HAS_CHANNEL, CACHED_TEXT },
-    { "peq-json", "--peq-json", HAS_CHANNEL, VERSIONED_CACHED_JSON },
+    { "peq-json", "--peq-json", HAS_CHANNEL, VERSIONED_CACHED_JSON | USB_READ },
     { "fir-mode", "--fir-mode", HAS_CHANNEL, CACHED_TEXT },
     { "fir-mode-json", "--fir-mode-json", HAS_CHANNEL, VERSIONED_CACHED_JSON },
     { "preset-name", "--preset-name", HAS_VALUE, TEXT },

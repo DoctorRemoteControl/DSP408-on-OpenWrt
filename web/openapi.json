@@ -1952,6 +1952,7 @@
         "operationId": "getPeqBands",
         "tags": ["Filters and dynamics"],
         "summary": "Read the parametric EQ bands for a channel as structured data",
+        "description": "USB Mini and Mini Pro V010 return seven bands for a physical output and independent band and global bypass states.",
         "parameters": [
           {"$ref": "#/components/parameters/GetHeader"},
           {
@@ -1966,7 +1967,10 @@
         "responses": {
           "200": {
             "description": "Current state or requested device data.",
-            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/PeqBands"}}}
+            "content": {"application/json": {"schema": {"oneOf": [
+              {"$ref": "#/components/schemas/PeqBands"},
+              {"$ref": "#/components/schemas/MiniPeqBands"}
+            ]}}}
           },
           "400": {"$ref": "#/components/responses/BadRequest"},
           "401": {"$ref": "#/components/responses/Unauthorized"},
@@ -2880,6 +2884,40 @@
           "bypass": {"type": "boolean"}
         },
         "required": ["band", "frequency_hz", "q", "gain_db", "type", "bypass"],
+        "additionalProperties": false
+      },
+      "MiniPeqBands": {
+        "type": "object",
+        "required": ["firmware", "channel", "global_bypass", "bands"],
+        "properties": {
+          "firmware": {"type": "string", "enum": ["4x4MINI V010", "4x4MINIPRO V010"]},
+          "channel": {"type": "string", "pattern": "^Out[1-4]$"},
+          "global_bypass": {"type": "boolean", "description": "Output EQ bypass, independent of the seven stored band states."},
+          "bands": {
+            "type": "array",
+            "minItems": 7,
+            "maxItems": 7,
+            "description": "Bands in ascending order, starting at 1.",
+            "items": {"$ref": "#/components/schemas/MiniPeqBand"}
+          }
+        },
+        "additionalProperties": false
+      },
+      "MiniPeqBand": {
+        "type": "object",
+        "required": ["band", "frequency_hz", "q", "gain_db", "type", "bypass", "gain_raw", "frequency_raw", "q_raw", "type_raw"],
+        "properties": {
+          "band": {"type": "integer", "minimum": 1, "maximum": 7},
+          "frequency_hz": {"type": ["number", "null"], "minimum": 19.686266, "maximum": 20160},
+          "q": {"type": ["number", "null"], "minimum": 0.4, "maximum": 128, "description": "Nominal Q displayed by the Mini editor."},
+          "gain_db": {"type": ["number", "null"], "minimum": -12, "maximum": 12},
+          "type": {"type": "string", "enum": ["peak", "low-shelf", "high-shelf", "lp12", "hp12", "allpass1", "allpass2", "unknown"]},
+          "bypass": {"type": "boolean"},
+          "gain_raw": {"type": "integer", "minimum": 0, "maximum": 65535},
+          "frequency_raw": {"type": "integer", "minimum": 0, "maximum": 65535},
+          "q_raw": {"type": "integer", "minimum": 0, "maximum": 255},
+          "type_raw": {"type": "integer", "minimum": 0, "maximum": 255}
+        },
         "additionalProperties": false
       },
       "GateSettings": {

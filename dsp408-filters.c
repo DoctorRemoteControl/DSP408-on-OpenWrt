@@ -49,15 +49,20 @@ static unsigned peq_band_count(unsigned channel)
     return channel < OUT_1 ? PEQ_INPUT_BANDS : PEQ_OUTPUT_BANDS;
 }
 
+static struct peq_band peq_band_from_record(const uint8_t *record, bool bypass)
+{
+    return (struct peq_band) {
+        .gain = read_u16(record), .frequency = read_u16(record + 2),
+        .q = record[4], .type = record[5], .bypass = bypass
+    };
+}
+
 static const char *decode_peq_bands(const uint8_t *records, unsigned first_band, unsigned count,
                                     unsigned mask, struct peq_band *bands)
 {
     for (unsigned i = 0; i < count; i++) {
         const uint8_t *record = records + i * PEQ_RECORD_SIZE;
-        struct peq_band state = {
-            .gain = read_u16(record), .frequency = read_u16(record + 2),
-            .q = record[4], .type = record[5], .bypass = (mask & (1u << (first_band + i))) != 0
-        };
+        struct peq_band state = peq_band_from_record(record, (mask & (1u << (first_band + i))) != 0);
         if (state.gain > PEQ_GAIN_RAW_MAX || state.frequency > FREQUENCY_RAW_MAX ||
             state.q > PEQ_Q_RAW_MAX || state.type >= sizeof(peq_types) / sizeof(peq_types[0]))
             return "invalid raw PEQ value";
@@ -142,8 +147,101 @@ static void print_peq_band_json(unsigned band, const struct peq_band *state)
            state->gain / 10.0 + PEQ_GAIN_MIN, peq_types[state->type], state->bypass ? "true" : "false");
 }
 
+#ifdef DSP408_ENABLE_USB
+static double mini_peq_q(unsigned raw)
+{
+    if (raw > PEQ_Q_RAW_MAX)
+        return NAN;
+    // Match the original editor's quantized Q labels.
+    unsigned scale = raw <= 20 ? 100 : raw <= 61 ? 10 : 1;
+    return round(scale * exp2(((double)raw - 16) / 12)) / scale;
+}
+
+static void print_mini_peq_value(double value, unsigned raw, int precision, const char *unit, bool json)
+{
+    if (isfinite(value))
+        printf("%.*f%s", precision, value, json ? "" : unit);
+    else if (json)
+        fputs("null", stdout);
+    else
+        printf("unknown (raw %u)", raw);
+}
+
+static void print_mini_peq_band(unsigned channel, unsigned band, const struct peq_band *state, bool json)
+{
+    static const char *const types[] = {
+        "peak", "low-shelf", "high-shelf", "lp12", "hp12", "allpass1", "allpass2"
+    };
+    bool type_known = state->type < sizeof(types) / sizeof(types[0]);
+    const char *type = type_known ? types[state->type] : "unknown";
+    double frequency = state->frequency <= FREQUENCY_RAW_MAX ? frequency_hz(state->frequency) : NAN;
+    double gain = state->gain <= PEQ_GAIN_RAW_MAX ? state->gain / 10.0 + PEQ_GAIN_MIN : NAN;
+
+    if (json)
+        printf("%s{\"band\":%u,\"frequency_hz\":", band == 0 ? "" : ",", band + 1);
+    else
+        printf("%s PEQ%u Frequency ", channels[channel], band + 1);
+    print_mini_peq_value(frequency, state->frequency, json ? 6 : 2, " Hz", json);
+    fputs(json ? ",\"q\":" : " Q ", stdout);
+    print_mini_peq_value(mini_peq_q(state->q), state->q, 2, "", json);
+    fputs(json ? ",\"gain_db\":" : " Gain ", stdout);
+    print_mini_peq_value(gain, state->gain, 1, " dB", json);
+
+    if (json) {
+        printf(",\"type\":\"%s\",\"bypass\":%s,\"gain_raw\":%u,\"frequency_raw\":%u,\"q_raw\":%u,\"type_raw\":%u}",
+               type, state->bypass ? "true" : "false", state->gain, state->frequency, state->q, state->type);
+    } else {
+        printf(" Type %s", type);
+        if (!type_known)
+            printf(" (raw %u)", state->type);
+        printf(" Bypass %s\n", state->bypass ? "on" : "off");
+    }
+}
+
+static int read_mini_peq(struct session *session, const char *name, unsigned channel, bool json)
+{
+    enum { MINI_PEQ_COUNT = 7, MINI_PEQ_ADDRESS = 128, MINI_PEQ_BAND_MASK = 412, MINI_PEQ_GLOBAL_MASK = 428 };
+    if (channel < OUT_1 || channel >= OUT_1 + MINI_OUTPUT_COUNT) {
+        fputs("Mini parametric EQ requires Out1 through Out4.\n", stderr);
+        return 2;
+    }
+    unsigned output = channel - OUT_1;
+    uint8_t records[MINI_PEQ_COUNT * PEQ_RECORD_SIZE];
+    uint8_t masks[MINI_PEQ_GLOBAL_MASK - MINI_PEQ_BAND_MASK + 2];
+    const char *error = query_mini_record(session, MINI_PEQ_ADDRESS + MINI_OUTPUT_STRIDE * output,
+                                          records, sizeof(records));
+    if (error == NULL)
+        error = query_mini_record(session, MINI_PEQ_BAND_MASK, masks, sizeof(masks));
+    if (error != NULL) {
+        fprintf(stderr, "%s PEQ: %s\n", channels[channel], error);
+        return 1;
+    }
+    unsigned band_mask = read_u16(masks + 2 * output);
+    unsigned output_mask = read_u16(masks + MINI_PEQ_GLOBAL_MASK - MINI_PEQ_BAND_MASK);
+    bool global_bypass = (output_mask & (1u << output)) != 0;
+    if (json)
+        printf("{\"firmware\":\"%s\",\"channel\":\"%s\",\"global_bypass\":%s,\"bands\":[",
+               name, channels[channel], global_bypass ? "true" : "false");
+    else
+        printf("DSP: %s\n", name);
+    for (unsigned band = 0; band < MINI_PEQ_COUNT; band++) {
+        struct peq_band state = peq_band_from_record(records + PEQ_RECORD_SIZE * band, (band_mask & (1u << band)) != 0);
+        print_mini_peq_band(channel, band, &state, json);
+    }
+    if (json)
+        puts("]}");
+    else
+        printf("%s Global EQ bypass %s\n", channels[channel], global_bypass ? "on" : "off");
+    return 0;
+}
+#endif
+
 int read_peq(struct session *session, const char *name, unsigned channel, bool json)
 {
+#ifdef DSP408_ENABLE_USB
+    if (session->usb && mini_firmware_for(name))
+        return read_mini_peq(session, name, channel, json);
+#endif
     struct peq_band bands[PEQ_OUTPUT_BANDS];
     unsigned count = peq_band_count(channel);
     const struct compact_dsp_profile *compact = compact_dsp_profile_for(name);
