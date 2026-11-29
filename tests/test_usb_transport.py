@@ -539,6 +539,84 @@ class UsbTransportTests(unittest.TestCase):
                 self.assertEqual(status, 2)
                 self.assertEqual(output, "")
 
+    def test_mini_usb_reads_input_gates_and_output_compressors_with_bypass(self):
+        config = bytearray(480)
+        for offset, fields in ((26, (0, 9, 0, 0)), (50, (12, 80, 40, 40)),
+                               (74, (50, 180, 90, 140)), (98, (998, 2999, 998, 180))):
+            pack_into("<HHHH", config, offset, *fields)
+        for offset, fields in ((170, (0, 0, 0, 0, 0)), (244, (5, 2, 12, 20, 120)),
+                               (318, (10, 8, 50, 80, 140)), (392, (15, 12, 998, 2999, 220))):
+            pack_into("<BBHHH", config, offset, *fields)
+        for firmware in ("4x4MINI V010", "4x4MINIPRO V010"):
+            for operation, indices, group in (("gates", (0, 1, 2), "inputs"),
+                                               ("output-compressors", (3, 4, 5, 6, 7), "outputs")):
+                with self.subTest(firmware=firmware, operation=operation):
+                    reads = [(block_request(index), [configuration_frame(index, config[index * 50:(index + 1) * 50])])
+                             for index in indices]
+                    exchanges = handshake(mini_handshake(firmware)) + reads
+                    status, output, error = self.run_usb((f"--{operation}-json",), exchanges)
+                    self.assertEqual(status, 0, error)
+                    response = json.loads(output)
+                    rows = response[group]
+                    self.assertEqual(response["firmware"], firmware)
+                    self.assertEqual([row["bypass"] for row in rows], [True, False, False, False])
+                    self.assertEqual([row["attack_ms"] for row in rows], [1, 13, 51, 999])
+                    if group == "inputs":
+                        self.assertEqual([row["channel"] for row in rows], ["InA", "InB", "InC", "InD"])
+                        self.assertEqual([row["release_ms"] for row in rows], [10, 81, 181, 3000])
+                        self.assertEqual([row["hold_ms"] for row in rows], [1, 41, 91, 999])
+                        self.assertEqual([row["threshold_db"] for row in rows], [-90, -70, -20, 0])
+                    else:
+                        self.assertEqual([row["channel"] for row in rows], ["Out1", "Out2", "Out3", "Out4"])
+                        self.assertEqual([row["release_ms"] for row in rows], [1, 21, 81, 3000])
+                        self.assertEqual([row["knee_db"] for row in rows], [0, 2, 8, 12])
+                        self.assertEqual([row["threshold_db"] for row in rows], [-90, -30, -20, 20])
+                        self.assertEqual([row["ratio"] for row in rows], [0, 5, 10, 15])
+                        self.assertEqual([row["ratio_label"] for row in rows], ["1:1.0", "1:2.0", "1:5.0", "Limit"])
+                    self.assertEqual(self.cgi(f"/v1/{operation}-json", exchanges=exchanges), response)
+                    validate_response("get", f"{operation}-json", 200, response)
+                    status, text, error = self.run_usb((f"--{operation}",), exchanges)
+                    self.assertEqual(status, 0, error)
+                    self.assertIn("Bypass on", text.splitlines()[1])
+                    self.assertIn("Bypass off", text.splitlines()[-1])
+                    self.assertEqual(self.cgi(f"/v1/{operation}", exchanges=exchanges), {"text": text})
+
+    def test_mini_usb_dynamics_rejects_partial_records_and_separate_limiter(self):
+        setup = handshake(mini_handshake("4x4MINIPRO V010"))
+        for option, indices, channel in (("--gates-json", (0, 1, 2), "Mini Gate"),
+                                         ("--output-compressors-json", (3, 4, 5), "Out2")):
+            with self.subTest(option=option):
+                reads = [(block_request(index), [configuration_frame(index, bytes(49 if index == indices[-1] else 50))])
+                         for index in indices]
+                status, output, error = self.run_usb((option,), setup + reads)
+                self.assertEqual((status, output), (1, ""))
+                self.assertIn(channel, error)
+                self.assertIn("unexpected block reply length", error)
+        status, output, _ = self.run_usb(("--limiters-json",), setup)
+        self.assertEqual((status, output), (1, ""))
+
+    def test_mini_usb_dynamics_preserves_unknown_raw_fields(self):
+        setup = handshake(mini_handshake("4x4MINI V010"))
+        config = bytearray(480)
+        pack_into("<HHHH", config, 26, 999, 3000, 999, 181)
+        pack_into("<BBHHH", config, 170, 16, 13, 999, 3000, 221)
+        for operation, indices, group, fields, raw in (
+                ("gates", (0, 1, 2), "inputs", ("hold_ms",), {"hold_raw": 999, "threshold_raw": 181}),
+                ("output-compressors", (3, 4, 5, 6, 7), "outputs", ("knee_db",),
+                 {"ratio": 16, "ratio_label": "unknown", "knee_raw": 13, "threshold_raw": 221})):
+            with self.subTest(operation=operation):
+                reads = [(block_request(index), [configuration_frame(index, config[index * 50:(index + 1) * 50])])
+                         for index in indices]
+                status, output, error = self.run_usb((f"--{operation}-json",), setup + reads)
+                self.assertEqual(status, 0, error)
+                response = json.loads(output)
+                row = response[group][0]
+                for field in ("threshold_db", "attack_ms", "release_ms", "bypass", *fields):
+                    self.assertIsNone(row[field])
+                self.assertEqual({key: row[key] for key in raw}, raw)
+                self.assertEqual((row["attack_raw"], row["release_raw"]), (999, 3000))
+                validate_response("get", f"{operation}-json", 200, response)
+
     def test_refuses_configuration_for_firmware_without_usb_evidence(self):
         init, identity, system = V0104_RESPONSES
         unknown_identity = with_checksum(identity[:-1].replace(b"V0104", b"V0103"))

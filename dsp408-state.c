@@ -33,7 +33,6 @@ enum {
     V0104_INPUT_MUTE_ADDRESS = 0x580, V0104_OUTPUT_MUTE_ADDRESS = 0x582,
     V0104_OUTPUT_LIMITER_THRESHOLD_OFFSET = 16, V0104_LIMITER_THRESHOLD_OFF = 220,
     METER_COMPRESSOR_MASK = 40, METER_LIMITER_MASK = 41, V0104_METER_BYTES = 42,
-    MINI_RATIO_ADDRESS = 0xaa,
     MINI_COMPRESSOR_MASK = 28, MINI_INPUT_SIGNAL = 29, MINI_INPUT_CLIP = 30, MINI_METER_BYTES = 31,
 };
 
@@ -223,7 +222,7 @@ static bool read_mini_meter_dynamics(struct session *session, uint8_t payload[MI
         bool active = (payload[MINI_COMPRESSOR_MASK] & (1u << output)) != 0;
         enum meter_indicator indicator = INDICATOR_OFF;
         if (active) {
-            unsigned address = MINI_RATIO_ADDRESS + output * MINI_OUTPUT_STRIDE;
+            unsigned address = MINI_COMPRESSOR_ADDRESS + output * MINI_OUTPUT_STRIDE;
             unsigned block = address / BLOCK_DATA_SIZE;
             unsigned offset = address % BLOCK_DATA_SIZE;
             if (complete)
@@ -670,7 +669,7 @@ static const char *query_name(struct session *session, unsigned channel, uint8_t
 }
 
 #ifdef DSP408_ENABLE_USB
-enum { MINI_INPUT_STRIDE = 24, MINI_CHANNEL_COUNT = OUT_1 + MINI_OUTPUT_COUNT };
+enum { MINI_CHANNEL_COUNT = OUT_1 + MINI_OUTPUT_COUNT };
 
 static unsigned mini_name_address(unsigned channel)
 {

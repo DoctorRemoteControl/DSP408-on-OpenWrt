@@ -114,3 +114,26 @@ editor's menu labels codes 3 and 4 `Low Cut` and `High Cut` respectively.
 JSON also retains the raw frequency, gain, Q
 and type values. Out-of-range numeric codes are displayed as unavailable
 and unknown types appear as `unknown`.
+
+## Input gates and output compressors
+
+`--gates-json` and `GET /v1/gates-json` read InA through InD. `--output-compressors-json`
+and `GET /v1/output-compressors-json` read Out1 through Out4. The text forms
+are `--gates` and `--output-compressors`, with matching USB API endpoints.
+
+| Record | Offset with zero-based channel index `i` | Field order |
+| --- | --- | --- |
+| Input gate | `26 + 24 × i` | U16LE attack, release, hold and threshold |
+| Output compressor | `170 + 74 × i` | U8 ratio and knee, followed by U16LE attack, release and threshold |
+
+Threshold is `raw / 2 − 90` dB. The editor exposes −90 through 0 dB on the
+gates and −90 through +20 dB on the compressors. Times use `raw + 1` ms.
+Stored gate holds and compressor releases below the editor's selectable
+10 ms minimum remain visible. Compressor knee displays its stored code in dB.
+
+Gate threshold code 0 enables bypass, while compressor ratio code 0
+enables bypass. Ratio code 15 displays `Limit` and uses the same compressor
+with a limiting slope. The panel LIMIT indicator reflects compressor
+activity, which is distinct from the saved ratio. Out-of-range codes
+retain their raw values. Unknown decoded numbers and bypass states are
+`null` in JSON.

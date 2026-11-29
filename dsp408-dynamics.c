@@ -105,8 +105,88 @@ static const char *query_classic_output_dynamics(struct session *session, const 
     return classic_dynamics_timing_and_threshold_in_range(state) ? NULL : "invalid raw dynamics value";
 }
 
+#ifdef DSP408_ENABLE_USB
+static void print_mini_dynamics_value(double value, unsigned raw, unsigned max, int precision,
+                                      const char *unit, bool json)
+{
+    if (raw <= max)
+        printf("%.*f%s", precision, value, json ? "" : unit);
+    else if (json)
+        fputs("null", stdout);
+    else
+        printf("unknown (raw %u)", raw);
+}
+
+static void print_mini_dynamics_bypass(unsigned raw, unsigned max, bool json)
+{
+    if (json)
+        printf(",\"bypass\":%s", raw > max ? "null" : raw == 0 ? "true" : "false");
+    else
+        printf(" Bypass %s\n", raw > max ? "unknown" : raw == 0 ? "on" : "off");
+}
+
+static void print_mini_compressor(unsigned channel, const struct dynamics *state, bool json)
+{
+    static const char *const ratio_labels[] = {
+        "1:1.0", "1:1.1", "1:1.3", "1:1.5", "1:1.7", "1:2.0", "1:2.5", "1:3.0",
+        "1:3.5", "1:4.0", "1:5.0", "1:6.0", "1:8.0", "1:10", "1:20", "Limit"
+    };
+    unsigned threshold_max = 2 * (DYNAMICS_THRESHOLD_MAX - DYNAMICS_THRESHOLD_MIN);
+    const char *ratio_label = state->ratio <= DYNAMICS_RATIO_MAX ? ratio_labels[state->ratio] : "unknown";
+    if (json)
+        printf("%s{\"channel\":\"%s\",\"threshold_db\":", channel == OUT_1 ? "" : ",", channels[channel]);
+    else
+        printf("%s Output Compressor Threshold ", channels[channel]);
+    print_mini_dynamics_value(state->threshold / 2.0 + DYNAMICS_THRESHOLD_MIN, state->threshold,
+                             threshold_max, 1, " dB", json);
+    fputs(json ? ",\"attack_ms\":" : " Attack ", stdout);
+    print_mini_dynamics_value(state->attack + 1, state->attack, DYNAMICS_ATTACK_MAX - 1, 0, " ms", json);
+    fputs(json ? ",\"release_ms\":" : " Release ", stdout);
+    print_mini_dynamics_value(state->release + 1, state->release, DYNAMICS_RELEASE_MAX - 1, 0, " ms", json);
+    fputs(json ? ",\"knee_db\":" : " Knee ", stdout);
+    print_mini_dynamics_value(state->knee, state->knee, DYNAMICS_KNEE_MAX, 0, " dB", json);
+    if (json) {
+        printf(",\"ratio\":%u,\"ratio_label\":\"%s\",\"threshold_raw\":%u,\"attack_raw\":%u,\"release_raw\":%u,\"knee_raw\":%u",
+               state->ratio, ratio_label, state->threshold, state->attack, state->release, state->knee);
+    } else {
+        printf(" Ratio %s (raw %u)", ratio_label, state->ratio);
+    }
+    print_mini_dynamics_bypass(state->ratio, DYNAMICS_RATIO_MAX, json);
+    if (json)
+        putchar('}');
+}
+
+static int read_mini_compressors(struct session *session, const char *name, bool json)
+{
+    struct dynamics state[MINI_OUTPUT_COUNT];
+    for (unsigned output = 0; output < MINI_OUTPUT_COUNT; output++) {
+        uint8_t record[8];
+        const char *error = query_mini_record(session, MINI_COMPRESSOR_ADDRESS + MINI_OUTPUT_STRIDE * output,
+                                              record, sizeof(record));
+        if (error != NULL) {
+            fprintf(stderr, "%s Output Compressor: %s\n", channels[OUT_1 + output], error);
+            return 1;
+        }
+        state[output] = (struct dynamics) {
+            .ratio = record[0], .knee = record[1], .attack = read_u16(record + 2),
+            .release = read_u16(record + 4), .threshold = read_u16(record + 6)
+        };
+    }
+    printf(json ? "{\"firmware\":\"%s\",\"outputs\":[" : "DSP: %s\n", name);
+    for (unsigned output = 0; output < MINI_OUTPUT_COUNT; output++)
+        print_mini_compressor(OUT_1 + output, &state[output], json);
+    if (json)
+        puts("]}");
+    return 0;
+}
+#endif
+
 int read_output_dynamics(struct session *session, const char *name, bool compressor, bool json)
 {
+#ifdef DSP408_ENABLE_USB
+    if (compressor && session->usb && mini_firmware_for(name))
+        return read_mini_compressors(session, name, json);
+#endif
     const struct compact_dsp_profile *compact = compact_dsp_profile_for(name);
     bool classic = compact || strcmp(name, dsp408_v0104p_firmware) == 0;
     unsigned count = compact ? compact->output_count : OUTPUT_COUNT;
@@ -181,8 +261,56 @@ static void print_gate(unsigned channel, const struct gate *state, const char *s
            state->attack + 1, state->release + 1, state->hold + 1, suffix);
 }
 
+#ifdef DSP408_ENABLE_USB
+static void print_mini_gate(unsigned channel, const struct gate *state, bool json)
+{
+    unsigned threshold_max = 2 * (GATE_THRESHOLD_MAX - DYNAMICS_THRESHOLD_MIN);
+    if (json)
+        printf("%s{\"channel\":\"%s\",\"threshold_db\":", channel == IN_A ? "" : ",", channels[channel]);
+    else
+        printf("%s Gate Threshold ", channels[channel]);
+    print_mini_dynamics_value(state->threshold / 2.0 + DYNAMICS_THRESHOLD_MIN, state->threshold,
+                             threshold_max, 1, " dB", json);
+    fputs(json ? ",\"attack_ms\":" : " Attack ", stdout);
+    print_mini_dynamics_value(state->attack + 1, state->attack, DYNAMICS_ATTACK_MAX - 1, 0, " ms", json);
+    fputs(json ? ",\"release_ms\":" : " Release ", stdout);
+    print_mini_dynamics_value(state->release + 1, state->release, DYNAMICS_RELEASE_MAX - 1, 0, " ms", json);
+    fputs(json ? ",\"hold_ms\":" : " Hold ", stdout);
+    print_mini_dynamics_value(state->hold + 1, state->hold, GATE_HOLD_MAX - 1, 0, " ms", json);
+    if (json)
+        printf(",\"threshold_raw\":%u,\"attack_raw\":%u,\"release_raw\":%u,\"hold_raw\":%u",
+               state->threshold, state->attack, state->release, state->hold);
+    print_mini_dynamics_bypass(state->threshold, threshold_max, json);
+    if (json)
+        putchar('}');
+}
+
+static int read_mini_gates(struct session *session, const char *name, bool json)
+{
+    enum { MINI_GATE_ADDRESS = 26 };
+    uint8_t records[IN_D * MINI_INPUT_STRIDE + GATE_RECORD_SIZE];
+    const char *error = query_mini_record(session, MINI_GATE_ADDRESS, records, sizeof(records));
+    if (error != NULL) {
+        fprintf(stderr, "Mini Gate: %s\n", error);
+        return 1;
+    }
+    printf(json ? "{\"firmware\":\"%s\",\"inputs\":[" : "DSP: %s\n", name);
+    for (unsigned input = IN_A; input <= IN_D; input++) {
+        struct gate state = decode_gate(records + MINI_INPUT_STRIDE * input);
+        print_mini_gate(input, &state, json);
+    }
+    if (json)
+        puts("]}");
+    return 0;
+}
+#endif
+
 int read_gates(struct session *session, const char *name, bool json)
 {
+#ifdef DSP408_ENABLE_USB
+    if (session->usb && mini_firmware_for(name))
+        return read_mini_gates(session, name, json);
+#endif
     const struct compact_dsp_profile *compact = compact_dsp_profile_for(name);
     bool v0104p = strcmp(name, dsp408_v0104p_firmware) == 0;
     unsigned count = compact ? COMPACT_INPUT_COUNT : IN_D + 1;

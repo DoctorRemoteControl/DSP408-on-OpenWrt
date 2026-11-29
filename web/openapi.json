@@ -378,7 +378,7 @@
         "operationId": "getGates",
         "tags": ["Filters and dynamics"],
         "summary": "Read noise gates for supported inputs",
-        "description": "DSP204 and DSP206 V0104 and V0104P return InA and InB on direct LAN. DSP408 V0104P returns all four inputs over direct LAN or USB. FIR408 V0113P returns four inputs.",
+        "description": "DSP204 and DSP206 V0104 and V0104P return InA and InB on direct LAN. DSP408 V0104P returns all four inputs over direct LAN or USB. FIR408 V0113P returns four inputs. USB Mini and Mini Pro V010 return four inputs and their bypass states.",
         "parameters": [{"$ref": "#/components/parameters/GetHeader"}],
         "responses": {
           "200": {
@@ -398,12 +398,15 @@
         "operationId": "getGatesStructured",
         "tags": ["Filters and dynamics"],
         "summary": "Read noise gate settings for all inputs as structured data",
-        "description": "DSP204 and DSP206 V0104 and V0104P return InA and InB on direct LAN. DSP408 V0104P returns all four inputs over direct LAN or USB. FIR408 V0113P returns four inputs.",
+        "description": "DSP204 and DSP206 V0104 and V0104P return InA and InB on direct LAN. DSP408 V0104P returns all four inputs over direct LAN or USB. FIR408 V0113P returns four inputs. USB Mini and Mini Pro V010 return four inputs with raw fields and a bypass state.",
         "parameters": [{"$ref": "#/components/parameters/GetHeader"}],
         "responses": {
           "200": {
             "description": "Saved noise gate settings for the physical inputs.",
-            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/GateSettings"}}}
+            "content": {"application/json": {"schema": {"oneOf": [
+              {"$ref": "#/components/schemas/GateSettings"},
+              {"$ref": "#/components/schemas/MiniGateSettings"}
+            ]}}}
           },
           "400": {"$ref": "#/components/responses/BadRequest"},
           "401": {"$ref": "#/components/responses/Unauthorized"},
@@ -551,8 +554,8 @@
       "get": {
         "operationId": "getOutputCompressors",
         "tags": ["Filters and dynamics"],
-        "summary": "Read the output compressors on DSP204 and DSP206",
-        "description": "DSP204 and DSP206 V0104 and V0104P use direct LAN. DSP408 V0104P returns eight outputs over direct LAN or USB.",
+        "summary": "Read the output compressor settings as text",
+        "description": "DSP204 and DSP206 V0104 and V0104P use direct LAN. DSP408 V0104P returns eight outputs over direct LAN or USB. USB Mini and Mini Pro V010 return four outputs.",
         "parameters": [{"$ref": "#/components/parameters/GetHeader"}],
         "responses": {
           "200": {
@@ -571,13 +574,16 @@
       "get": {
         "operationId": "getOutputCompressorsStructured",
         "tags": ["Filters and dynamics"],
-        "summary": "Read structured output compressor settings on DSP204 and DSP206",
-        "description": "DSP204 and DSP206 V0104 and V0104P use direct LAN. DSP408 V0104P returns eight outputs over direct LAN or USB.",
+        "summary": "Read structured output compressor settings",
+        "description": "DSP204 and DSP206 V0104 and V0104P use direct LAN. DSP408 V0104P returns eight outputs over direct LAN or USB. USB Mini and Mini Pro V010 return four outputs with raw fields, ratio caption and bypass.",
         "parameters": [{"$ref": "#/components/parameters/GetHeader"}],
         "responses": {
           "200": {
             "description": "Saved compressor settings for the physical outputs.",
-            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/OutputCompressorSettings"}}}
+            "content": {"application/json": {"schema": {"oneOf": [
+              {"$ref": "#/components/schemas/OutputCompressorSettings"},
+              {"$ref": "#/components/schemas/MiniOutputCompressorSettings"}
+            ]}}}
           },
           "400": {"$ref": "#/components/responses/BadRequest"},
           "401": {"$ref": "#/components/responses/Unauthorized"},
@@ -2956,6 +2962,37 @@
         ],
         "additionalProperties": false
       },
+      "MiniGateSettings": {
+        "type": "object",
+        "required": ["firmware", "inputs"],
+        "properties": {
+          "firmware": {"type": "string", "enum": ["4x4MINI V010", "4x4MINIPRO V010"]},
+          "inputs": {
+            "type": "array",
+            "minItems": 4,
+            "maxItems": 4,
+            "description": "Physical inputs in channel order.",
+            "items": {
+              "type": "object",
+              "required": ["channel", "threshold_db", "attack_ms", "release_ms", "hold_ms", "bypass", "threshold_raw", "attack_raw", "release_raw", "hold_raw"],
+              "properties": {
+                "channel": {"type": "string", "pattern": "^In[A-D]$"},
+                "threshold_db": {"type": ["number", "null"], "minimum": -90, "maximum": 0, "multipleOf": 0.5},
+                "attack_ms": {"type": ["integer", "null"], "minimum": 1, "maximum": 999},
+                "release_ms": {"type": ["integer", "null"], "minimum": 1, "maximum": 3000},
+                "hold_ms": {"type": ["integer", "null"], "minimum": 1, "maximum": 999},
+                "bypass": {"type": ["boolean", "null"], "description": "Threshold code zero bypasses the gate. Null indicates an unconfirmed threshold code."},
+                "threshold_raw": {"type": "integer", "minimum": 0, "maximum": 65535},
+                "attack_raw": {"type": "integer", "minimum": 0, "maximum": 65535},
+                "release_raw": {"type": "integer", "minimum": 0, "maximum": 65535},
+                "hold_raw": {"type": "integer", "minimum": 0, "maximum": 65535}
+              },
+              "additionalProperties": false
+            }
+          }
+        },
+        "additionalProperties": false
+      },
       "InputCompressorSettings": {
         "type": "object",
         "properties": {
@@ -3020,6 +3057,39 @@
         },
         "required": ["firmware", "outputs"],
         "$ref": "#/components/schemas/ClassicDynamicsOutputCount",
+        "additionalProperties": false
+      },
+      "MiniOutputCompressorSettings": {
+        "type": "object",
+        "required": ["firmware", "outputs"],
+        "properties": {
+          "firmware": {"type": "string", "enum": ["4x4MINI V010", "4x4MINIPRO V010"]},
+          "outputs": {
+            "type": "array",
+            "minItems": 4,
+            "maxItems": 4,
+            "description": "Physical outputs in channel order.",
+            "items": {
+              "type": "object",
+              "required": ["channel", "threshold_db", "attack_ms", "release_ms", "knee_db", "ratio", "ratio_label", "bypass", "threshold_raw", "attack_raw", "release_raw", "knee_raw"],
+              "properties": {
+                "channel": {"type": "string", "pattern": "^Out[1-4]$"},
+                "threshold_db": {"type": ["number", "null"], "minimum": -90, "maximum": 20, "multipleOf": 0.5},
+                "attack_ms": {"type": ["integer", "null"], "minimum": 1, "maximum": 999},
+                "release_ms": {"type": ["integer", "null"], "minimum": 1, "maximum": 3000},
+                "knee_db": {"type": ["integer", "null"], "minimum": 0, "maximum": 12},
+                "ratio": {"type": "integer", "minimum": 0, "maximum": 255, "description": "Stored ratio code."},
+                "ratio_label": {"type": "string", "enum": ["1:1.0", "1:1.1", "1:1.3", "1:1.5", "1:1.7", "1:2.0", "1:2.5", "1:3.0", "1:3.5", "1:4.0", "1:5.0", "1:6.0", "1:8.0", "1:10", "1:20", "Limit", "unknown"]},
+                "bypass": {"type": ["boolean", "null"], "description": "Ratio code zero bypasses the compressor. Null indicates an unconfirmed ratio code."},
+                "threshold_raw": {"type": "integer", "minimum": 0, "maximum": 65535},
+                "attack_raw": {"type": "integer", "minimum": 0, "maximum": 65535},
+                "release_raw": {"type": "integer", "minimum": 0, "maximum": 65535},
+                "knee_raw": {"type": "integer", "minimum": 0, "maximum": 255}
+              },
+              "additionalProperties": false
+            }
+          }
+        },
         "additionalProperties": false
       },
       "ClassicDynamicsOutputCount": {

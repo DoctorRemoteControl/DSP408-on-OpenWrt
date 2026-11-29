@@ -64,6 +64,9 @@ Use `--crossovers` or `--crossovers-json` for the high-pass and low-pass
 settings of Out1 through Out4. JSON preserves both raw fields per filter.
 Use `--peq` or `--peq-json` followed by an output ID for its seven EQ bands
 and separate band and output bypass settings.
+Use `--gates` or `--gates-json` for the four input gates and
+`--output-compressors` or `--output-compressors-json` for the four output
+compressors. The compressor's `Limit` ratio handles limiting.
 Use `--meters` or `--meters-json` to read all eight channel levels and
 `--clip` for the shared input CLIP state.
 See the [Mini USB reference](mini-usb-meters.md) for the readback fields.
@@ -103,6 +106,8 @@ For Mini and Mini Pro, use `GET /v1/dump` for all configuration frames,
 the names, and `GET /v1/matrix` or `GET /v1/matrix-json` for routing.
 `GET /v1/crossovers` and `GET /v1/crossovers-json` read output crossovers.
 `GET /v1/peq-json?channel=Out1` reads EQ for the selected physical output.
+`GET /v1/gates-json` and `GET /v1/output-compressors-json` read the Mini
+dynamics settings. Their text forms use `/v1/gates` and `/v1/output-compressors`.
 `GET /v1/meters` reads a level snapshot, `GET /v1/clip` reads the shared
 input CLIP state, and `GET /v1/live-meters` reads live samples through the
 meter daemon. The Live Meters view shows the physical channels and the
