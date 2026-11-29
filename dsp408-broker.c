@@ -50,6 +50,40 @@ bool dsp_broker_running(const char *socket_path)
     return false;
 }
 
+int prepare_direct_link_session(const char *socket_path, struct sockaddr_in *destination)
+{
+    int64_t deadline;
+    int control = begin_request(socket_path, 'L', &deadline);
+    if (control < 0)
+        return -1;
+    int status = read_local_status(control, deadline);
+    uint8_t endpoint[6];
+    size_t received = 0;
+    while (status == METER_OK && received < sizeof(endpoint)) {
+        ssize_t size = read_local(control, (char *)endpoint + received, sizeof(endpoint) - received, deadline);
+        if (size <= 0) {
+            status = -1;
+            if (size == 0)
+                errno = EPROTO;
+        } else {
+            received += (size_t)size;
+        }
+    }
+    if (status == METER_OK) {
+        *destination = (struct sockaddr_in){ .sin_family = AF_INET };
+        memcpy(&destination->sin_addr.s_addr, endpoint, 4);
+        memcpy(&destination->sin_port, endpoint + 4, 2);
+    } else if (status == METER_BUSY) {
+        errno = EBUSY;
+    } else if (status == METER_UNAVAILABLE) {
+        errno = EOPNOTSUPP;
+    } else if (status >= 0) {
+        errno = EPROTO;
+    }
+    close_preserving_errno(control);
+    return status == METER_OK ? 0 : -1;
+}
+
 int request_dsp_refresh(const char *socket_path)
 {
     int64_t deadline;
@@ -551,6 +585,37 @@ static size_t format_broker_status(struct dsp_broker *broker, char *buffer, size
     return result == 0 && closed == 0 && length > 0 && (size_t)length < capacity ? (size_t)length : 0;
 }
 
+void send_direct_link_endpoint(int client, const struct sockaddr_in *destination, int64_t deadline)
+{
+    uint8_t reply[7] = {METER_OK};
+    memcpy(reply + 1, &destination->sin_addr.s_addr, 4);
+    memcpy(reply + 5, &destination->sin_port, 2);
+    write_local(client, (const char *)reply, sizeof(reply), deadline);
+}
+
+static void grant_direct_link_session(int client, struct dsp_broker *broker, int64_t deadline)
+{
+    // The caller holds the priority lock throughout the fresh, checked LAN session.
+    char status = METER_OK;
+    int priority = lock_meter_priority(broker->lock_path);
+    if (priority >= 0) {
+        close(priority);
+        status = METER_BUSY;
+    } else if (errno != EWOULDBLOCK || broker->loan >= 0) {
+        status = METER_BUSY;
+    } else if (broker->meter.session.fd >= 0 && (!broker->startup || broker->sync.next >= 2)) {
+        // A synchronized or identified V0113P stays on its existing cache/loan path.
+        status = METER_UNAVAILABLE;
+    } else if (broker->meter.lock >= 0 && broker_offline(broker) < 0) {
+        status = METER_BUSY;
+    }
+
+    if (status == METER_OK)
+        send_direct_link_endpoint(client, broker->address, deadline);
+    else
+        write_local(client, &status, 1, deadline);
+}
+
 static bool serve_broker_client(int client, struct dsp_broker *broker)
 {
     int64_t now = monotonic_ms();
@@ -576,6 +641,10 @@ static bool serve_broker_client(int client, struct dsp_broker *broker)
     }
     if (command == 'B')
         return grant_broker_loan(client, broker, now + LOCAL_IO_MS);
+    if (command == 'L') {
+        grant_direct_link_session(client, broker, now + LOCAL_IO_MS);
+        return false;
+    }
 
     char status = command == 'M' || command == 'S' ? broker_measure(broker) : METER_UNAVAILABLE;
     char combined[4096];

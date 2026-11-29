@@ -53,7 +53,7 @@ unsigned preset_slot_count(const char *name)
     return strcasecmp(name, dsp408_v0104_firmware) == 0 ? V0104_PRESET_COUNT : PRESET_COUNT;
 }
 
-static bool query_active_slot(struct session *session, unsigned *slot, unsigned max_slot)
+bool query_active_slot(struct session *session, unsigned *slot, unsigned max_slot)
 {
     const uint8_t body = ACTIVE_PRESET_SLOT_CMD;
     const char *error = exchange(session, &body, 1, body);

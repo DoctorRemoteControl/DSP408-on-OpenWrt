@@ -295,6 +295,13 @@ static bool read_available_on_transport(const struct read_operation *read, bool 
     return (read->response & USB_ONLY_READ) != USB_ONLY_READ;
 }
 
+static bool link_edit_operation(const char *operation)
+{
+    return operation && (strcmp(operation, "link-edit-capabilities") == 0 ||
+                         strcmp(operation, "link-edit-preview") == 0 ||
+                         strcmp(operation, "link-edit-apply") == 0);
+}
+
 static int respond_api_index(bool write_enabled, bool has_meter_socket, bool usb)
 {
     response_headers("200 OK");
@@ -316,7 +323,8 @@ static int respond_api_index(bool write_enabled, bool has_meter_socket, bool usb
         fputs(",\"cached-status\":{\"query\":[],\"response\":\"json\"},"
               "\"refresh-status\":{\"query\":[],\"response\":\"json\"}", stdout);
     if (write_enabled)
-        fputs(",\"wlan-status\":{\"query\":[],\"response\":\"json\"},"
+        fputs(",\"link-edit-capabilities\":{\"query\":[],\"response\":\"json\"},"
+              "\"wlan-status\":{\"query\":[],\"response\":\"json\"},"
               "\"wlan-scan\":{\"query\":[],\"response\":\"json\"}", stdout);
     fputs("},\"write\":{", stdout);
     if (write_enabled) {
@@ -334,7 +342,9 @@ static int respond_api_index(bool write_enabled, bool has_meter_socket, bool usb
             putchar('}');
         }
         fputs(",\"test-tone-source\":{\"form\":[\"value\"]},"
-              "\"test-tone-sine\":{\"form\":[\"value\"]}", stdout);
+              "\"test-tone-sine\":{\"form\":[\"value\"]},"
+              "\"link-edit-preview\":{\"form\":[\"channel\",\"value\"]},"
+              "\"link-edit-apply\":{\"form\":[\"value\",\"arg1\"]}", stdout);
         fputs(",\"preset-recall\":{\"form\":", stdout);
         print_api_parameters(PRESET_RECALL_FIELDS);
         fputs(",\"optional_form\":[\"arg1\",\"settings_version\"]},\"preset-store\":{\"form\":", stdout);
@@ -671,6 +681,99 @@ static int run_service_request(const char *binary, const char *address, const ch
                                bool write, bool upload, const char *upload_file,
                                unsigned fields, const char *const values[]);
 
+static int run_link_edit_request(const char *binary, const char *address, const char *port,
+                                 const char *lock_path, const char *meter_socket, bool write,
+                                 unsigned fields, const char *const values[])
+{
+    const char *operation = values[FIELD_OP];
+    bool preview = strcmp(operation, "link-edit-preview") == 0;
+    bool apply = strcmp(operation, "link-edit-apply") == 0;
+    if (write != (preview || apply))
+        return response_error("405 Method Not Allowed", "Invalid method for this link edit request.");
+    if (fields != (preview ? CHANNEL_WRITE_FIELDS : apply ? HAS_OP | HAS_VALUE | HAS_ARG1 : HAS_OP) ||
+        (apply && strcmp(values[FIELD_ARG1], "1") != 0))
+        return response_error("400 Bad Request", "Invalid link edit request or missing confirmation.");
+
+    struct sockaddr_in destination = { .sin_family = AF_INET };
+    if (address) {
+        unsigned numeric_port;
+        if (inet_pton(AF_INET, address, &destination.sin_addr) != 1 ||
+            !parse_integer(port, "DSP port", 1, UINT16_MAX, &numeric_port))
+            return response_error("503 Service Unavailable", "Invalid DSP configuration.");
+        destination.sin_port = htons((uint16_t)numeric_port);
+    }
+
+    int priority = -1;
+    if (meter_socket) {
+        priority = lock_meter_priority(lock_path);
+        if (priority < 0)
+            return response_error("503 Service Unavailable", "The DSP is currently unavailable.");
+        struct sockaddr_in configured;
+        if (prepare_direct_link_session(meter_socket, &configured) < 0) {
+            int error = errno;
+            close(priority);
+            if (error == EOPNOTSUPP)
+                return response_error("409 Conflict", link_edit_firmware_error);
+            return response_error("503 Service Unavailable", "The DSP is currently unavailable.");
+        }
+        if (address && (destination.sin_addr.s_addr != configured.sin_addr.s_addr ||
+                        destination.sin_port != configured.sin_port)) {
+            close(priority);
+            return response_error("503 Service Unavailable", "Invalid DSP configuration.");
+        }
+        destination = configured;
+    }
+
+    int lock = lock_file(lock_path, 0);
+    if (lock < 0) {
+        if (priority >= 0)
+            close(priority);
+        return response_error("503 Service Unavailable", "The DSP is currently unavailable.");
+    }
+
+    char numeric_address[INET_ADDRSTRLEN], numeric_port[6];
+    snprintf(numeric_port, sizeof(numeric_port), "%u", (unsigned)ntohs(destination.sin_port));
+    const char *args[7] = {binary, "--link-edit-capabilities"};
+    size_t next = 2;
+    if (preview || apply) {
+        args[1] = preview ? "--link-edit-preview" : "--link-edit-apply";
+        args[next++] = values[FIELD_VALUE];
+        args[next++] = preview ? values[FIELD_CHANNEL] : "--confirm";
+    }
+    args[next++] = inet_ntop(AF_INET, &destination.sin_addr, numeric_address, sizeof(numeric_address));
+    args[next++] = numeric_port;
+    char output[RESPONSE_LIMIT + 1];
+    size_t length = 0;
+    int status = args[next - 2] ? capture_cli(args, NULL, output, &length, NULL, NULL, NULL) : 1;
+    close(lock);
+    if (priority >= 0)
+        close(priority);
+
+    switch (status) {
+    case 2:
+        return response_error("400 Bad Request", "Invalid link operation, channels or saved plan.");
+    case LINK_EDIT_UNSUPPORTED:
+        return response_error("409 Conflict", link_edit_firmware_error);
+    case LINK_EDIT_CONFLICT:
+        return response_error("409 Conflict", preview ?
+                              "Choose independent channels from one bank to create a group or one linked member to dissolve it." :
+                              link_edit_conflict_error);
+    case LINK_EDIT_TAP_LIMIT:
+        return response_error("409 Conflict", link_edit_tap_error);
+    case LINK_EDIT_INTERRUPTED:
+        return response_error("502 Bad Gateway", link_edit_interrupted_error);
+    case 0:
+        if (json_object_complete(output, length)) {
+            response_headers("200 OK");
+            fputs("\r\n", stdout);
+            fwrite(output, 1, length, stdout);
+            return 0;
+        }
+        break;
+    }
+    return response_error("502 Bad Gateway", "Could not read the DSP channel links and active preset.");
+}
+
 int run_web_cgi(const char *binary, const char *address, const char *port,
                 const char *origin, const char *lock_path, const char *meter_socket,
                 const char *usb_device)
@@ -708,7 +811,7 @@ int run_web_cgi(const char *binary, const char *address, const char *port,
     } else if (versioned && *query == '\0') {
         return respond_api_index(!usb && *origin != '\0', meter_socket != NULL, usb);
     }
-    if (path_operation && !write && !wlan && !find_read(path_operation) &&
+    if (path_operation && !write && !wlan && !link_edit_operation(path_operation) && !find_read(path_operation) &&
         !(meter_socket && local_dsp_operation(path_operation, usb)))
         return response_error("404 Not Found", "Unknown API operation.");
     if (write && !upload) {
@@ -727,6 +830,11 @@ int run_web_cgi(const char *binary, const char *address, const char *port,
         return response_error("400 Bad Request", "Invalid request.");
     if (wlan)
         return respond_wlan(binary, wlan, write, fields, values);
+    if (link_edit_operation(values[FIELD_OP])) {
+        if (usb || *origin == '\0')
+            return response_error("404 Not Found", "Unknown API operation.");
+        return run_link_edit_request(binary, address, port, lock_path, meter_socket, write, fields, values);
+    }
 
     return run_service_request(binary, address, port, lock_path, meter_socket, usb_device,
                                write, upload, NULL, fields, values);
@@ -1059,6 +1167,21 @@ int run_local_control(const char *binary, const char *lock_path, const char *met
 {
     const char *command = *argv++;
     argc--;
+    if (link_edit_operation(command)) {
+        bool preview = strcmp(command, "link-edit-preview") == 0;
+        bool apply = strcmp(command, "link-edit-apply") == 0;
+        if (argc != (preview || apply ? 2 : 0) || (apply && strcmp(argv[1], "--confirm") != 0))
+            return response_error("400 Bad Request", "Invalid link edit operands. See dspctl --help.");
+        const char *values[FIELD_COUNT] = { [FIELD_OP] = command };
+        if (preview || apply)
+            values[FIELD_VALUE] = argv[0];
+        if (preview)
+            values[FIELD_CHANNEL] = argv[1];
+        if (apply)
+            values[FIELD_ARG1] = "1";
+        return run_link_edit_request(binary, NULL, NULL, lock_path, meter_socket, preview || apply,
+                                     preview ? CHANNEL_WRITE_FIELDS : apply ? HAS_OP | HAS_VALUE | HAS_ARG1 : HAS_OP, values);
+    }
     const char *operation = command;
     bool write = false;
     if (strcmp(command, "get") == 0) {

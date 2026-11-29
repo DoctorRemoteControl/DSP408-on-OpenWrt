@@ -460,6 +460,241 @@
         }
       }
     },
+    "/cgi-bin/dsp/v1/link-edit-capabilities": {
+      "get": {
+        "operationId": "readLinkEditBanks",
+        "tags": [
+          "Channels"
+        ],
+        "summary": "Read both physical link banks and the active preset",
+        "description": "Authenticated LAN access. The DSP firmware and current settings must support this operation.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/GetHeader"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Verified DSP readback.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LinkEditBanks"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "502": {
+            "$ref": "#/components/responses/DeviceError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Busy"
+          },
+          "409": {
+            "description": "Unsupported firmware, changed settings, invalid link selection, or FIR tap limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/cgi-bin/dsp/v1/link-edit-preview": {
+      "post": {
+        "operationId": "previewLinkEdit",
+        "tags": [
+          "Channels"
+        ],
+        "summary": "Prepare a recoverable channel link edit",
+        "description": "Authenticated LAN access. The DSP firmware and current settings must support this operation.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PostHeader"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "channel",
+                  "value"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "channel": {
+                    "type": "string",
+                    "description": "Plus-separated channel IDs for create, or one member for dissolve."
+                  },
+                  "value": {
+                    "enum": [
+                      "create",
+                      "dissolve"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Verified DSP readback.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LinkEditPlan"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "502": {
+            "$ref": "#/components/responses/DeviceError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Busy"
+          },
+          "409": {
+            "description": "Unsupported firmware, changed settings, invalid link selection, or FIR tap limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/cgi-bin/dsp/v1/link-edit-apply": {
+      "post": {
+        "operationId": "applyLinkEdit",
+        "tags": [
+          "Channels"
+        ],
+        "summary": "Confirm or resume a saved channel link edit",
+        "description": "Authenticated LAN access. The DSP firmware and current settings must support this operation.",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/PostHeader"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "value",
+                  "arg1"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "value": {
+                    "type": "string",
+                    "pattern": "^v1-[cd]-[0-9a-f]{157}$"
+                  },
+                  "arg1": {
+                    "const": "1",
+                    "description": "Explicitly confirms applying or resuming the reviewed plan."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Verified DSP readback.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "ok",
+                    "firmware",
+                    "operation",
+                    "members"
+                  ],
+                  "properties": {
+                    "ok": {
+                      "const": true
+                    },
+                    "firmware": {
+                      "type": "string"
+                    },
+                    "operation": {
+                      "enum": [
+                        "create",
+                        "dissolve"
+                      ]
+                    },
+                    "members": {
+                      "type": "array",
+                      "minItems": 2,
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "502": {
+            "$ref": "#/components/responses/DeviceError"
+          },
+          "503": {
+            "$ref": "#/components/responses/Busy"
+          },
+          "409": {
+            "description": "Unsupported firmware, changed settings, invalid link selection, or FIR tap limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/cgi-bin/dsp/v1/test-tone": {
       "get": {
         "operationId": "getCompactTestTone",
@@ -2225,6 +2460,88 @@
       }
     },
     "schemas": {
+      "LinkEditBanks": {
+        "type": "object",
+        "required": [
+          "firmware",
+          "endpoint",
+          "active_slot",
+          "inputs",
+          "outputs"
+        ],
+        "properties": {
+          "firmware": {
+            "type": "string"
+          },
+          "endpoint": {
+            "type": "string"
+          },
+          "active_slot": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 20
+          },
+          "inputs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ChannelLink"
+            }
+          },
+          "outputs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ChannelLink"
+            }
+          }
+        }
+      },
+      "LinkEditPlan": {
+        "type": "object",
+        "required": [
+          "firmware",
+          "endpoint",
+          "active_slot",
+          "operation",
+          "members",
+          "plan"
+        ],
+        "properties": {
+          "firmware": {
+            "type": "string"
+          },
+          "endpoint": {
+            "type": "string"
+          },
+          "active_slot": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 20
+          },
+          "operation": {
+            "enum": [
+              "create",
+              "dissolve"
+            ]
+          },
+          "members": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 8,
+            "items": {
+              "type": "string"
+            }
+          },
+          "fir_taps": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 4096
+          },
+          "plan": {
+            "type": "string",
+            "pattern": "^v1-[cd]-[0-9a-f]{157}$"
+          }
+        }
+      },
       "SettingsVersion": {
         "type": "string",
         "pattern": "^[1-9][0-9]{0,18}$",

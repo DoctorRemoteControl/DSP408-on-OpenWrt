@@ -3,7 +3,7 @@ USB ?= 0
 CFLAGS ?= -Os -std=c11 -Wall -Wextra -Wpedantic
 C50_HOST ?= archer-c50
 C50_BINARY ?= build/openwrt/dsp408-info
-SOURCES := dsp408-info.c dsp408-protocol.c dsp408-state.c dsp408-presets.c dsp408-filters.c dsp408-fir-import.c dsp408-dynamics.c dsp408-test-tone.c dsp408-web.c dsp408-meterd.c dsp408-broker.c dsp408-local.c dsp408-cache.c dsp408-startup.c
+SOURCES := dsp408-info.c dsp408-protocol.c dsp408-state.c dsp408-presets.c dsp408-filters.c dsp408-fir-import.c dsp408-dynamics.c dsp408-test-tone.c dsp408-web.c dsp408-meterd.c dsp408-broker.c dsp408-local.c dsp408-cache.c dsp408-startup.c dsp408-links.c dsp408-sha256.c
 OBJECTS := $(SOURCES:%.c=$(BUILD_DIR)/%.o)
 USB_BUILD_DIR := $(BUILD_DIR)/usb
 USB_OBJECTS := $(SOURCES:%.c=$(USB_BUILD_DIR)/%.o)
@@ -46,6 +46,7 @@ test: $(BUILD_DIR)/dsp408-info $(USB_BUILD_DIR)/dsp408-info $(USB_BUILD_DIR)/tes
 	CC="$(CC)" python3 tests/test_usb_info.py -v
 	DSP408_TEST_RUNNER='./$(BUILD_DIR)/dsp408-info' DSP408_USB_TEST_RUNNER='./$(USB_BUILD_DIR)/test-dsp408-hidraw' python3 tests/test_usb_transport.py -v
 	DSP408_TEST_RUNNER='./$(BUILD_DIR)/dsp408-info' python3 tests/test_info.py -v
+	DSP408_TEST_RUNNER='./$(BUILD_DIR)/dsp408-info' python3 tests/test_link_edits.py -v
 	DSP408_TEST_RUNNER='./$(BUILD_DIR)/dsp408-info' python3 tests/test_web.py -v
 	DSP408_TEST_RUNNER='./$(BUILD_DIR)/dsp408-info' python3 tests/test_meter_service.py -v
 	DSP408_TEST_RUNNER='./$(BUILD_DIR)/dsp408-info' python3 tests/test_dsp_cache.py -v

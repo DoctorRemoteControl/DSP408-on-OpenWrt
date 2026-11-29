@@ -72,6 +72,7 @@ let cachedRecordedAt;
 let cachedSettingsVersion;
 let replacedAfter;
 let pageIsAway = false;
+let linkEditorOnly = false;
 let syncSettings = () => {};
 
 function formatDb(value) {
@@ -314,9 +315,10 @@ function request(url, options, meterIsCurrent, timeoutMs = requestTimeoutMs) {
   }
   const send = () => {
     if (meterIsCurrent && !meterIsCurrent()) return;
-    // The direct generator has its own firmware check and fresh readback.
-    const toneWrite = url === operationUrl("test-tone-source") || url === operationUrl("test-tone-sine");
-    if (method === "POST" && !toneWrite && !writableStatus()) {
+    // Direct operations confirm their own firmware and settings.
+    const directWrite = ["test-tone-source", "test-tone-sine", "link-edit-preview", "link-edit-apply"]
+      .some((operation) => url === operationUrl(operation));
+    if (method === "POST" && !directWrite && !writableStatus()) {
       throw new Error(t("Channel settings are not ready"));
     }
     return fetchDsp(url, options, meterIsCurrent ? liveMeterTimeoutMs : timeoutMs);
@@ -582,6 +584,7 @@ function setCachedAvailability(ready, state, message) {
 
 async function readCachedStatus() {
   const data = await request(operationUrl("cached-status"));
+  if (linkEditorOnly) return false;
   if (!["ready", "syncing", "offline"].includes(data?.state) ||
       (data.status === null && (data.recorded_at !== null || data.state === "ready"))) {
     throw new Error(t("Invalid cached channel settings"));
@@ -624,7 +627,7 @@ async function pollCachedStatus() {
   try {
     await cachedReadInFlight;
   } catch (error) {
-    showCachedReadError(error);
+    if (!linkEditorOnly) showCachedReadError(error);
   } finally {
     cachedReadInFlight = undefined;
     scheduleRead();
@@ -770,6 +773,21 @@ async function startLiveOverview() {
   if (liveMetering) scheduleRead(0);
   try {
     const data = await fetchDsp("./initial-status.json", { redirect: "error" });
+    if (liveMetering && data?.status === null) {
+      linkEditorOnly = true;
+      document.querySelector("#live-edit-hint").hidden = true;
+      document.querySelector("#channel-reading").hidden = true;
+      for (const tab of document.querySelectorAll(".view-nav button[data-view]"))
+        tab.hidden = tab.dataset.view !== "diagnostics";
+      if (liveWrites) {
+        setConnection("online", t("Channel link editor"));
+        document.querySelector('.view-nav button[data-view="diagnostics"]').click();
+      } else {
+        document.querySelector("#view-overview").hidden = true;
+        setConnection("online", t("Sign in over HTTPS to edit channel links."));
+      }
+      return;
+    }
     if (!cachedReadingKey) {
       applyStatus(data, data?.recorded_at, { includeMeters: !liveMetering, saved: true });
       if (!liveMetering || connection.textContent === t("Loading saved channel status …")) {
@@ -796,6 +814,7 @@ function showReadError(error) {
 }
 
 function scheduleRead(delay = liveMetering ? cachedStatusIntervalMs : intervalMs) {
+  if (linkEditorOnly) return;
   if (!canMonitorMeters() && !liveMetering) pauseLiveMeters();
   if (liveConsole) {
     if (liveMetering) {
@@ -1044,6 +1063,7 @@ syncSettings = mountSettings({
   get capabilities() { return capabilities; },
   get channels() { return currentChannels; },
   get cachedReady() { return liveMetering && statusValid; },
+  get linkEditorOnly() { return linkEditorOnly; },
   get cachedError() { return connection.dataset.state === "error" ? connection.textContent : ""; },
   get cachedRecordedAt() { return cachedRecordedAt; },
   get cachedSettingsVersion() { return cachedSettingsVersion; },

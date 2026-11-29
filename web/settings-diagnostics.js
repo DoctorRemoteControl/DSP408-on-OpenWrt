@@ -1,6 +1,7 @@
 import { t } from "./i18n.js";
 import { appendButton, button, controlCard, element, feedback, firTapCount,
   makeField, numberField, readOnlyValues, selectField, status } from "./settings-fields.js";
+import { mountLinkEdits } from "./settings-links.js";
 import { mountPresetControls } from "./settings-presets.js";
 import { checkedTestTone, testToneSineChoices, testToneSources, testToneValues, writableTestToneFirmware } from "./test-tone.js";
 
@@ -121,6 +122,14 @@ export function createDiagnosticsView(device, settings, diagnosticControls) {
     const token = beginView();
     diagnosticControls.replaceChildren();
     const grid = element("div", "control-grid");
+    if (device.linkEditorOnly) {
+      if (device.liveWrites) {
+        const syncLinks = mountLinkEdits(controlCard(grid, t("Channel links")), device, settings, token);
+        onStatusUpdate(syncLinks);
+        diagnosticControls.append(grid);
+      }
+      return;
+    }
     const presetsPanel = cachedSettings ? element("details", "control-card") : controlCard(grid, "Presets");
     presetsPanel.id = "presets-panel";
     presetsPanel.tabIndex = -1;
@@ -132,6 +141,8 @@ export function createDiagnosticsView(device, settings, diagnosticControls) {
     const firPanel = controlCard(grid, t("FIR coefficients"));
     const dumpPanel = controlCard(grid, t("Configuration"));
     const syncTestTone = mountTestTone(grid, device, settings, run);
+    const syncLinks = device.liveWrites ?
+      mountLinkEdits(controlCard(grid, t("Channel links")), device, settings, token) : undefined;
     diagnosticControls.append(grid);
 
     function syncControls() {
@@ -142,6 +153,7 @@ export function createDiagnosticsView(device, settings, diagnosticControls) {
       }
       renderPresets(busy);
       syncTestTone();
+      syncLinks?.();
     }
 
     function run(result, message, work) {

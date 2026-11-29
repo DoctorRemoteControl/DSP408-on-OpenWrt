@@ -13,6 +13,8 @@ struct dsp_loan {
 };
 
 int request_dsp_refresh(const char *socket_path);
+void send_direct_link_endpoint(int client, const struct sockaddr_in *destination, int64_t deadline);
+int prepare_direct_link_session(const char *socket_path, struct sockaddr_in *destination);
 bool dsp_broker_running(const char *socket_path);
 enum meter_result read_status_service(const char *socket_path, char *buffer, size_t capacity, size_t *length);
 int borrow_dsp_session(const char *socket_path, struct dsp_loan *loan);

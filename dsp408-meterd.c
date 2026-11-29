@@ -236,6 +236,18 @@ static void serve_client(int fd, struct meter_connection *meter, const struct me
     if (command == 'P') {
         disconnect_meter(meter);
         status = METER_OK;
+    } else if (command == 'L' && !target->usb_device) {
+        int priority = lock_meter_priority(lock_path);
+        if (priority >= 0) {
+            close(priority);
+            status = METER_BUSY;
+        } else if (errno == EWOULDBLOCK) {
+            disconnect_meter(meter);
+            now = monotonic_ms();
+            if (now >= 0)
+                send_direct_link_endpoint(fd, &target->address, now + LOCAL_IO_MS);
+            return;
+        }
     } else if (command == 'M') {
         status = (char)measure(meter, target, lock_path);
     } else if (command == 'B' || command == 'S') {

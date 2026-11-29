@@ -14,6 +14,7 @@ from run_web_preview import PROJECT, UHTTPD, web_assets
 SERVICE_BASE = "/etc/dsp408"
 CONTROL_COMMAND = "/usr/bin/dspctl"
 METER_RUNTIME = "/tmp/dsp408-meter"
+EMPTY_STATUS_SAMPLE = b'{"status":null}\n'
 STAGE_BASE = re.compile(r"/tmp/dsp408-stage\.[A-Za-z0-9]{8}")
 CRYPT_HASH = re.compile(r"\$[0-9][0-9A-Za-z]?\$(?:[0-9A-Za-z./=+-]+\$)*[0-9A-Za-z./+-]+")
 
@@ -51,7 +52,7 @@ def console_files(binary: bytes | Path, https_port: int, project: Path = PROJECT
     return files
 
 
-def service_archive(binary: bytes | Path, sample: bytes | Path, cert_der: bytes | Path,
+def service_archive(binary: bytes | Path, sample: bytes | Path | None, cert_der: bytes | Path,
                     key_der: bytes | Path, password_hash: str, *, address: str = "192.168.0.166",
                     dsp_port: int = 9761, listen: str = "192.168.0.2", http_port: int = 8080,
                     https_port: int = 8443, base: str = SERVICE_BASE) -> bytes:
@@ -72,9 +73,10 @@ def service_archive(binary: bytes | Path, sample: bytes | Path, cert_der: bytes 
         raise ValueError("A modular crypt password hash is required.")
 
     sample_data = sample.read_bytes() if isinstance(sample, Path) else sample
-    check_sample(sample_data, console=True)
+    if sample_data is not None:
+        check_sample(sample_data, console=True)
     wrapper = cgi_wrapper(base, address, dsp_port, listen, http_port, https_port)
-    init = procd_script(base, listen, http_port, https_port, address, dsp_port)
+    init = procd_script(base, listen, http_port, https_port, address, dsp_port, meters_only=sample_data is None)
     assets = console_files(binary, https_port)
     payload = BytesIO()
     with tarfile.open(fileobj=payload, mode="w", format=tarfile.USTAR_FORMAT) as bundle:
@@ -89,7 +91,7 @@ def service_archive(binary: bytes | Path, sample: bytes | Path, cert_der: bytes 
             ("server.key", key_der, 0o600),
             ("init.dsp408", init.encode(), 0o755),
             ("www/cgi-bin/dsp", wrapper.encode(), 0o755),
-            (f"www/{STATUS_SAMPLE}", sample_data, 0o644),
+            (f"www/{STATUS_SAMPLE}", EMPTY_STATUS_SAMPLE if sample_data is None else sample_data, 0o644),
             *((name, data, mode) for name, (data, mode) in assets.items()),
         ):
             data = source.read_bytes() if isinstance(source, Path) else source
@@ -160,10 +162,14 @@ exec {command} "$origin" {paths}
 '''
 
 
-def procd_script(base: str, listen: str, http_port: int, https_port: int, address: str, dsp_port: int) -> str:
+def procd_script(base: str, listen: str, http_port: int, https_port: int, address: str, dsp_port: int,
+                 *, meters_only: bool = False) -> str:
     lock, socket = meter_paths(base)
     runtime = shlex.quote(str(Path(socket).parent))
-    meter = shlex.join([f"{base}/dsp408-info", "--meterd", address, str(dsp_port), lock, socket])
+    meter_args = [f"{base}/dsp408-info", "--meterd", address, str(dsp_port), lock, socket]
+    if meters_only:
+        meter_args.append("--meters-only")
+    meter = shlex.join(meter_args)
     return f'''#!/bin/sh /etc/rc.common
 START=95
 USE_PROCD=1

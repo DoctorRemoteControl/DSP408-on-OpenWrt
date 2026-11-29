@@ -141,6 +141,11 @@ python3 tests/install_web_service.py \
   --sample "$credentials/initial-status.json" --credentials "$credentials"
 ```
 
+For DSP204, DSP206 or DSP408 V0104 and V0104P, or FIR408 V0115P, pass
+`--link-editor` in place of `--sample <path>`. This starts the meter service
+and makes checked link editing available under **Diagnostics → Channel links**
+on HTTPS and through `dspctl`. The full settings cache requires FIR408 V0113P.
+
 The installer puts the application in `/etc/dsp408`, makes `dspctl`
 available on the SSH command path, and enables `/etc/init.d/dsp408`.
 

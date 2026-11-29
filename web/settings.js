@@ -98,6 +98,7 @@ export function mountSettings(device) {
   }
 
   const settings = {
+    discardCrossoverReadback() { crossoverControls.replaceChildren(); },
     openCrossovers(channel) { openView("crossover", () => { crossoverSelection.channel = channel; }); },
     beginView, sameView, onStatusUpdate, settingSupported, firImportSupported, settingRead, readText, readStructured,
     updateChannelLabels, readDeviceStatus, discardPresetDrafts, refreshPresetView,

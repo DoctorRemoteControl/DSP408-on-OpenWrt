@@ -436,7 +436,7 @@ esac
                 result = self.cgi(server, path_info="/v1" + path.removeprefix(API_PATH), query=urlencode(query))
                 # The preview fixture uses the FIR408 LAN API.
                 status = 404 if methods["get"].get("x-dsp408-usb-only") else (
-                    409 if name == "test-tone" else 200)
+                    409 if name in ("test-tone", "link-edit-capabilities") else 200)
                 self.assert_api_response("get", name, result, status)
 
     def test_dsp_numeric_boundaries_match_openapi(self):
@@ -972,7 +972,7 @@ esac
                            if "post" in methods}
         self.assertEqual(post_operations, {entry[0] for entry in DSP_WRITES} |
                          {"fir-upload", "preset-store", "preset-recall", "wlan-connect", "output-compressor",
-                          "test-tone-source", "test-tone-sine"})
+                          "test-tone-source", "test-tone-sine", "link-edit-preview", "link-edit-apply"})
         for op, channel, *values in DSP_WRITES:
             with self.subTest(op=op, channel=channel):
                 arguments = control_form(channel, *values)

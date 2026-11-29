@@ -99,7 +99,7 @@ static int run(struct session *session, const struct dsp_loan *loan, enum mode m
                const struct dynamics *limiter, const struct gate *gate, const struct input_compressor *compressor,
                const struct peq_edit *peq, const struct crossover *crossover,
                const uint8_t channel_name[CHANNEL_NAME_SIZE], const uint8_t fir_record[FIR_RECORD_SIZE],
-               const struct preset_store *preset)
+               const struct preset_store *preset, const char *link_value, const char *link_selection)
 {
     uint8_t handshake_frames[HANDSHAKE_FRAME_COUNT][MAX_FRAME_SIZE];
     char name[UINT8_MAX] = { 0 };
@@ -133,6 +133,8 @@ static int run(struct session *session, const struct dsp_loan *loan, enum mode m
     bool compact_lan = compact && direct_lan;
     bool v0104_crossover_write = mode == SET_CROSSOVER && direct_lan && !loan && !session->cached_config &&
                                   strcmp(name, dsp408_v0104_firmware) == 0;
+    if (mode == LINK_EDIT_CAPABILITIES || mode == LINK_EDIT_PREVIEW || mode == LINK_EDIT_APPLY)
+        return direct_lan ? run_channel_link_edit(session, name, mode, link_value, link_selection) : LINK_EDIT_UNSUPPORTED;
     if (mode == LINKS)
         return read_channel_links(session, name);
     if (mode == TEST_TONE || mode == SET_TEST_TONE_SOURCE || mode == SET_TEST_TONE_SINE) {
@@ -672,6 +674,15 @@ int run_dsp_command(int argc, char **argv, const struct dsp_loan *loan, struct d
     } else if (strcmp(option, "--links-json") == 0) {
         mode = LINKS;
         address_arg = 2;
+    } else if (strcmp(option, "--link-edit-capabilities") == 0) {
+        mode = LINK_EDIT_CAPABILITIES;
+        address_arg = 2;
+    } else if (strcmp(option, "--link-edit-preview") == 0) {
+        mode = LINK_EDIT_PREVIEW;
+        address_arg = 4;
+    } else if (strcmp(option, "--link-edit-apply") == 0) {
+        mode = LINK_EDIT_APPLY;
+        address_arg = 4;
     } else if (strcmp(option, "--mini-links") == 0) {
         mode = MINI_LINKS;
         address_arg = 2;
@@ -787,6 +798,10 @@ int run_dsp_command(int argc, char **argv, const struct dsp_loan *loan, struct d
                 argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0],
                 argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0],
                 argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0]);
+        fprintf(output, "        %s --link-edit-capabilities <IPv4-address> [Port]\n"
+                        "        %s --link-edit-preview <create|dissolve> <InA+InD|InA> <IPv4-address> [Port]\n"
+                        "        %s --link-edit-apply <Plan> --confirm <IPv4-address> [Port]\n",
+                argv[0], argv[0], argv[0]);
 #ifdef DSP408_ENABLE_USB
         fprintf(output, "USB: %s [--dump | --meters | --meters-json | --clip | --channels | --names | --status | "
                         "--channel-status | --matrix | --matrix-json | --crossovers | --crossovers-json | --links-json | "
@@ -804,6 +819,11 @@ int run_dsp_command(int argc, char **argv, const struct dsp_loan *loan, struct d
                 argv[0], argv[0]);
 #endif
         return help ? 0 : 2;
+    }
+
+    if (mode == LINK_EDIT_APPLY && strcmp(argv[3], "--confirm") != 0) {
+        fputs("Applying a link plan requires --confirm.\n", stderr);
+        return 2;
     }
 
     const char *usb_device = NULL;
@@ -972,7 +992,9 @@ int run_dsp_command(int argc, char **argv, const struct dsp_loan *loan, struct d
     else if (!cached_config && connect_session(&session, &address) != 0)
         return 1;
     int status = run(&session, loan, mode, json, channel, input, target, compact_matrix_gain, &limiter, &gate, &compressor,
-                     &peq, &crossover, channel_name, fir_record, &preset);
+                     &peq, &crossover, channel_name, fir_record, &preset,
+                     mode == LINK_EDIT_APPLY || mode == LINK_EDIT_PREVIEW ? argv[2] : NULL,
+                     mode == LINK_EDIT_PREVIEW ? argv[3] : NULL);
     if (!loan && !cached_config)
         close(session.fd);
     return status;

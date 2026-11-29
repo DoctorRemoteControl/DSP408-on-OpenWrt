@@ -10,9 +10,12 @@ Read the configured DSP
   connection                                Synchronization state and snapshot
   meters                                    One live level sample
   presets                                   Preset directory
+  link-edit-capabilities                    Channel links and active preset
   get <read-operation> [channel] [value]    Detailed read, e.g. get peq-json Out1
 
 Change settings
+  link-edit-preview <create|dissolve> <channels>
+  link-edit-apply <plan> --confirm
   gain <channel> <dB>
   mute <channel> <on|off>
   delay <channel> <ms>

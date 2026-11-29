@@ -67,7 +67,7 @@ enum {
 
 enum mode {
     IDENTIFY, METERS, CHANNELS, MATRIX, LIMITERS, GATES, INPUT_COMPRESSORS, OUTPUT_COMPRESSORS, PEQ,
-    CROSSOVERS, LINKS, MINI_LINKS, PRESETS, NAMES, DUMP,
+    CROSSOVERS, LINKS, MINI_LINKS, LINK_EDIT_CAPABILITIES, LINK_EDIT_PREVIEW, LINK_EDIT_APPLY, PRESETS, NAMES, DUMP,
     FIR, FIR_MODE, STATUS, CHANNEL_STATUS, PRESET_NAME, ACTIVE_PRESET_SLOT, RECALL_PRESET, STORE_PRESET, CLIP,
     FIR_WINDOW, FIR_WINDOWS, FIR_FILE_NAME, FIR_BACKUP, FIR_IMPORT, METERS_JSON,
     TEST_TONE, SET_TEST_TONE_SOURCE, SET_TEST_TONE_SINE,
@@ -81,7 +81,9 @@ enum { FIR_COEFFICIENTS_UNAVAILABLE = 4 };
 enum { DSP_SYSTEM_INFO_UNAVAILABLE = 5 };
 enum { CROSSOVER_SETTINGS_UNSUPPORTED = 6, CROSSOVER_CHANNEL_LINKED = 7, COMPACT_CHANNEL_LINKED = 8, COMPACT_MATRIX_UNSUPPORTED = 9 };
 enum { COMPACT_DYNAMICS_UNSUPPORTED = 10, COMPACT_TONE_SELECTOR_INVALID = 11, TEST_TONE_UNSUPPORTED = 12 };
-enum { LINK_READ_UNSUPPORTED = 13, MINI_LINKS_UNSUPPORTED = 14 };
+enum { LINK_READ_UNSUPPORTED = 13, MINI_LINKS_UNSUPPORTED = 14,
+       LINK_EDIT_UNSUPPORTED = 15, LINK_EDIT_CONFLICT = 16, LINK_EDIT_TAP_LIMIT = 17, LINK_EDIT_INTERRUPTED = 18 };
+enum { SHA256_HEX_SIZE = 64 };
 enum { TEST_TONE_SINE_SELECTOR_MAX = 30 };
 enum { MODE_IIR = 0, MODE_FIR = 1 };
 enum { CROSSOVER_HP, CROSSOVER_LP, CROSSOVER_PASS_COUNT };
@@ -267,6 +269,7 @@ int write_compact_matrix(struct session *session, const struct compact_dsp_profi
 
 // Device presets
 unsigned preset_slot_count(const char *name);
+bool query_active_slot(struct session *session, unsigned *slot, unsigned max_slot);
 int read_active_preset_slot(struct session *session, const char *name);
 bool parse_preset_store(struct preset_store *store, const char *name, const char *previous_name);
 bool preset_name_valid(const char *name);
@@ -286,6 +289,14 @@ int read_peq(struct session *session, const char *name, unsigned channel, bool j
 bool cached_output_independent(const uint8_t *config, unsigned channel);
 int read_crossovers(struct session *session, const char *name, bool json);
 extern const char link_read_firmware_error[];
+extern const char link_edit_firmware_error[], link_edit_conflict_error[], link_edit_tap_error[], link_edit_interrupted_error[];
+void print_link_bank(unsigned first, unsigned count, const uint16_t *links);
+unsigned channel_link_address(unsigned channel, bool classic_v0104);
+const char *query_link_bank(struct session *session, bool classic_v0104,
+                            unsigned first, unsigned count, uint16_t *links);
+void sha256_hex(const uint8_t *data, size_t length, char digest[SHA256_HEX_SIZE + 1]);
+int run_channel_link_edit(struct session *session, const char *firmware, enum mode mode,
+                          const char *value, const char *selection);
 int read_channel_links(struct session *session, const char *firmware);
 int read_fir(struct session *session, const char *name, bool json);
 int read_fir_window(struct session *session, unsigned window);

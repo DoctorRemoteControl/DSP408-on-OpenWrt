@@ -414,7 +414,7 @@ static void print_mini_crossover(unsigned channel, unsigned pass, const struct c
     putchar('\n');
 }
 
-static void print_link_bank(unsigned first, unsigned count, const uint16_t *links);
+void print_link_bank(unsigned first, unsigned count, const uint16_t *links);
 
 static void cached_output_links(const uint8_t *config, uint16_t links[OUTPUT_COUNT])
 {
@@ -817,19 +817,19 @@ int write_compact_crossover(struct session *session, const struct compact_dsp_pr
 const char link_read_firmware_error[] = "Channel link reads require DSP204, DSP206 or DSP408 V0104 or V0104P, "
                                         "or FIR408 V0113P or V0115P.";
 
-static const char *query_link_bank(struct session *session, bool classic_v0104,
-                                  unsigned first, unsigned count, uint16_t *links)
+unsigned channel_link_address(unsigned channel, bool classic_v0104)
 {
-    unsigned first_address, stride;
-    if (first < OUT_1) {
-        first_address = classic_v0104 ? 154 : 152;
-        stride = classic_v0104 ? CLASSIC_INPUT_RECORD_STRIDE : INPUT_RECORD_STRIDE;
-    } else {
-        first_address = classic_v0104 ? 678 : 674;
-        stride = classic_v0104 ? V0104_OUTPUT_RECORD_STRIDE : FIR_OUTPUT_RECORD_STRIDE;
-    }
+    if (channel < OUT_1)
+        return classic_v0104 ? 154 + channel * CLASSIC_INPUT_RECORD_STRIDE : 152 + channel * INPUT_RECORD_STRIDE;
+    unsigned output = channel - OUT_1;
+    return classic_v0104 ? 678 + output * V0104_OUTPUT_RECORD_STRIDE : 674 + output * FIR_OUTPUT_RECORD_STRIDE;
+}
+
+const char *query_link_bank(struct session *session, bool classic_v0104,
+                            unsigned first, unsigned count, uint16_t *links)
+{
     for (unsigned index = 0; index < count; index++) {
-        unsigned address = first_address + index * stride;
+        unsigned address = channel_link_address(first + index, classic_v0104);
         uint8_t raw[2];
         const char *error = classic_v0104 ? query_v0104_record(session, address, raw, sizeof(raw))
                                          : query_record(session, address, raw, sizeof(raw));
@@ -840,7 +840,7 @@ static const char *query_link_bank(struct session *session, bool classic_v0104,
     return NULL;
 }
 
-static void print_link_bank(unsigned first, unsigned count, const uint16_t *links)
+void print_link_bank(unsigned first, unsigned count, const uint16_t *links)
 {
     bool valid = compact_link_bank_valid(links, count);
     for (unsigned index = 0; index < count; index++) {

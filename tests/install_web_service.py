@@ -16,7 +16,7 @@ import time
 from run_c50 import remote, ssh
 from run_web_live import install as install_ram_console, live_instance_marker
 from run_web_preview import API_PATH, PROJECT, cleanup
-from run_web_service import CONTROL_COMMAND, SERVICE_BASE, service_archive
+from run_web_service import CONTROL_COMMAND, EMPTY_STATUS_SAMPLE, SERVICE_BASE, service_archive
 
 
 LISTEN = "192.168.0.2"
@@ -182,7 +182,7 @@ def install(router, binary, sample, credentials):
                     subprocess.run(ssh(control) + ["-M", "-N", "-f", "-o", "ControlPersist=no", "--", router],
                                    stdin=subprocess.DEVNULL, check=True, timeout=15, start_new_session=True)
                 remote(control, router, f"{INIT} start", timeout=12)
-                verify_service(sample, context, authorization)
+                verify_service(EMPTY_STATUS_SAMPLE if sample is None else sample, context, authorization)
                 state = remote(control, router, f"{CONTROL_COMMAND} connection", stdout=subprocess.PIPE, timeout=8)
                 verify_control_state(state.stdout)
                 remote(control, router, f"{INIT} enable && {INIT} enabled", timeout=10)
@@ -209,11 +209,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--router", default="archer-c50")
     parser.add_argument("--binary", type=Path, default=PROJECT / "build/openwrt/dsp408-info")
-    parser.add_argument("--sample", type=Path, required=True)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--sample", type=Path, help="saved FIR408 V0113P status for the settings cache")
+    mode.add_argument("--link-editor", action="store_true", help="install checked LAN link editing without a settings cache")
     parser.add_argument("--credentials", type=Path, required=True)
     args = parser.parse_args()
     try:
-        install(args.router, args.binary.read_bytes(), args.sample.read_bytes(), args.credentials)
+        sample = args.sample.read_bytes() if args.sample else None
+        install(args.router, args.binary.read_bytes(), sample, args.credentials)
     except (OSError, ValueError, RuntimeError, HTTPException, subprocess.SubprocessError) as exc:
         print(f"Installation failed: {exc}", file=sys.stderr)
         return 1
