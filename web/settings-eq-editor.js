@@ -6,6 +6,73 @@ import { showWorkspaceDialog } from "./workspace-fullscreen.js";
 const bandValues = (band) => [band.frequency_hz.toFixed(2), band.q.toFixed(3), band.gain_db.toFixed(1),
   band.type, band.bypass ? "on" : "off"];
 
+function configurePhonePages(dialog, editor, plot, controls, fullscreen, mode) {
+  const landscape = window.matchMedia("(pointer: coarse) and (orientation: landscape) and (min-width: 32rem) and (max-height: 32rem)");
+  const switcher = element("div", "eq-page-switch");
+  switcher.setAttribute("role", "group");
+  switcher.setAttribute("aria-label", t("EQ pages"));
+  const curve = button(t("Curve"));
+  const band = button(t("Band {0}", 1));
+  plot.id = "eq-curve-page";
+  controls.id = "eq-band-page";
+  curve.setAttribute("aria-controls", plot.id);
+  band.setAttribute("aria-controls", controls.id);
+  curve.title = t("Swipe down to return to the curve");
+  band.title = t("Swipe up to edit the band");
+  curve.dataset.icon = "eq";
+  band.dataset.icon = "channel";
+  switcher.append(mode, curve, band);
+  fullscreen.before(switcher);
+  let page = "curve";
+  let start;
+
+  function show(next) {
+    page = next;
+    const paged = landscape.matches;
+    if (paged) dialog.dataset.eqPage = page;
+    else delete dialog.dataset.eqPage;
+    switcher.hidden = !paged || editor.hidden;
+    const leaving = page === "curve" ? controls : plot;
+    if (paged && leaving.contains(document.activeElement)) {
+      (page === "curve" ? curve : band).focus({ preventScroll: true });
+    }
+    plot.hidden = paged && page !== "curve";
+    controls.hidden = paged && page !== "band";
+    mode.hidden = page !== "curve";
+    curve.setAttribute("aria-pressed", String(page === "curve"));
+    band.setAttribute("aria-pressed", String(page === "band"));
+  }
+
+  const sync = () => show(page);
+  curve.addEventListener("click", () => show("curve"));
+  band.addEventListener("click", () => show("band"));
+  landscape.addEventListener("change", sync);
+  dialog.addEventListener("close", () => landscape.removeEventListener("change", sync), { once: true });
+
+  dialog.addEventListener("touchstart", event => {
+    start = undefined;
+    if (!landscape.matches || editor.hidden || event.touches.length !== 1 ||
+        event.target.closest(".eq-point, input, select, textarea")) return;
+    const scroll = event.target.closest(".eq-band-table, .eq-editor-controls");
+    // Let a table or the band controls finish scrolling before turning the page.
+    if (scroll && (page === "band" ? scroll.scrollTop > 1 :
+        scroll.scrollTop + scroll.clientHeight < scroll.scrollHeight - 1)) return;
+    start = event.touches[0];
+  }, { passive: true });
+  dialog.addEventListener("touchcancel", () => { start = undefined; });
+  dialog.addEventListener("touchend", event => {
+    const from = start;
+    start = undefined;
+    if (!from || event.touches.length || !landscape.matches) return;
+    const end = event.changedTouches[0];
+    const dy = end.clientY - from.clientY;
+    if (Math.abs(dy) < 44 || Math.abs(dy) < 1.4 * Math.abs(end.clientX - from.clientX)) return;
+    show(dy < 0 ? "band" : "curve");
+  }, { passive: true });
+  sync();
+  return { landscape, sync, select(index) { band.textContent = t("Band {0}", index + 1); } };
+}
+
 function createBandTable(count, selectBand) {
   const panel = element("div", "eq-band-table");
   panel.hidden = true;
@@ -50,7 +117,10 @@ function createBandTable(count, selectBand) {
 export function openEqEditor(device, { channel, count, specs, readBands, onStatusUpdate, isCurrent, canEdit }) {
   const dialog = element("dialog", "workspace-dialog eq-editor");
   const header = element("header");
-  const title = element("h2", "", t("Parametric EQ · {0}", channelLabel(device.channels, channel)));
+  const label = channelLabel(device.channels, channel);
+  const title = element("h2");
+  title.title = t("Parametric EQ · {0}", label);
+  title.append(element("span", "eq-title-wide", title.title), element("span", "eq-title-phone", "PEQ · " + label));
   title.id = "eq-editor-title";
   dialog.setAttribute("aria-labelledby", title.id);
   const close = button(t("Close"));
@@ -74,11 +144,15 @@ export function openEqEditor(device, { channel, count, specs, readBands, onStatu
   const viewSwitch = element("div", "eq-view-switch");
   viewSwitch.setAttribute("role", "group");
   viewSwitch.setAttribute("aria-label", t("EQ view"));
+  const phoneMode = element("select", "eq-phone-mode");
+  phoneMode.setAttribute("aria-label", t("EQ view"));
+  phoneMode.addEventListener("change", () => showView(phoneMode.value));
   const viewButtons = [["magnitude", t("Magnitude")], ["phase", "Phase"], ["bands", t("Band values")]].map(([key, label]) => {
     const control = button(label);
     control.setAttribute("aria-pressed", String(key === "magnitude"));
     control.addEventListener("click", () => showView(key));
     viewSwitch.append(control);
+    phoneMode.add(new Option(label, key));
     return [key, control];
   });
   const table = createBandTable(count, selectBand);
@@ -106,6 +180,7 @@ export function openEqEditor(device, { channel, count, specs, readBands, onStatu
   sidebar.append(bandList, form);
   editor.append(plot, sidebar);
   dialog.append(loading, editor);
+  const pages = configurePhonePages(dialog, editor, plot, sidebar, fullscreen, phoneMode);
 
   const drafts = new Map();
   let bands = [];
@@ -127,6 +202,7 @@ export function openEqEditor(device, { channel, count, specs, readBands, onStatu
   function showView(next) {
     if (next === view) return;
     view = next;
+    phoneMode.value = next;
     for (const [key, control] of viewButtons) {
       control.setAttribute("aria-pressed", String(view === key));
     }
@@ -157,6 +233,7 @@ export function openEqEditor(device, { channel, count, specs, readBands, onStatu
   }
 
   function showBand() {
+    pages.select(selected);
     const values = valuesForBand(selected);
     controls.forEach(({ field }, index) => { field.value = values[index]; });
     render();
@@ -204,6 +281,7 @@ export function openEqEditor(device, { channel, count, specs, readBands, onStatu
 
   async function load() {
     editor.hidden = true;
+    pages.sync();
     loading.hidden = false;
     retry.hidden = true;
     feedback(loadResult, "pending", t("Reading EQ bands…"));
@@ -220,6 +298,7 @@ export function openEqEditor(device, { channel, count, specs, readBands, onStatu
       loadBands(loaded);
       loading.hidden = true;
       editor.hidden = false;
+      pages.sync();
       showBand();
     } catch (error) {
       if (!dialog.open) return;
@@ -292,6 +371,6 @@ export function openEqEditor(device, { channel, count, specs, readBands, onStatu
     dialog.remove();
   }, { once: true });
   document.body.append(dialog);
-  showWorkspaceDialog(dialog, { toggle: fullscreen });
+  showWorkspaceDialog(dialog, { fullscreen: pages.landscape.matches, toggle: fullscreen });
   void load();
 }

@@ -58,9 +58,12 @@ clips. The marker stays until a newer clip, a firmware change, or a page reload.
   eight outputs have limiter, crossover, and FIR/IIR controls. In HTTPS edit mode, **Import FIR
   file** accepts text files with 512 coefficients for `InA`, `InB` and `Out8`.
   Choose **Open EQ editor** below the channel selector for a full-screen editor.
-  In landscape, the response plot sits beside the band controls. **Full screen**
-  also hides the browser controls when supported. You can rotate the phone
-  or exit full screen while keeping the selected band and its draft.
+  On a landscape phone the editor opens full screen when supported. Swipe up
+  from the plot background to the selected band's controls. Swipe down from
+  the top of the controls to return, or tap **Curve** and **Band** in the header.
+  Drag a numbered point on the plot to adjust that band. Turning the phone or
+  changing pages keeps its selection and drafts. Larger landscape screens show
+  the plot and controls side by side.
   Drag a numbered point to set frequency and, for peak or shelf filters, gain.
   Use the fields for precise settings, Q, filter type, and bypass. The browser
   previews the response from 20 Hz to 20 kHz as you edit. **Magnitude** shows
