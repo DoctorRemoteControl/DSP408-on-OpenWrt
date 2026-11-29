@@ -17,6 +17,22 @@ const modeLabels = new Map(crossoverModes);
 const axisPosition = (hz) => Math.min(100, Math.max(0, Math.log10(hz / 20) / 3 * 100));
 const compactHz = (hz) => hz >= 1000 ? displayDecimal(Number((hz / 1000).toPrecision(3))) + "k" : displayDecimal(Number(hz.toFixed(1)));
 
+function channelLink(rows, id) {
+  const link = Array.isArray(rows) && rows.find((row) => row?.channel === id);
+  if (link?.state === "independent" && link.owner === null && link.members?.length === 0)
+    return { state: "independent", label: t("Independent") };
+  if (link?.state === "linked" && Array.isArray(link.members) && link.members.length > 1 &&
+      link.members[0] === link.owner && link.members.includes(id)) {
+    return { state: "linked", label: t("Leader {0} · Followers {1}", link.owner, link.members.slice(1).join(", ")) };
+  }
+  return { state: "unknown", label: t("Channel link unknown") };
+}
+
+function linkNote(link) {
+  return link.state === "independent" ? link.label :
+    t("{0} · Crossover is read only", link.label);
+}
+
 function cutoffRow(list, channel, label, select) {
   const row = button("");
   row.className = "crossover-row";
@@ -24,6 +40,8 @@ function cutoffRow(list, channel, label, select) {
   row.setAttribute("aria-controls", "crossover-editor-" + channel);
   const name = element("span", "crossover-name", channel);
   if (label !== channel) name.append(element("small", "", label.slice(channel.length + 3)));
+  const linkBadge = element("small", "channel-link-badge");
+  name.append(linkBadge);
   const track = element("span", "crossover-track");
   track.setAttribute("aria-hidden", "true");
   track.append(element("i", "crossover-band"));
@@ -48,7 +66,10 @@ function cutoffRow(list, channel, label, select) {
       row.dataset.draft = String(active);
       labelRow();
     },
-    update(filters) {
+    update(filters, link) {
+      linkBadge.hidden = link.state === "independent";
+      linkBadge.textContent = link.state === "linked" ? "⛓" : "?";
+      linkBadge.title = link.label;
       const high = filters.hp.mode !== "bypass";
       const low = filters.lp.mode !== "bypass";
       const from = high ? axisPosition(filters.hp.frequency_hz) : 0;
@@ -65,7 +86,7 @@ function cutoffRow(list, channel, label, select) {
       values[1].mode.textContent = low ? filters.lp.mode.toUpperCase() : "";
       const detail = (filter) => filter.mode === "bypass" ? "Bypass" :
         displayDecimal(filter.frequency_hz) + " Hz · " + modeLabels.get(filter.mode);
-      description = t("{0} · High-pass {1} · Low-pass {2}", label, detail(filters.hp), detail(filters.lp));
+      description = t("{0} · High-pass {1} · Low-pass {2}", label, detail(filters.hp), detail(filters.lp)) + " · " + link.label;
       row.title = description;
       labelRow();
     },
@@ -111,8 +132,20 @@ export async function populateCrossovers(panel, device, settings, forms, token, 
         }
       }
     }
+    if (!device.cachedSettings && (data.firmware === "DSP408 V0104" || data.firmware === "FIR408 V0113P")) {
+      try {
+        const links = await settings.readStructured("links-json");
+        if (links.firmware === data.firmware) {
+          data.output_links = links.outputs;
+          data.input_links = links.inputs;
+        }
+      } catch {
+        // Keep confirmed filters visible when link membership cannot be read.
+      }
+    }
     return data;
   };
+  const linkFor = (data, id) => channelLink(id.startsWith("In") ? data.input_links : data.output_links, id);
 
   const initial = await read();
   if (!settings.sameView(token)) return;
@@ -132,7 +165,7 @@ export async function populateCrossovers(panel, device, settings, forms, token, 
     }
   }
   function draw(record, output) {
-    record.marker.update(output);
+    record.marker.update(output, record.link);
     const hp = output.hp, lp = output.lp;
     const overlap = hp.mode !== "bypass" && lp.mode !== "bypass" && hp.frequency_hz >= lp.frequency_hz;
     record.warning.textContent = overlap ? (hp.frequency_hz === lp.frequency_hz ?
@@ -151,6 +184,8 @@ export async function populateCrossovers(panel, device, settings, forms, token, 
     if (settings.sameView(token)) {
       for (const [other, record] of records) {
         const output = crossoverRow(latest, other);
+        record.link = linkFor(latest, other);
+        record.linkNote.textContent = linkNote(record.link);
         if (bank) draw(record, output);
         for (const [key, update] of record.updates) {
           if (other !== id || key !== pass) update(filterValues(output[key]));
@@ -162,7 +197,7 @@ export async function populateCrossovers(panel, device, settings, forms, token, 
 
   for (const id of ids) {
     const output = crossoverRow(initial, id);
-    const record = { updates: new Map() };
+    const record = { updates: new Map(), link: linkFor(initial, id) };
     records.set(id, record);
     let parent = panel;
     if (bank) {
@@ -193,11 +228,13 @@ export async function populateCrossovers(panel, device, settings, forms, token, 
       draw(record, output);
       parent = editor;
     }
+    record.linkNote = element("p", "crossover-link-note", linkNote(record.link));
+    parent.append(record.linkNote);
     const drafts = new Set();
     for (const [pass, title] of crossoverPasses) {
       const section = element("section", "crossover-pass");
       section.append(element("h4", "", title));
-      if (initial.firmware === "DSP408 V0104") {
+      if (initial.firmware === "DSP408 V0104" || record.link.state !== "independent") {
         readOnlyValues(section, crossoverFields, filterValues(output[pass]));
         parent.append(section);
         continue;
@@ -207,6 +244,7 @@ export async function populateCrossovers(panel, device, settings, forms, token, 
         readBack: () => readBack(id, pass), prefix: [pass], fromCache: device.cachedSettings,
         getSettingsVersion: device.cachedSettings ? () => version : undefined,
         requireDraft: Boolean(bank),
+        canEdit: () => record.link.state === "independent",
         action: bank ? (pass === "hp" ? t("Apply high-pass") : t("Apply low-pass")) : undefined,
         onDraftChange: bank ? (active) => {
           if (active) drafts.add(pass);

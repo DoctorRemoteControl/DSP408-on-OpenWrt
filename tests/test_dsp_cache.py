@@ -453,6 +453,35 @@ class DspCacheTest(unittest.TestCase):
         self.assertNotEqual(updated["settings_version"], current["settings_version"])
         self.assertEqual(self.dsp.connections, 1)
 
+    def test_linked_crossover_snapshot_blocks_owner_and_follower_before_writing(self):
+        for index, mask in ((1, 0x82), (7, 0)):
+            self.dsp.write_record(674 + 108 * index, mask.to_bytes(2, "little"))
+        self.start_worker()
+        self.ready()
+        snapshot = self.call("crossovers-json")
+        self.assertEqual([row["channel"] for row in snapshot["output_links"]], [f"Out{i}" for i in range(1, 9)])
+        for index in (1, 7):
+            row = snapshot["output_links"][index]
+            self.assertEqual((row["state"], row["owner"], row["members"]), ("linked", "Out2", ["Out2", "Out8"]))
+            self.call("crossover", "POST", form={"channel": row["channel"], "value": "hp", "arg1": "1000",
+                      "arg2": "lr24", "settings_version": snapshot["settings_version"]}, expected=409)
+        self.assertEqual(self.dsp.commands, STARTUP_COMPLETE)
+
+    def test_fir_generator_returns_versioned_settings_and_rejects_stale_edits(self):
+        self.start_worker()
+        self.ready()
+        before = self.call("fir-json")
+        self.assertEqual([row["channel"] for row in before["outputs"]], [f"Out{i}" for i in range(1, 9)])
+        form = {"channel": "Out2", "value": "bandpass", "arg1": "hamming", "arg2": "250", "arg3": "2000",
+                "arg4": "512", "settings_version": before["settings_version"]}
+        self.call("fir-generator", "POST", form=form)
+        after = self.call("fir-json")
+        self.assertNotEqual(before["settings_version"], after["settings_version"])
+        self.assertEqual(after["outputs"][1], {"channel": "Out2", "type": "bandpass", "window_raw": 3,
+                          "window": "hamming", "hp_hz": 250, "lp_hz": 2000, "taps": 512})
+        self.call("fir-generator", "POST", form=form, expected=409)
+        self.call("fir-generator", "POST", form=form | {"channel": "Out3"}, expected=400)
+
     def test_crossover_writes_confirm_both_passes_and_match_editor_codes(self):
         # Editor v1.12 encodes each slope dropdown entry as its index plus one.
         modes = ("bypass", "bw6", "bs6", "bw12", "bs12", "lr12", "bw18", "bs18", "bw24", "bs24",

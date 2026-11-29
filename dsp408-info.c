@@ -292,7 +292,7 @@ static int run(struct session *session, const struct dsp_loan *loan, enum mode m
         if (mode == CROSSOVERS)
             return read_crossovers(session, name, json);
         if (mode == FIR)
-            return read_fir(session, name);
+            return read_fir(session, name, json);
         if (mode == FIR_WINDOW)
             return read_fir_window(session, target);
         if (mode == FIR_WINDOWS)
@@ -526,6 +526,7 @@ int run_dsp_command(int argc, char **argv, const struct dsp_loan *loan, struct d
         { "--output-compressors-json", "--output-compressors" },
         { "--peq-json", "--peq" },
         { "--crossovers-json", "--crossovers" },
+        { "--fir-json", "--fir" },
         { "--fir-mode-json", "--fir-mode" },
         { "--presets-json", "--presets" },
         { "--test-tone-json", "--test-tone" },

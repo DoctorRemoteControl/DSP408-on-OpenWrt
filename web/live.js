@@ -1,3 +1,4 @@
+import { createMiniSettings } from "./mini-settings.js";
 import { initLanguage, locale, t } from "./i18n.js";
 import { createMeterIndicators } from "./meter-indicators.js";
 import { createLevelLeds, displayedMeterLevel } from "./level-leds.js";
@@ -67,6 +68,7 @@ const thresholdFormat = new Intl.NumberFormat(locale, { minimumFractionDigits: 1
 let settingsFirmware;
 let settingsRevision = 0;
 let levelLeds;
+const showMiniSettings = createMiniSettings(readSettings);
 
 function createChannels(ids, container) {
   for (const id of ids) {
@@ -161,6 +163,7 @@ function renderSample(sample, recordedAt) {
   for (const [id, card] of cards) {
     renderMeter(card, channels.get(id));
   }
+  showMiniSettings(mini ? sample.firmware : undefined);
   inputIndicators.hidden = !mini;
   if (mini) {
     inputSignal.textContent = formatIndicator(sample.input_signal);

@@ -276,10 +276,11 @@ bool parse_peq(char *const args[], unsigned channel, unsigned *band, struct peq_
 bool parse_crossover(char *const args[], unsigned *channel, unsigned *pass, struct crossover *target);
 bool parse_fir_generator(char *const args[], unsigned *channel, uint8_t record[FIR_RECORD_SIZE]);
 int read_peq(struct session *session, const char *name, unsigned channel, bool json);
+bool cached_output_independent(const uint8_t *config, unsigned channel);
 int read_crossovers(struct session *session, const char *name, bool json);
 extern const char link_read_firmware_error[];
 int read_channel_links(struct session *session, const char *firmware);
-int read_fir(struct session *session, const char *name);
+int read_fir(struct session *session, const char *name, bool json);
 int read_fir_window(struct session *session, unsigned window);
 int read_fir_windows(struct session *session, unsigned channel);
 int read_fir_file(struct session *session, const char *firmware, unsigned channel, bool include_coefficients);

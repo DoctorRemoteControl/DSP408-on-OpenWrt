@@ -68,6 +68,7 @@ static const struct read_operation {
     { "crossovers-json", "--crossovers-json", 0, VERSIONED_CACHED_JSON | USB_READ },
     { "links-json", "--links-json", 0, JSON | USB_READ },
     { "fir", "--fir", 0, CACHED_TEXT },
+    { "fir-json", "--fir-json", 0, VERSIONED_CACHED_JSON },
     { "presets", "--presets", 0, CACHED_PRESETS_TEXT | USB_READ },
     { "presets-json", "--presets-json", 0, CACHED_PRESETS | USB_READ },
     { "active-preset-slot", "--active-preset-slot", 0, JSON | USB_READ },
@@ -261,7 +262,7 @@ static bool accepts_settings_version(enum mode mode)
 {
     return mode == SET_ROUTE || mode == SET_MATRIX_GAIN || mode == SET_PEQ ||
            mode == SET_CROSSOVER || mode == SET_GATE || mode == SET_INPUT_COMPRESSOR ||
-           mode == SET_LIMITER || mode == SET_FIR_MODE || setting_readback_option(mode) != NULL;
+           mode == SET_LIMITER || mode == SET_FIR_MODE || mode == SET_FIR_GENERATOR || setting_readback_option(mode) != NULL;
 }
 
 static enum mode find_write(const char *operation)
@@ -905,16 +906,24 @@ static int run_service_request(const char *binary, const char *address, const ch
                 if (!borrowed && (broker_only || settings_version || !legacy_meter_path(meter_socket, errno)))
                     return response_error("503 Service Unavailable", "The DSP is not ready. Waiting for synchronization.");
             }
-            if (borrowed && settings_version) {
+            bool crossover_write = write && strcmp(values[FIELD_OP], "crossover") == 0;
+            if (borrowed && (settings_version || crossover_write)) {
                 if (load_dsp_cache(meter_socket, &cache) != 0 || cache.state != DSP_CACHE_READY) {
                     finish_dsp_session(&loan, true, NULL, false);
                     return response_error("503 Service Unavailable", "The DSP settings snapshot is unavailable.");
                 }
                 char current[21];
                 snprintf(current, sizeof(current), "%" PRId64, cache.recorded_at_ms);
-                if (strcmp(settings_version, current) != 0) {
+                if (settings_version && strcmp(settings_version, current) != 0) {
                     finish_dsp_session(&loan, true, NULL, false);
                     return response_error("409 Conflict", "DSP settings changed. Review the current values before applying again.");
+                }
+                if (crossover_write) {
+                    const char *target = values[FIELD_CHANNEL];
+                    if (!cached_output_independent(cache.config, find_channel(target, strlen(target)))) {
+                        finish_dsp_session(&loan, true, NULL, false);
+                        return response_error("409 Conflict", "Crossover writes require a confirmed independent channel.");
+                    }
                 }
             }
             // Another request may have filled the directory while this request was acquiring its loan.

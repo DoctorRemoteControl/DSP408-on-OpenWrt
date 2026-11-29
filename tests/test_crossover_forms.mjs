@@ -65,6 +65,7 @@ class Element {
 const firmware = "FIR408 V0113P";
 const snapshot = (settings_version, hpFrequency, hpMode, lpFrequency = 2000, lpMode = "bw24") => ({
   firmware, settings_version,
+  output_links: [{ channel: "Out1", state: "independent", owner: null, members: [] }],
   outputs: [{ channel: "Out1", hp: { frequency_hz: hpFrequency, mode: hpMode }, lp: { frequency_hz: lpFrequency, mode: lpMode } }],
 });
 
@@ -164,6 +165,22 @@ function draftFrequency(form, value) {
   field.value = value;
   form.querySelector("fieldset").fire("input", field);
 }
+
+test("a cached owner, follower or unknown link keeps the crossover visible and read only", async (t) => {
+  const panel = setupDocument(t);
+  for (const link of [{ channel: "Out1", state: "linked", owner: "Out1", members: ["Out1", "Out8"] },
+    { channel: "Out1", state: "linked", owner: "Out2", members: ["Out2", "Out1"] }, undefined]) {
+    panel.replaceChildren();
+    const data = snapshot("1", 80, "lr24");
+    data.output_links = link ? [link] : [];
+    const device = { inputIds: [], outputIds: ["Out1"], cachedSettings: true };
+    const settings = { readStructured: async () => data, sameView: () => true };
+    await populateCrossovers(panel, device, settings, {}, 1, { selection: { channel: "Out1" } });
+    assert.equal(panel.querySelectorAll("form").length, 0);
+    assert.match(panel.querySelector(".crossover-link-note").textContent, /read only/i);
+    assert.equal(panel.querySelector(".channel-link-badge").hidden, false);
+  }
+});
 
 test("a crossover frequency draft requires review when its mode changed", async (t) => {
   const view = await crossoverView(t);

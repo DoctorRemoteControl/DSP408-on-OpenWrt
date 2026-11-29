@@ -309,6 +309,45 @@ export function createChannelView(device, settings, forms, channelSelect, channe
     });
   }
 
+  async function populateFirGenerator(panel, channel, token) {
+    const specs = [
+      selectField(t("Filter type"), [["bypass", "Bypass"], ["lowpass", t("Low-pass")],
+        ["highpass", t("High-pass")], ["bandpass", t("Band-pass")]]),
+      selectField(t("Window function"), [["rect", t("Rectangular")], ["0x01", "Bartlett"], ["0x02", "Hann"],
+        ["hamming", "Hamming"], ["blackman", "Blackman"], ["sine", t("Sine")], ["sinc", "Sinc"],
+        ["nuttall", "Nuttall"], ["kaiser", "Kaiser"], ["blackman-nuttall", "Blackman-Nuttall"],
+        ["blackman-harris", "Blackman-Harris"]]),
+      numberField(t("High-pass (Hz)"), 19.686266, 20160),
+      numberField(t("Low-pass (Hz)"), 19.686266, 20160),
+      numberField("Taps", 256, 1024, 32),
+    ];
+    const info = element("p", "control-feedback");
+    let version;
+    const read = async () => {
+      version = undefined;
+      const data = await readStructured("fir-json");
+      const row = data.outputs?.find((item) => item.channel === channel);
+      if (!row || (row.type !== "external" && !specs[0].choices.some(([type]) => type === row.type)))
+        throw new Error(t("Missing {0} settings for {1}", t("FIR generator"), channel));
+      if (cachedSettings && !settingsVersionPattern.test(data.settings_version ?? ""))
+        throw new Error(t("The DSP settings snapshot is unavailable"));
+      version = data.settings_version;
+      const external = row.type === "external";
+      info.hidden = !external;
+      info.textContent = external ? t("External FIR · {0} taps · {1}", row.taps, row.filename || "—") : "";
+      if (external && settingSupported("fir-generator", channel))
+        info.textContent += " " + t("Choose a filter type to replace the external FIR.");
+      return [external ? "" : row.type, row.window ?? (row.window_raw === undefined ? "" : "0x" + row.window_raw.toString(16)),
+        row.hp_hz ?? "", row.lp_hz ?? "", external ? "" : row.taps ?? ""];
+    };
+    const values = await read();
+    if (!sameView(token)) return;
+    panel.append(info);
+    valueFields(panel, { op: "fir-generator", channel, token, specs, values, readBack: read,
+      fromCache: cachedSettings, getSettingsVersion: cachedSettings ? () => version : undefined,
+      requireDraft: true, action: t("Apply FIR generator") });
+  }
+
   function firFileNameControl(panel, channel, token) {
     manualRead(panel, t("Read stored filename"), token, async (content) => {
       const data = await readStructured("fir-file-name", { channel });
@@ -539,6 +578,8 @@ export function createChannelView(device, settings, forms, channelSelect, channe
     }
     const { panel: firGroup, jump: firJump } = processingGroup("fir", "FIR");
     if (!isInput) {
+      if (cachedSettings || device.firmware === "FIR408 V0113P" || previewMode)
+        settingCard(firGroup, t("FIR generator"), t("Read FIR generator"), (panel) => populateFirGenerator(panel, channel, token));
       settingCard(firGroup, firMode.title, t("Read FIR/IIR mode"), (panel) => populateFirMode(panel, channel, token));
     }
     const fir = element("div", "channel-fir-file");

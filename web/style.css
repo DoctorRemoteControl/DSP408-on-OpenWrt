@@ -2242,3 +2242,12 @@ html:lang(de) #view-overview[data-meters-stale] .level::before { content: "Zulet
 #dynamics-tables table + table { margin-top: 1rem; }
 #dynamics-tables caption { text-align: left; font-weight: 600; }
 #test-tone-values { max-width: 24rem; }
+
+.crossover-name .channel-link-badge { display: inline; margin-inline-start: .35em; color: var(--accent, #9eeaac); }
+.crossover-name .channel-link-badge[hidden] { display: none; }
+.crossover-link-note { margin: .45rem 0; font-size: .88rem; }
+
+.mini-settings-table { max-width: 100%; overflow-x: auto; margin: .8rem 0; }
+.mini-settings-table table { border-collapse: collapse; width: 100%; }
+.mini-settings-table :is(td, th) { text-align: start; padding: .45rem .55rem; border-bottom: 1px solid #334539; }
+.mini-settings-table th:first-child { white-space: nowrap; }

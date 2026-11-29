@@ -36,7 +36,7 @@ export function createSettingForms(device, { onStatusUpdate, sameView, settingSu
   };
 
   function changeForm(panel, op, channel, token, getPayload, readBack, fieldValues, fields, action = t("Apply"),
-      fromCache = false, getSettingsVersion, prefix = [], { successMessage, onDraftChange, requireDraft = false } = {}) {
+      fromCache = false, getSettingsVersion, prefix = [], { successMessage, onDraftChange, requireDraft = false, canEdit = () => true } = {}) {
     const form = element("form", "control-form");
     form.dataset.op = op;
     const actions = element("div", "settings-actions");
@@ -132,7 +132,7 @@ export function createSettingForms(device, { onStatusUpdate, sameView, settingSu
     }
 
     const enable = () => {
-      const editable = writableStatus() && settingSupported(op, channel) && !sending && !needsRead &&
+      const editable = canEdit() && writableStatus() && settingSupported(op, channel) && !sending && !needsRead &&
         (!getSettingsVersion || getSettingsVersion());
       fields.disabled = !editable;
       apply.disabled = !editable || (requireDraft && !hasDraft()) || Boolean(cachedSettings && device.busy);
@@ -156,7 +156,7 @@ export function createSettingForms(device, { onStatusUpdate, sameView, settingSu
 
     form.addEventListener("submit", (event) => {
       event.preventDefault();
-      if (!sameView(token) || device.busy || sending || needsRead || !writableStatus() || !settingSupported(op, channel)) return;
+      if (!sameView(token) || !canEdit() || device.busy || sending || needsRead || !writableStatus() || !settingSupported(op, channel)) return;
       const version = getSettingsVersion?.();
       if ((getSettingsVersion && !version) || (requireDraft && !hasDraft())) return;
       if (needsReview()) {
@@ -209,7 +209,7 @@ export function createSettingForms(device, { onStatusUpdate, sameView, settingSu
             if (submit !== apply) submit.disabled = !writableStatus();
           }
         }
-        fields.disabled = Boolean(getSettingsVersion && !getSettingsVersion());
+        fields.disabled = !canEdit() || Boolean(getSettingsVersion && !getSettingsVersion());
         apply.disabled = fields.disabled || !writableStatus();
         if (requireDraft) enableForms(view);
       });
@@ -235,7 +235,7 @@ export function createSettingForms(device, { onStatusUpdate, sameView, settingSu
   }
 
   function valueFields(panel, { op, channel, token, specs, values, readBack, prefix = [], action, fromCache,
-      getSettingsVersion, successMessage, onDraftChange, requireDraft }) {
+      getSettingsVersion, successMessage, onDraftChange, requireDraft, canEdit }) {
     if (!settingSupported(op, channel) || (!cachedSettings && !writableStatus())) {
       const update = readOnlyValues(panel, specs, values);
       panel.append(element("p", "control-feedback", t("Read only")));
@@ -260,7 +260,7 @@ export function createSettingForms(device, { onStatusUpdate, sameView, settingSu
     const initial = fieldValues(values);
     controls.forEach(({ field }, index) => setFieldValue(field, initial[index]));
     return changeForm(panel, op, channel, token, () => [...prefix, ...controls.map(({ field }) => field.value)],
-      readBack, fieldValues, fields, action, fromCache, getSettingsVersion, prefix, { successMessage, onDraftChange, requireDraft });
+      readBack, fieldValues, fields, action, fromCache, getSettingsVersion, prefix, { successMessage, onDraftChange, requireDraft, canEdit });
   }
 
   function manualRead(parent, label, token, render, fromCache = false) {

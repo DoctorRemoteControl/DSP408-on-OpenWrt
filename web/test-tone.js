@@ -22,7 +22,8 @@ const rawWord = (value) => Number.isInteger(value) && value >= 0 && value <= 655
 
 export function checkedTestTone(data) {
   const firmware = data?.firmware;
-  if ((!writableTestToneFirmware(firmware) && firmware !== dsp408V0104P) ||
+  if ((!writableTestToneFirmware(firmware) && firmware !== dsp408V0104P &&
+       firmware !== "4x4MINI V010" && firmware !== "4x4MINIPRO V010") ||
       !rawWord(data.source_raw) || !rawWord(data.sine_selector_raw) ||
       data.source !== (testToneSources[data.source_raw]?.[0] ?? null) ||
       data.sine_frequency_hz !== (sineFrequencies[data.sine_selector_raw] ?? null)) {

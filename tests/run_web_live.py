@@ -21,7 +21,7 @@ from run_web_preview import API_PATH, DNS_LABEL, PROJECT, WEB_ASSETS, cleanup, s
 LIVE_DIR = re.compile(r"/tmp/dsp408-(?:live|web)\.[A-Za-z0-9]{8}")
 METER_SAMPLE = "initial-meters.json"
 STATUS_SAMPLE = "initial-status.json"
-LIVE_ASSETS = ("live.js", "i18n.js", "messages-console.js", "messages-settings.js", "messages-wlan.js",
+LIVE_ASSETS = ("live.js", "mini-settings.js", "i18n.js", "messages-console.js", "messages-settings.js", "messages-wlan.js",
                "level-leds.js", "meter-indicators.js", "test-tone.js", "settings-fields.js", "style.css", "control-icons.css", METER_SAMPLE)
 CONSOLE_ASSETS = (*WEB_ASSETS, STATUS_SAMPLE)
 CONSOLE_MARKER = b'data-live-console="true"'
@@ -81,6 +81,8 @@ def live_archive(binary: bytes, directory: str, address: str, port: int,
     operation_check = "" if console else '''case "${PATH_INFO-}:${QUERY_STRING-}" in
     :op=meters|/v1:op=meters|/v1/meters:) ;;
     /v1/crossovers-json:|/v1/links-json:|/v1/gates-json:|/v1/output-compressors-json:|/v1/limiters-json:|/v1/test-tone:) ;;
+    /v1/channels:|/v1/names:|/v1/matrix-json:|/v1/mini-links-json:|/v1/active-preset-slot:|/v1/presets-json:) ;;
+    /v1/peq-json:channel=Out[1-4]) ;;
     *) reject '404 Not Found' ;;
 esac
 '''

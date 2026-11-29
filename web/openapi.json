@@ -720,6 +720,25 @@
         }
       }
     },
+    "/cgi-bin/dsp/v1/fir-json": {
+      "get": {
+        "operationId": "getFirGeneratorSettings",
+        "tags": ["Filters and dynamics"],
+        "summary": "Read stored FIR generator settings for the outputs",
+        "parameters": [{"$ref": "#/components/parameters/GetHeader"}],
+        "responses": {
+          "200": {
+            "description": "Current state or requested device data.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/FirGeneratorSettings"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "502": {"$ref": "#/components/responses/DeviceError"},
+          "503": {"$ref": "#/components/responses/Busy"}
+        }
+      }
+    },
     "/cgi-bin/dsp/v1/peq": {
       "get": {
         "operationId": "getPeq",
@@ -1691,6 +1710,7 @@
                     "minimum": 19.686266,
                     "maximum": 20160
                   },
+                  "settings_version": {"$ref": "#/components/schemas/SettingsVersion"},
                   "arg4": {
                     "title": "Taps",
                     "type": "integer",
@@ -1713,6 +1733,7 @@
           "401": {"$ref": "#/components/responses/Unauthorized"},
           "403": {"$ref": "#/components/responses/Forbidden"},
           "405": {"$ref": "#/components/responses/ReadOnly"},
+          "409": {"$ref": "#/components/responses/SettingsChanged"},
           "502": {"$ref": "#/components/responses/DeviceError"},
           "503": {"$ref": "#/components/responses/Busy"}
         }
@@ -3093,6 +3114,24 @@
         "required": ["channel", "threshold_db", "ratio", "attack_ms", "release_ms", "knee_db"],
         "additionalProperties": false
       },
+      "FirGeneratorSettings": {
+        "type": "object",
+        "required": ["firmware", "outputs"],
+        "properties": {
+          "firmware": {"const": "FIR408 V0113P"},
+          "settings_version": {"$ref": "#/components/schemas/SettingsVersion"},
+          "outputs": {"type": "array", "minItems": 8, "maxItems": 8, "items": {
+            "type": "object", "required": ["channel", "type"],
+            "properties": {
+              "channel": {"type": "string", "pattern": "^Out[1-8]$"},
+              "type": {"enum": ["bypass", "lowpass", "highpass", "bandpass", "external"]},
+              "window": {"type": "string"}, "window_raw": {"type": "integer", "minimum": 0, "maximum": 255},
+              "hp_hz": {"type": "number"}, "lp_hz": {"type": "number"},
+              "taps": {"type": "integer", "minimum": 0, "maximum": 1024}, "filename": {"type": "string"}
+            }, "additionalProperties": false
+          }}
+        }, "additionalProperties": false
+      },
       "ChannelLinks": {
         "type": "object",
         "properties": {
@@ -3120,6 +3159,7 @@
       "Crossovers": {
         "type": "object",
         "properties": {
+          "output_links": {"type": "array", "minItems": 8, "maxItems": 8, "items": {"$ref": "#/components/schemas/ChannelLink"}},
           "settings_version": {"$ref": "#/components/schemas/SettingsVersion"},
           "firmware": {"type": "string", "enum": ["DSP204 V0104", "DSP204 V0104P", "DSP206 V0104", "DSP206 V0104P", "DSP408 V0104", "DSP408 V0104P", "FIR408 V0113P"]},
           "inputs": {

@@ -414,6 +414,22 @@ static void print_mini_crossover(unsigned channel, unsigned pass, const struct c
     putchar('\n');
 }
 
+static void print_link_bank(unsigned first, unsigned count, const uint16_t *links);
+
+static void cached_output_links(const uint8_t *config, uint16_t links[OUTPUT_COUNT])
+{
+    for (unsigned index = 0; index < OUTPUT_COUNT; index++)
+        links[index] = read_u16(config + 674 + FIR_OUTPUT_RECORD_STRIDE * index);
+}
+
+bool cached_output_independent(const uint8_t *config, unsigned channel)
+{
+    uint16_t links[OUTPUT_COUNT];
+    cached_output_links(config, links);
+    return channel >= OUT_1 && channel < CHANNEL_COUNT && compact_link_bank_valid(links, OUTPUT_COUNT) &&
+           compact_channel_independent(links, OUTPUT_COUNT, channel - OUT_1);
+}
+
 int read_crossovers(struct session *session, const char *name, bool json)
 {
     struct crossover state[CHANNEL_COUNT][CROSSOVER_PASS_COUNT];
@@ -468,8 +484,15 @@ int read_crossovers(struct session *session, const char *name, bool json)
             }
         }
     }
-    if (json)
+    if (json) {
+        if (session->cached_config) {
+            uint16_t links[OUTPUT_COUNT];
+            cached_output_links(session->cached_config, links);
+            fputs("],\"output_links\":[", stdout);
+            print_link_bank(OUT_1, OUTPUT_COUNT, links);
+        }
         puts("]}");
+    }
     return 0;
 }
 
@@ -591,7 +614,7 @@ int read_fir_windows(struct session *session, unsigned channel)
     return finish_fir_json(coefficients, FIR_IMPORT_TAPS);
 }
 
-int read_fir(struct session *session, const char *name)
+int read_fir(struct session *session, const char *name, bool json)
 {
     struct {
         uint8_t type, window;
@@ -634,9 +657,35 @@ int read_fir(struct session *session, const char *name)
         }
     }
 
-    printf("DSP: %s\n", name);
+    if (json)
+        printf("{\"firmware\":\"%s\",\"outputs\":[", name);
+    else
+        printf("DSP: %s\n", name);
     for (unsigned output = 0; output < OUTPUT_COUNT; output++) {
         unsigned type = state[output].type;
+        if (json) {
+            unsigned window = state[output].window;
+            printf("%s{\"channel\":\"%s\",\"type\":\"%s\"", output ? "," : "",
+                   channels[OUT_1 + output], fir_types[type]);
+            if (type == FIR_EXTERNAL) {
+                char filename[FIR_FILE_NAME_SIZE + 1];
+                decode_name(filename, files + FIR_FILE_NAME_SIZE * output, FIR_FILE_NAME_SIZE);
+                printf(",\"taps\":%u,\"filename\":", state[output].taps);
+                print_json_string(filename);
+            } else {
+                printf(",\"window_raw\":%u", window);
+                if (window < sizeof(fir_windows) / sizeof(fir_windows[0]))
+                    printf(",\"window\":\"%s\"", fir_windows[window]);
+                if (state[output].hp <= FREQUENCY_RAW_MAX)
+                    printf(",\"hp_hz\":%.6f", frequency_hz(state[output].hp));
+                if (state[output].lp <= FREQUENCY_RAW_MAX)
+                    printf(",\"lp_hz\":%.6f", frequency_hz(state[output].lp));
+                if (state[output].taps <= FIR_TAP_INDEX_MAX)
+                    printf(",\"taps\":%u", FIR_TAPS_MIN + FIR_TAPS_STEP * state[output].taps);
+            }
+            putchar('}');
+            continue;
+        }
         printf("%s FIR Type %s", channels[OUT_1 + output], fir_types[type]);
         if (type == FIR_EXTERNAL) {
             char filename[FIR_FILE_NAME_SIZE + 1];
@@ -654,6 +703,8 @@ int read_fir(struct session *session, const char *name)
         }
         putchar('\n');
     }
+    if (json)
+        puts("]}");
     return 0;
 }
 
