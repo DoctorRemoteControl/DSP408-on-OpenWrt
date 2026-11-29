@@ -2224,7 +2224,7 @@ html:lang(de) #view-overview[data-meters-stale] .level::before { content: "Zulet
   .header-layout .connection, .header-layout .language-picker { grid-column: auto; grid-row: auto; }
 }
 
-#compact-crossovers, #live-dynamics {
+#compact-crossovers, #live-dynamics, #live-test-tone {
   margin-block: 1.25rem;
 }
 
@@ -2240,3 +2240,4 @@ html:lang(de) #view-overview[data-meters-stale] .level::before { content: "Zulet
 #dynamics-tables { overflow-x: auto; }
 #dynamics-tables table + table { margin-top: 1rem; }
 #dynamics-tables caption { text-align: left; font-weight: 600; }
+#test-tone-values { max-width: 24rem; }

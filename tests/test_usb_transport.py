@@ -17,7 +17,8 @@ from test_info import (
     BLOCKS, METER_REQUEST, METER_RESPONSE, REQUESTS, RESPONSES, RUNNER as TCP_RUNNER, STATUS_BLOCK_INDICES,
     V0104_BLOCKS, V0104_CROSSOVER_INDICES, V0104_METER_RESPONSE, V0104_RESPONSES, block_request,
     compact_crossover_data, compact_crossover_frames, compact_v0104_handshake,
-    configuration_frame, v0104_crossover_blocks, v0104p_settings_exchanges, V0104P_SETTINGS_INDICES, with_checksum,
+    configuration_frame, v0104_crossover_blocks, v0104p_settings_exchanges, V0104P_SETTINGS_INDICES,
+    V0104P_TONE_BLOCK, V0104P_TONE_HANDSHAKE, V0104P_TONE_READING, with_checksum,
 )
 
 
@@ -320,6 +321,32 @@ class UsbTransportTests(unittest.TestCase):
                     self.assertEqual(output, "")
         self.cgi("/v1/input-compressors-json", 404)
 
+    def test_usb_test_tone_reads_only_the_exact_v0104p_profile(self):
+        setup = handshake(V0104P_TONE_HANDSHAKE)
+        data = V0104P_TONE_BLOCK[7:-3]
+        wrong_address = configuration_frame(0x1B, data)
+        wrong_checksum = V0104P_TONE_BLOCK[:-1] + bytes([V0104P_TONE_BLOCK[-1] ^ 1])
+        exchanges = [*setup, (block_request(0x1C), [wrong_address, wrong_checksum, V0104P_TONE_BLOCK])]
+        status, output, error = self.run_usb(("--test-tone-json",), exchanges)
+        self.assertEqual(status, 0, error)
+        self.assertEqual(json.loads(output), V0104P_TONE_READING)
+        reply = self.cgi("/v1/test-tone", exchanges=exchanges)
+        self.assertEqual(reply, V0104P_TONE_READING)
+        validate_response("get", "test-tone", 200, reply)
+
+        short_reply = configuration_frame(0x1C, data[:-1])
+        self.cgi("/v1/test-tone", 502, [*setup, (block_request(0x1C), [short_reply])])
+        for firmware in ("DSP408 V0104", "DSP408 V0104PX", "DSP206 V0104P", "FIR408 V0113P"):
+            with self.subTest(firmware=firmware):
+                self.cgi("/v1/test-tone", 409, handshake(compact_v0104_handshake(firmware)))
+
+    def test_usb_cli_refuses_test_tone_writes_without_usb_traffic(self):
+        for options in (("--set-test-tone-source", "analog"), ("--set-test-tone-sine", "17")):
+            with self.subTest(options=options):
+                status, output, _ = self.run_usb(options)
+                self.assertEqual(status, 2)
+                self.assertEqual(output, "")
+
     def test_refuses_configuration_for_firmware_without_usb_evidence(self):
         init, identity, system = V0104_RESPONSES
         unknown_identity = with_checksum(identity[:-1].replace(b"V0104", b"V0103"))
@@ -376,7 +403,7 @@ class UsbTransportTests(unittest.TestCase):
         self.assertEqual(set(result["read"]), {
             "capabilities", "status", "channel-status", "channels", "matrix", "matrix-json",
             "dump", "meters", "clip", "live-meters", "crossovers", "crossovers-json",
-            "gates", "gates-json", "limiters", "limiters-json", "output-compressors", "output-compressors-json",
+            "gates", "gates-json", "limiters", "limiters-json", "output-compressors", "output-compressors-json", "test-tone",
         })
         result = self.cgi("/v1/capabilities")
         self.assertFalse(result["preset_write"])
@@ -389,7 +416,7 @@ class UsbTransportTests(unittest.TestCase):
         self.cgi("/v1/fir-upload", 403, body="unsafe body")
         self.cgi("/v1/cached-status", 404, has_meter_socket=True)
         self.cgi("/v1/presets", 404)
-        self.cgi("/v1/test-tone", 404)
+        self.cgi("/v1/test-tone-source", 403, body="value=analog")
         self.cgi("/v1/test-tone-sine", 403, body="value=30")
         self.cgi("", 404, query="op=presets")
         self.cgi("/v1/live-meters", 404)

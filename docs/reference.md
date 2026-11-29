@@ -17,7 +17,7 @@ optional local console name is `dsp408.lan`. [Installation](installation.md)
 - [HTTP API](#http-api-v1)
 - [Wi-Fi uplink](#wi-fi-uplink)
 - [Direct CLI commands](#run-on-the-archer-c50)
-- [Compact test tone](#compact-test-tone)
+- [Stored test tone](#stored-test-tone)
 - [Build and test](#build-and-test)
 - [Protocol and hardware verification](protocol.md)
 
@@ -299,14 +299,20 @@ value ranges, and responses. `uhttpd` serves the API through `dsp408-info`.
 Calls using `op` still work at `/cgi-bin/dsp` and `/cgi-bin/dsp/v1`.
 [OpenAPI specification](../web/openapi.json)
 
-### Compact test tone
+<a name="compact-test-tone"></a>
+
+### Stored test tone
 
 DSP204 and DSP206 V0104 and V0104P expose the test-tone source and stored sine
-frequency on direct LAN. In the console, open **Diagnostics → Test tone**
-and choose **Read test tone**. In the authenticated HTTPS console, use
-**Apply source** to select analog input, pink noise, white noise or sine.
-**Start sine** uses the selected frequency. Choose **Analog input** and
-**Apply source** to return to the analog signal.
+frequency on direct LAN. DSP408 V0104P supports read-only test-tone access on
+direct LAN or USB. In the console, open **Diagnostics → Test tone** and choose
+**Read test tone**. The standalone **Live Meters** page also offers this read
+for DSP408 V0104P.
+
+On DSP204 and DSP206 with a write-enabled direct LAN connection, use **Apply
+source** to select analog input, pink noise, white noise or sine. **Start sine**
+uses the selected frequency. Choose **Analog input** and **Apply source** to
+return to the analog signal.
 
 | HTTP operation | Request | Successful response |
 | --- | --- | --- |
@@ -322,6 +328,7 @@ dsp408-info --test-tone-json 192.0.2.20
 dsp408-info --set-test-tone-source-json pink 192.0.2.20
 dsp408-info --set-test-tone-sine-json 17 192.0.2.20
 dsp408-info --set-test-tone-source-json analog 192.0.2.20
+dsp408-info --test-tone-json --usb-device /dev/hidraw6
 ```
 
 Drop `-json` for text output. Selector 17 selects 1 kHz. The 31 available
@@ -1052,7 +1059,7 @@ input fields against the documented limits.
 - `dsp408-fir-import.c` validates the text file, uploads external FIR
   coefficients, and compares the readback data.
 - `dsp408-dynamics.c` handles gates, limiters, and input and output compressors.
-- `dsp408-test-tone.c` reads and verifies the compact DSP global test-tone settings.
+- `dsp408-test-tone.c` reads stored test-tone settings and verifies compact DSP writes.
 - `dsp408-web.c` dispatches HTTP and `dspctl` requests through the shared
   DSP service.
 - `dsp408-meterd.c` starts the local daemon and implements meter reads.

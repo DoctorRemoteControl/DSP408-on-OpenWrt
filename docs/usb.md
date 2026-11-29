@@ -46,10 +46,12 @@ DSP204 and DSP206 with V0104 support USB identification, configuration
 dumps, [meter reads](classic-v0104-meters.md) and crossover reads for
 their physical channels. DSP204 and DSP206 V0104P support identification,
 meters and crossover reads. DSP408 V0104P supports identification, meters,
-crossovers, input gates, output compressors and output limiters. Use
+crossovers, input gates, output compressors, output limiters and stored
+test-tone reads. Use
 `--crossovers` or `--crossovers-json` to read both filter passes. For dynamics
 on DSP408 V0104P, use `--gates`, `--output-compressors`, `--limiters`, or their
-`-json` forms.
+`-json` forms. Use `--test-tone` or `--test-tone-json` to read its source and
+stored sine selector.
 
 The exact Mini firmware identities `4x4MINI V010` and
 `4x4MINIPRO V010` support identification, metering and configuration reads.

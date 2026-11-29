@@ -6,7 +6,7 @@ enum { TONE_ANALOG, TONE_PINK, TONE_WHITE, TONE_SINE, TONE_SOURCE_COUNT };
 
 static const char *const sources[TONE_SOURCE_COUNT] = { "analog", "pink", "white", "sine" };
 
-// The selector order matches the original editor and compact firmware.
+// The selector order matches the original editor.
 static const double sine_frequencies[] = {
     20, 25, 31.5, 40, 50, 63, 80, 100, 125, 160, 200, 250, 315, 400, 500, 630,
     800, 1000, 1250, 1600, 2000, 2500, 3150, 4000, 5000, 6300, 8000,
@@ -30,14 +30,18 @@ bool parse_test_tone_source(const char *value, unsigned *source)
     return false;
 }
 
-static const char *read_tone(struct session *session, const struct compact_dsp_profile *compact, struct test_tone *tone)
+static struct test_tone read_tone_words(const struct session *session, unsigned offset)
+{
+    const uint8_t *data = session->response + HEADER_SIZE + 2 + offset;
+    return (struct test_tone) { .source = read_u16(data), .selector = read_u16(data + 2) };
+}
+
+static const char *read_compact_tone(struct session *session, const struct compact_dsp_profile *compact,
+                                     struct test_tone *tone)
 {
     const char *error = query_compact_block(session, (uint8_t)(compact->block_count - 1), compact);
-    if (error == NULL) {
-        const uint8_t *data = session->response + HEADER_SIZE + 2 + compact->test_tone_offset;
-        tone->source = read_u16(data);
-        tone->selector = read_u16(data + 2);
-    }
+    if (error == NULL)
+        *tone = read_tone_words(session, compact->test_tone_offset);
     return error;
 }
 
@@ -69,12 +73,25 @@ static void print_tone(const char *firmware, const struct test_tone *tone, bool 
     putchar('\n');
 }
 
+int read_v0104p_test_tone(struct session *session, bool json)
+{
+    enum { V0104P_TEST_TONE_OFFSET = 36 };
+    const char *error = query_v0104_block(session, V0104_BLOCK_COUNT - 1);
+    if (error != NULL) {
+        fprintf(stderr, "Test-tone read: %s.\n", error);
+        return 1;
+    }
+    struct test_tone tone = read_tone_words(session, V0104P_TEST_TONE_OFFSET);
+    print_tone(dsp408_v0104p_firmware, &tone, json, false);
+    return 0;
+}
+
 int run_compact_test_tone(struct session *session, const struct compact_dsp_profile *compact,
                           enum mode mode, unsigned value, bool json)
 {
     struct test_tone actual;
     if (mode != SET_TEST_TONE_SINE) {
-        const char *error = read_tone(session, compact, &actual);
+        const char *error = read_compact_tone(session, compact, &actual);
         if (error) {
             fprintf(stderr, "Test-tone read: %s.\n", error);
             return 1;
@@ -110,7 +127,7 @@ int run_compact_test_tone(struct session *session, const struct compact_dsp_prof
     }
     error = discard_pending_responses(session);
     if (error == NULL)
-        error = read_tone(session, compact, &actual);
+        error = read_compact_tone(session, compact, &actual);
     if (error) {
         fprintf(stderr, "Test-tone readback failed (%s). The setting may have changed.\n", error);
         return 1;

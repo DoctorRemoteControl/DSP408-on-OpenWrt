@@ -454,13 +454,13 @@
       "get": {
         "operationId": "getCompactTestTone",
         "tags": ["System"],
-        "summary": "Read the compact DSP test-tone source and sine selector",
-        "description": "Supported on direct LAN with DSP204 or DSP206 V0104 or V0104P. Unknown words retain their raw values.",
+        "summary": "Read the stored DSP test-tone source and sine selector",
+        "description": "Supported on direct LAN with DSP204 or DSP206 V0104 or V0104P and on direct LAN or USB with DSP408 V0104P. Unknown words retain their raw values.",
         "parameters": [{"$ref": "#/components/parameters/GetHeader"}],
         "responses": {
           "200": {
             "description": "The current source and stored sine selector.",
-            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/CompactTestTone"}}}
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/StoredTestTone"}}}
           },
           "400": {"$ref": "#/components/responses/BadRequest"},
           "401": {"$ref": "#/components/responses/Unauthorized"},
@@ -2187,17 +2187,23 @@
           }
         }
       },
-      "CompactTestTone": {
+      "StoredTestTone": {
         "type": "object",
         "required": ["firmware", "source", "source_raw", "sine_selector_raw", "sine_frequency_hz"],
         "properties": {
-          "firmware": {"enum": ["DSP204 V0104", "DSP204 V0104P", "DSP206 V0104", "DSP206 V0104P"]},
+          "firmware": {"enum": ["DSP204 V0104", "DSP204 V0104P", "DSP206 V0104", "DSP206 V0104P", "DSP408 V0104P"]},
           "source": {"enum": ["analog", "pink", "white", "sine", null]},
           "source_raw": {"type": "integer", "minimum": 0, "maximum": 65535},
           "sine_selector_raw": {"type": "integer", "minimum": 0, "maximum": 65535},
           "sine_frequency_hz": {"type": ["number", "null"], "minimum": 20, "maximum": 20000}
         },
         "additionalProperties": false
+      },
+      "CompactTestTone": {
+        "$ref": "#/components/schemas/StoredTestTone",
+        "properties": {
+          "firmware": {"enum": ["DSP204 V0104", "DSP204 V0104P", "DSP206 V0104", "DSP206 V0104P"]}
+        }
       },
       "CompactTestToneWrite": {
         "type": "object",

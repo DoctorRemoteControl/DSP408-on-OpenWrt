@@ -78,7 +78,7 @@ enum { PRESET_SLOT_CHANGED = 3 };
 enum { FIR_COEFFICIENTS_UNAVAILABLE = 4 };
 enum { DSP_SYSTEM_INFO_UNAVAILABLE = 5 };
 enum { CROSSOVER_SETTINGS_UNSUPPORTED = 6, CROSSOVER_CHANNEL_LINKED = 7, COMPACT_CHANNEL_LINKED = 8, COMPACT_MATRIX_UNSUPPORTED = 9 };
-enum { COMPACT_DYNAMICS_UNSUPPORTED = 10, COMPACT_TONE_SELECTOR_INVALID = 11, COMPACT_TONE_UNSUPPORTED = 12 };
+enum { COMPACT_DYNAMICS_UNSUPPORTED = 10, COMPACT_TONE_SELECTOR_INVALID = 11, TEST_TONE_UNSUPPORTED = 12 };
 enum { TEST_TONE_SINE_SELECTOR_MAX = 30 };
 enum { MODE_IIR = 0, MODE_FIR = 1 };
 enum { CROSSOVER_HP, CROSSOVER_LP, CROSSOVER_PASS_COUNT };
@@ -306,8 +306,9 @@ int write_compact_dynamics(struct session *session, const struct compact_dsp_pro
                            enum mode mode, unsigned channel, const struct gate *gate,
                            const struct dynamics *dynamics);
 
-// Compact test tone
+// Stored test tone
 bool parse_test_tone_source(const char *value, unsigned *source);
+int read_v0104p_test_tone(struct session *session, bool json);
 int run_compact_test_tone(struct session *session, const struct compact_dsp_profile *compact,
                           enum mode mode, unsigned value, bool json);
 

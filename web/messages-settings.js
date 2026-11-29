@@ -126,6 +126,7 @@ export const settingsMessages = {
   "Invalid test-tone request.": "Ungültige Testtonanfrage.",
   "Test tone requires a direct LAN connection.": "Der Testton benötigt eine direkte LAN-Verbindung.",
   "Test tone requires DSP204 or DSP206 V0104 or V0104P on direct LAN.": "Der Testton benötigt einen DSP204 oder DSP206 mit V0104 oder V0104P über eine direkte LAN-Verbindung.",
+  "Test-tone reads require DSP204 or DSP206 V0104 or V0104P on direct LAN, or DSP408 V0104P on direct LAN or USB.": "Der Testton lässt sich bei DSP204 oder DSP206 mit V0104 oder V0104P über direktes LAN auslesen und bei DSP408 mit V0104P über direktes LAN oder USB.",
   "Stored test-tone sine selector is outside the supported range.": "Der gespeicherte Sinusindex liegt außerhalb des unterstützten Bereichs.",
   "Test-tone source must be analog, pink, white or sine.": "Die Testtonquelle muss Analogeingang, rosa Rauschen, weißes Rauschen oder Sinus sein.",
   "Test-tone sine selector must be an integer from 0 to 30.": "Der Sinusindex muss eine ganze Zahl von 0 bis 30 sein.",

@@ -126,12 +126,18 @@ static int run(struct session *session, const struct dsp_loan *loan, enum mode m
         compact_read = false;
 #endif
     if (mode == TEST_TONE || mode == SET_TEST_TONE_SOURCE || mode == SET_TEST_TONE_SINE) {
-        if (!compact_lan || loan || session->cached_config) {
-            fputs("Test-tone operations require DSP204 or DSP206 V0104 or V0104P on direct LAN.\n", stderr);
-            return COMPACT_TONE_UNSUPPORTED;
+        bool classic_tone_read = mode == TEST_TONE && v0104p;
+        if ((!compact_lan && !classic_tone_read) || loan || session->cached_config) {
+            fputs(mode == TEST_TONE ?
+                  "Test-tone reads require DSP204 or DSP206 V0104 or V0104P on direct LAN, "
+                  "or DSP408 V0104P on direct LAN or USB.\n" :
+                  "Test-tone writes require DSP204 or DSP206 V0104 or V0104P on direct LAN.\n", stderr);
+            return TEST_TONE_UNSUPPORTED;
         }
         if (reset_deadline(session) != 0)
             return 1;
+        if (classic_tone_read)
+            return read_v0104p_test_tone(session, json);
         return run_compact_test_tone(session, compact, mode, target, json);
     }
 #ifdef DSP408_ENABLE_USB
@@ -703,7 +709,8 @@ int run_dsp_command(int argc, char **argv, const struct dsp_loan *loan, struct d
 #ifdef DSP408_ENABLE_USB
         fprintf(output, "USB: %s [--dump | --meters | --meters-json | --clip | --channels | --status | "
                         "--channel-status | --matrix | --matrix-json | --crossovers | --crossovers-json | "
-                        "--gates | --gates-json | --output-compressors | --output-compressors-json | --limiters | --limiters-json] "
+                        "--gates | --gates-json | --output-compressors | --output-compressors-json | "
+                        "--limiters | --limiters-json | --test-tone | --test-tone-json] "
                         "--usb-device /dev/hidrawN\n", argv[0]);
         fprintf(output, "     %s --cgi --usb-device /dev/hidrawN <origin> <lock-file> [meter-socket]\n"
                         "     %s --meterd --usb-device /dev/hidrawN <lock-file> <meter-socket>\n",
@@ -722,7 +729,7 @@ int run_dsp_command(int argc, char **argv, const struct dsp_loan *loan, struct d
         switch (mode) {
         case IDENTIFY: case DUMP: case METERS: case METERS_JSON: case CLIP:
         case CHANNELS: case STATUS: case CHANNEL_STATUS: case MATRIX: case CROSSOVERS:
-        case GATES: case LIMITERS: case OUTPUT_COMPRESSORS:
+        case GATES: case LIMITERS: case OUTPUT_COMPRESSORS: case TEST_TONE:
             usb_device = argv[address_arg + 1];
             break;
         default:

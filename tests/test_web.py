@@ -1,5 +1,6 @@
 from decimal import Decimal
 import fcntl
+from io import BytesIO
 import json
 import os
 from pathlib import Path
@@ -8,6 +9,7 @@ import socket
 import socketserver
 import struct
 import subprocess
+import tarfile
 import tempfile
 import threading
 import unittest
@@ -15,6 +17,7 @@ from urllib.parse import urlencode
 
 from api_contract import (API_PATH, DOCUMENT, operation, query_schema, reject_non_json_number,
                           request_schema, validate, validate_response)
+from run_web_live import live_archive
 from run_web_service import cgi_wrapper
 from test_info import (ACK, COMPACT_TONE_PROFILES, compact_tone_frame, compact_tone_request, ACTIVE_SLOT_REQUEST, BLOCKS, FIR_IMPORT_TAPS, FIR_IMPORT_TEXT, FIR_OUT8_METADATA_REQUESTS,
                        FIR_OUT8_WINDOW_REQUESTS, GAIN_REQUEST, METER_REQUEST, METER_RESPONSE,
@@ -29,7 +32,8 @@ from test_info import (ACK, COMPACT_TONE_PROFILES, compact_tone_frame, compact_t
                        compact_matrix_data, compact_matrix_request, compact_peq_data, compact_peq_request,
                        compact_status_indices, compact_v0104_handshake,
                        preset_write_request, v0104_crossover_blocks, v0104_matrix_blocks, v0104_preset_catalog, v0104_preset_requests,
-                       v0104_status_blocks, v0104p_settings_exchanges, V0104P_SETTINGS_INDICES, with_checksum)
+                       v0104_status_blocks, v0104p_settings_exchanges, V0104P_SETTINGS_INDICES,
+                       V0104P_TONE_BLOCK, V0104P_TONE_HANDSHAKE, V0104P_TONE_READING, with_checksum)
 from web_mock import make_server
 
 
@@ -1265,6 +1269,44 @@ esac
             self.assert_response(self.request(path_info="/v1/test-tone"), 503)
             result = self.request(method="POST", body="value=analog", path_info="/v1/test-tone-source")
             self.assert_response(result, 503)
+
+    def test_v0104p_http_test_tone_is_read_only(self):
+        setup = list(zip(REQUESTS, V0104P_TONE_HANDSHAKE, strict=True))
+        result = self.request([*setup, (block_request(0x1C), V0104P_TONE_BLOCK)], path_info="/v1/test-tone")
+        self.assertEqual(self.assert_api_response("get", "test-tone", result, 200), V0104P_TONE_READING)
+
+        for operation, body in (("test-tone-source", "value=analog"), ("test-tone-source", "value=white"),
+                                ("test-tone-sine", "value=17")):
+            with self.subTest(operation=operation, body=body):
+                result = self.request(setup, method="POST", body=body, path_info=f"/v1/{operation}")
+                self.assert_api_response("post", operation, result, 409)
+
+    def test_standalone_live_meter_wrapper_allows_the_test_tone_get(self):
+        binary = br'''#!/bin/sh
+printf 'Status: 200 OK\r\nContent-Type: application/json\r\nCache-Control: no-store\r\n\r\n'
+printf '{"operation":"%s"}\n' "$PATH_INFO"
+'''
+        with tempfile.TemporaryDirectory(prefix="dsp408-live.", dir="/tmp") as directory:
+            host = "dsp408.lan:8080"
+            package = live_archive(binary, directory, HOST, 9761, (host,), b'{"channels":[{}]}')
+            with tarfile.open(fileobj=BytesIO(package)) as bundle:
+                wrapper = bundle.extractfile("www/cgi-bin/dsp").read().decode()
+                executable = Path(directory) / "dsp408-info"
+                executable.write_bytes(bundle.extractfile("dsp408-info").read())
+                executable.chmod(0o700)
+                self.assertIn("www/test-tone.js", bundle.getnames())
+                self.assertIn("www/settings-fields.js", bundle.getnames())
+
+            env = dict(os.environ, HTTP_HOST=host, PATH_INFO="/v1/test-tone", QUERY_STRING="",
+                       REQUEST_METHOD="GET", HTTP_X_HTTP_METHOD_OVERRIDE="GET")
+
+            def invoke(**overrides):
+                return subprocess.run(["sh", "-c", wrapper], env=dict(env, **overrides),
+                                      capture_output=True, text=True, timeout=2)
+
+            self.assertEqual(self.assert_response(invoke(), 200), {"operation": "/v1/test-tone"})
+            self.assert_response(invoke(REQUEST_METHOD="POST", PATH_INFO="/v1/test-tone-source"), 405)
+            self.assert_response(invoke(PATH_INFO="/v1/test-tone-sine"), 404)
 
     def test_compact_http_test_tone_pauses_meters_and_uses_the_direct_settings_lock(self):
         profile = COMPACT_TONE_PROFILES[0]

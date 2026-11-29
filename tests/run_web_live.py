@@ -21,7 +21,8 @@ from run_web_preview import API_PATH, DNS_LABEL, PROJECT, WEB_ASSETS, cleanup, s
 LIVE_DIR = re.compile(r"/tmp/dsp408-(?:live|web)\.[A-Za-z0-9]{8}")
 METER_SAMPLE = "initial-meters.json"
 STATUS_SAMPLE = "initial-status.json"
-LIVE_ASSETS = ("live.js", "i18n.js", "messages-console.js", "messages-settings.js", "messages-wlan.js", "level-leds.js", "meter-indicators.js", "style.css", METER_SAMPLE)
+LIVE_ASSETS = ("live.js", "i18n.js", "messages-console.js", "messages-settings.js", "messages-wlan.js",
+               "level-leds.js", "meter-indicators.js", "test-tone.js", "settings-fields.js", "style.css", METER_SAMPLE)
 CONSOLE_ASSETS = (*WEB_ASSETS, STATUS_SAMPLE)
 CONSOLE_MARKER = b'data-live-console="true"'
 STATUS_CHANNELS = ("InA", "InB", "InC", "InD", "Out1", "Out2", "Out3", "Out4",
@@ -78,7 +79,8 @@ def live_archive(binary: bytes, directory: str, address: str, port: int,
     allowed = "|".join(map(shlex.quote, hosts))
     command = shlex.join([f"{directory}/dsp408-info", "--cgi", str(target), str(port), "", LIVE_LOCK])
     operation_check = "" if console else '''case "${PATH_INFO-}:${QUERY_STRING-}" in
-    :op=meters|/v1:op=meters|/v1/meters:|/v1/crossovers-json:|/v1/gates-json:|/v1/output-compressors-json:|/v1/limiters-json:) ;;
+    :op=meters|/v1:op=meters|/v1/meters:) ;;
+    /v1/crossovers-json:|/v1/gates-json:|/v1/output-compressors-json:|/v1/limiters-json:|/v1/test-tone:) ;;
     *) reject '404 Not Found' ;;
 esac
 '''

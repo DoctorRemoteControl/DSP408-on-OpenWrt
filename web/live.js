@@ -1,12 +1,12 @@
 import { initLanguage, locale, t } from "./i18n.js";
 import { createMeterIndicators } from "./meter-indicators.js";
 import { createLevelLeds, displayedMeterLevel } from "./level-leds.js";
+import { checkedTestTone, dsp408V0104P, testToneValues } from "./test-tone.js";
 
 initLanguage();
 
 const inputIds = ["InA", "InB", "InC", "InD"];
 const outputIds = ["Out1", "Out2", "Out3", "Out4", "Out5", "Out6", "Out7", "Out8"];
-const dsp408V0104P = "DSP408 V0104P";
 const miniFirmware = new Set(["4x4MINI V010", "4x4MINIPRO V010"]);
 const compactOutputCounts = new Map([
   ["DSP204 V0104", 4], ["DSP204 V0104P", 4],
@@ -44,6 +44,12 @@ const dynamicsPanel = document.querySelector("#live-dynamics");
 const dynamicsButton = document.querySelector("#read-dynamics");
 const dynamicsFeedback = document.querySelector("#dynamics-feedback");
 const dynamicsTables = document.querySelector("#dynamics-tables");
+const testTonePanel = document.querySelector("#live-test-tone");
+const testToneButton = document.querySelector("#read-test-tone");
+const testToneFeedback = document.querySelector("#test-tone-feedback");
+const testToneReadings = document.querySelector("#test-tone-values");
+const testToneSource = document.querySelector("#test-tone-source");
+const testToneSine = document.querySelector("#test-tone-sine");
 const dynamicsTiming = [["attack_ms", "Attack (ms)"], ["release_ms", "Release (ms)"]];
 const dynamicsThreshold = ["threshold_db", "Threshold (dB)"];
 const outputDynamicsFields = [dynamicsThreshold, ["ratio", "Ratio index"], ...dynamicsTiming, ["knee_db", "Knee (dB)"]];
@@ -53,7 +59,7 @@ const dynamicsGroups = [
   ["limiters-json", "outputs", "Limiter", outputDynamicsFields],
 ];
 const thresholdFormat = new Intl.NumberFormat(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
-let crossoverFirmware;
+let settingsFirmware;
 let settingsRevision = 0;
 let levelLeds;
 
@@ -156,16 +162,19 @@ function renderSample(sample, recordedAt) {
     inputClip.textContent = formatIndicator(sample.input_clip);
   }
   const identity = compactOutputs || sample.firmware === dsp408V0104P ? sample.firmware : undefined;
-  if (identity !== crossoverFirmware) {
+  if (identity !== settingsFirmware) {
     settingsRevision++;
     crossoverTable.hidden = true;
     crossoverFeedback.textContent = "";
     dynamicsTables.hidden = true;
     dynamicsFeedback.textContent = "";
-    crossoverFirmware = identity;
+    testToneReadings.hidden = true;
+    testToneFeedback.textContent = "";
+    settingsFirmware = identity;
   }
-  crossoverPanel.hidden = !crossoverFirmware;
+  crossoverPanel.hidden = !settingsFirmware;
   dynamicsPanel.hidden = identity !== dsp408V0104P;
+  testTonePanel.hidden = identity !== dsp408V0104P;
   firmware.textContent = `Firmware ${sample.firmware}`;
   lastReading.dateTime = recordedAt;
   lastReading.textContent = timeFormat.format(date);
@@ -240,7 +249,7 @@ function crossoverRows(data, identity) {
 }
 
 crossoverButton.addEventListener("click", async () => {
-  const identity = crossoverFirmware;
+  const identity = settingsFirmware;
   if (!identity || crossoverButton.disabled) return;
   const revision = settingsRevision;
   crossoverButton.disabled = true;
@@ -294,7 +303,7 @@ function dynamicsTable(data, group, title, fields) {
 }
 
 dynamicsButton.addEventListener("click", async () => {
-  if (crossoverFirmware !== dsp408V0104P || dynamicsButton.disabled) return;
+  if (settingsFirmware !== dsp408V0104P || dynamicsButton.disabled) return;
   const revision = settingsRevision;
   dynamicsButton.disabled = true;
   dynamicsFeedback.textContent = t("Reading dynamics…");
@@ -314,6 +323,28 @@ dynamicsButton.addEventListener("click", async () => {
     dynamicsFeedback.textContent = error.message;
   } finally {
     dynamicsButton.disabled = false;
+  }
+});
+
+testToneButton.addEventListener("click", async () => {
+  if (settingsFirmware !== dsp408V0104P || testToneButton.disabled) return;
+  const revision = settingsRevision;
+  testToneButton.disabled = true;
+  testToneReadings.hidden = true;
+  testToneFeedback.textContent = t("Reading from the DSP…");
+  try {
+    const data = await readSettings("test-tone");
+    if (revision !== settingsRevision) return;
+    checkSettingsFirmware(data, dsp408V0104P);
+    const [source, sine] = testToneValues(checkedTestTone(data));
+    testToneSource.textContent = source;
+    testToneSine.textContent = sine;
+    testToneReadings.hidden = false;
+    testToneFeedback.textContent = "";
+  } catch (error) {
+    if (revision === settingsRevision) testToneFeedback.textContent = error.message;
+  } finally {
+    testToneButton.disabled = false;
   }
 });
 

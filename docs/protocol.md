@@ -259,6 +259,12 @@ and API endpoints, see the operation reference.
   `00 <device_id> 03 39 <source> <sine_selector>`, including on a
   source-only change. The v1.05 field library lists all 31 sine
   selectors from 20 Hz through 20 kHz.[^dsp408-test-tone]
+- On DSP408 V0104P, `--test-tone` and the direct CGI read block `0x1C`
+  with addressed command `0x27` over LAN or USB. The reply has opcode `0x24`,
+  echoes block `0x1C` and carries 48 data bytes. The source and sine selector
+  are little-endian words at data offsets 36 and 38. The original firmware
+  replay confirmed all four sources and 31 selectors. These operations are
+  read-only.
 - DSP204 and DSP206 V0104 and V0104P return the source and sine selector
   as two little-endian words in their respective final blocks. The
   data offsets are 12 and 14 in DSP204 block `0x0E` and 16 and 18 in

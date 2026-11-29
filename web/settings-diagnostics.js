@@ -1,7 +1,8 @@
 import { t } from "./i18n.js";
-import { appendButton, button, controlCard, displayDecimal, element, feedback, firTapCount,
+import { appendButton, button, controlCard, element, feedback, firTapCount,
   makeField, numberField, readOnlyValues, selectField, status } from "./settings-fields.js";
 import { mountPresetControls } from "./settings-presets.js";
+import { checkedTestTone, compactToneFirmware, testToneSineChoices, testToneSources, testToneValues } from "./test-tone.js";
 
 export const firWindowField = numberField(t("Window number"), 0, 39, 1);
 
@@ -21,28 +22,8 @@ export function formatFirBackup(data, channel) {
   };
 }
 
-const testToneSources = [
-  ["analog", t("Analog input")], ["pink", t("Pink noise")], ["white", t("White noise")], ["sine", t("Sine")],
-];
-const sineFrequencies = [
-  20, 25, 31.5, 40, 50, 63, 80, 100, 125, 160, 200, 250, 315, 400, 500, 630,
-  800, 1000, 1250, 1600, 2000, 2500, 3150, 4000, 5000, 6300, 8000, 10000, 12500, 16000, 20000,
-];
-const frequencyLabel = (frequency) => `${displayDecimal(frequency)} Hz`;
-const compactToneFirmware = (firmware) => /^DSP20[46] V0104P?$/.test(firmware);
-const rawWord = (value) => Number.isInteger(value) && value >= 0 && value <= 65535;
 export const testToneSourceField = selectField(t("Test-tone source"), testToneSources);
-export const testToneSineField = selectField(t("Sine frequency"),
-  sineFrequencies.map((frequency, selector) => [String(selector), frequencyLabel(frequency)]));
-
-export function checkedTestTone(data) {
-  if (!compactToneFirmware(data?.firmware) || !rawWord(data.source_raw) || !rawWord(data.sine_selector_raw) ||
-      data.source !== (testToneSources[data.source_raw]?.[0] ?? null) ||
-      data.sine_frequency_hz !== (sineFrequencies[data.sine_selector_raw] ?? null)) {
-    throw new Error(t("Invalid test-tone response from the DSP"));
-  }
-  return data;
-}
+export const testToneSineField = selectField(t("Sine frequency"), testToneSineChoices);
 
 function mountTestTone(grid, device, settings, run) {
   const panel = controlCard(grid, t("Test tone"));
@@ -75,7 +56,7 @@ function mountTestTone(grid, device, settings, run) {
     form.addEventListener("submit", (event) => {
       event.preventDefault();
       const value = field.value;
-      if (field.disabled || !field.reportValidity() || !current) return;
+      if (field.disabled || !compactToneFirmware(current?.firmware) || !field.reportValidity()) return;
       const firmware = current.firmware;
       run(result, t("Sending change…"), async () => {
         setCurrent(undefined);
@@ -103,10 +84,7 @@ function mountTestTone(grid, device, settings, run) {
     current = value;
     if (current) {
       const frequency = current.sine_frequency_hz;
-      display([
-        testToneSources[current.source_raw]?.[1] ?? t("Unknown ({0})", current.source_raw),
-        frequency === null ? t("Unknown ({0})", current.sine_selector_raw) : frequencyLabel(frequency),
-      ]);
+      display(testToneValues(current));
       source.field.value = frequency === null ? "analog" : current.source ?? "";
       sine.field.value = frequency === null ? "" : String(current.sine_selector_raw);
     }
@@ -115,7 +93,7 @@ function mountTestTone(grid, device, settings, run) {
 
   function sync() {
     const known = Boolean(current);
-    const writingEnabled = device.liveWrites || !device.liveConsole;
+    const writingEnabled = compactToneFirmware(current?.firmware) && (device.liveWrites || !device.liveConsole);
     readings.hidden = !known;
     read.disabled = device.busy;
     for (const { form, field, submit } of [source, sine]) {

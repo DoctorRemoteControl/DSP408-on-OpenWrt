@@ -34,7 +34,7 @@ and these addresses are covered in the [installation guide](docs/installation.md
 | DSP408 V0104 | Read-only channel settings, routing, crossovers, presets, configuration dumps and meters. | Read-only channel settings, routing, crossovers, configuration dumps and meters. |
 | DSP204 and DSP206 V0104 | Identification, meters, raw dumps, channel status, routing, crossovers, parametric EQ and dynamics. Checked routing and crosspoint gain writes. Gain, mute, delay, crossover, EQ band and dynamics writes require independent channels. | Identification, meters, raw dumps and crossover reads. |
 | DSP204 and DSP206 V0104P | Identification, meters, raw dumps, channel status, routing, crossovers, parametric EQ and dynamics. Checked routing and crosspoint gain writes. Gain, mute, delay, crossover, EQ band and dynamics writes require independent channels. | Identification, meters and crossover reads. |
-| DSP408 V0104P | Identification, native editor levels, CLIP, panel LIMIT, crossovers, input gates, output compressors and output limiters. | The same read-only operations. |
+| DSP408 V0104P | Identification, native editor levels, CLIP, panel LIMIT, crossovers, input gates, output compressors, output limiters and stored test tone. | The same read-only operations. |
 | `4x4MINI V010` and `4x4MINIPRO V010` | — | Identification, meters, raw dumps, gain, polarity, mute and output delay for four inputs and four outputs. |
 
 The persistent C50 console and `dspctl` are designed for FIR408 V0113P.
@@ -46,7 +46,8 @@ covers the direct commands for the compact DSP204 and DSP206.
 
 The standalone **Live Meters** page shows crossover values on demand for
 DSP204, DSP206 and DSP408 V0104P. On DSP408 V0104P it also reads input gates,
-output compressors and output limiters. Read both passes with `--crossovers-json`
+output compressors, output limiters and the stored test tone. Read both crossover
+passes with `--crossovers-json`
 or the directly addressed CGI. On DSP204 and DSP206, use `--set-crossover`
 or the write-enabled direct LAN CGI to
 edit an independent channel. The driver checks both passes and the link words

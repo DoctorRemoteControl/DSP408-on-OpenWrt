@@ -170,6 +170,23 @@ def compact_v0104_handshake(name):
     return (V0104_RESPONSES[0], identity, V0104_RESPONSES[2])
 
 
+# Original DSP408 V0104P firmware replay with source 3 and selector 17.
+V0104P_TONE_HANDSHAKE = (
+    V0104_RESPONSES[0],
+    with_checksum(bytes.fromhex("10 02 01 00 0E 13 44 53 50 34 30 38 20 56 30 31 30 34 50 10 03")),
+    V0104_RESPONSES[2],
+)
+V0104P_TONE_BLOCK = with_checksum(bytes.fromhex(
+    "10 02 01 00 32 24 1C 18 01 00 00 00 00 80 00 00 00 00 00 00 00 00 00 00 00 "
+    "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 03 00 11 00 00 00 00 "
+    "00 00 00 00 00 10 03"
+))
+V0104P_TONE_READING = {
+    "firmware": "DSP408 V0104P", "source_raw": 3, "source": "sine",
+    "sine_selector_raw": 17, "sine_frequency_hz": 1000,
+}
+
+
 V0104_BLOCKS = tuple(v0104_block_response(index, 48 if index == 0x1C else 50) for index in range(29))
 
 
@@ -1307,6 +1324,51 @@ class InfoTest(unittest.TestCase):
                     "firmware": firmware, "source": "sine", "source_raw": 3,
                     "sine_selector_raw": 2, "sine_frequency_hz": 31.5,
                 })
+
+    def test_v0104p_test_tone_reads_the_native_final_block(self):
+        replies = (*V0104P_TONE_HANDSHAKE, V0104P_TONE_BLOCK)
+        requests = (*REQUESTS, block_request(0x1C))
+        result = self.exchange(replies, options=("--test-tone-json",), requests=requests)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout), V0104P_TONE_READING)
+        result = self.exchange(replies, options=("--test-tone",), requests=requests)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("source sine (3), sine selector 17 (1000.0 Hz)", result.stdout)
+
+    def test_v0104p_test_tone_reads_unknown_words_without_truncation(self):
+        data = bytearray(V0104P_TONE_BLOCK[7:-3])
+        struct.pack_into("<HH", data, 36, 259, 273)
+        result = self.exchange((*V0104P_TONE_HANDSHAKE, configuration_frame(0x1C, data)),
+                               options=("--test-tone-json",), requests=(*REQUESTS, block_request(0x1C)))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout), {
+            "firmware": "DSP408 V0104P", "source_raw": 259, "source": None,
+            "sine_selector_raw": 273, "sine_frequency_hz": None,
+        })
+
+    def test_v0104p_test_tone_rejects_wrong_address_length_and_checksum(self):
+        data = V0104P_TONE_BLOCK[7:-3]
+        for reply in (configuration_frame(0x1B, data), configuration_frame(0x1C, data[:-1]),
+                      configuration_frame(0x1C, data + bytes(2)),
+                      V0104P_TONE_BLOCK[:-1] + bytes([V0104P_TONE_BLOCK[-1] ^ 1])):
+            with self.subTest(reply=reply.hex()):
+                result = self.exchange((*V0104P_TONE_HANDSHAKE, reply), options=("--test-tone-json",),
+                                       requests=(*REQUESTS, block_request(0x1C)))
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertEqual(result.stdout, "")
+
+    def test_v0104p_test_tone_remains_read_only_and_requires_exact_identity(self):
+        for options in (("--set-test-tone-source-json", "analog"),
+                        ("--set-test-tone-source-json", "pink"), ("--set-test-tone-sine-json", "17")):
+            with self.subTest(options=options):
+                result = self.exchange(V0104P_TONE_HANDSHAKE, options=options)
+                self.assertEqual(result.returncode, 12, result.stderr)
+                self.assertEqual(result.stdout, "")
+        for firmware in ("DSP408 V0104", "DSP408 V0104PX", "dsp408 V0104P", "FIR408 V0113P"):
+            with self.subTest(firmware=firmware):
+                result = self.exchange(compact_v0104_handshake(firmware), options=("--test-tone-json",))
+                self.assertEqual(result.returncode, 12, result.stderr)
+                self.assertEqual(result.stdout, "")
 
     def test_compact_test_tone_reads_corrupt_words_without_truncation(self):
         profile = COMPACT_TONE_PROFILES[0]

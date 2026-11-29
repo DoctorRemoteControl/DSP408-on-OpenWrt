@@ -70,6 +70,15 @@
       <p id="dynamics-feedback" role="status"></p>
       <div id="dynamics-tables" hidden></div>
     </section>
+    <section id="live-test-tone" aria-labelledby="live-test-tone-title" hidden>
+      <h2 id="live-test-tone-title" data-i18n>Test tone</h2>
+      <button id="read-test-tone" type="button" data-i18n>Read test tone</button>
+      <p id="test-tone-feedback" role="status"></p>
+      <dl id="test-tone-values" class="control-values" hidden>
+        <div><dt data-i18n>Active source</dt><dd id="test-tone-source"></dd></div>
+        <div><dt data-i18n>Stored sine frequency</dt><dd id="test-tone-sine"></dd></div>
+      </dl>
+    </section>
   </main>
 
   <template id="channel-template">

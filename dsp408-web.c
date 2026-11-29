@@ -63,7 +63,7 @@ static const struct read_operation {
     { "output-compressors-json", "--output-compressors-json", 0, JSON | USB_READ },
     { "limiters", "--limiters", 0, CACHED_TEXT | USB_READ },
     { "limiters-json", "--limiters-json", 0, VERSIONED_CACHED_JSON | USB_READ },
-    { "test-tone", "--test-tone-json", 0, JSON },
+    { "test-tone", "--test-tone-json", 0, JSON | USB_READ },
     { "crossovers", "--crossovers", 0, CACHED_TEXT | USB_READ },
     { "crossovers-json", "--crossovers-json", 0, VERSIONED_CACHED_JSON | USB_READ },
     { "fir", "--fir", 0, CACHED_TEXT },
@@ -988,8 +988,11 @@ static int run_service_request(const char *binary, const char *address, const ch
         return response_error("502 Bad Gateway", "Could not fully verify the FIR import.");
     if (write && status == COMPACT_MATRIX_UNSUPPORTED)
         return response_error("409 Conflict", "The DSP reports matrix settings outside the supported range.");
-    if (tone && status == COMPACT_TONE_UNSUPPORTED)
-        return response_error("409 Conflict", "Test tone requires DSP204 or DSP206 V0104 or V0104P on direct LAN.");
+    if (tone && status == TEST_TONE_UNSUPPORTED)
+        return response_error("409 Conflict", write ?
+                              "Test tone requires DSP204 or DSP206 V0104 or V0104P on direct LAN." :
+                              "Test-tone reads require DSP204 or DSP206 V0104 or V0104P on direct LAN, "
+                              "or DSP408 V0104P on direct LAN or USB.");
     if (tone && status == COMPACT_TONE_SELECTOR_INVALID)
         return response_error("409 Conflict", "Stored test-tone sine selector is outside the supported range.");
     if (tone && write && status == 1)
