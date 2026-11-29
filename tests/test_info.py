@@ -242,6 +242,9 @@ CROSSOVER_MODE_LABELS = (
 V0104_CROSSOVER_POSITIONS = (142, 282, 422, 562, 594, 698, 802, 906, 1010, 1114, 1218, 1322)
 V0104_LINK_POSITIONS = (154, 294, 434, 574, 678, 782, 886, 990, 1094, 1198, 1302, 1406)
 FIR408_LINK_POSITIONS = (152, 290, 428, 566, 674, 782, 890, 998, 1106, 1214, 1322, 1430)
+FIR_OUTPUT_LINK_BLOCKS = tuple(address // 50 for address in FIR408_LINK_POSITIONS[4:])
+FIR_OUTPUT_LINK_REQUESTS = tuple(map(block_request, FIR_OUTPUT_LINK_BLOCKS))
+FIR_OUTPUT_LINK_REPLIES = tuple(BLOCKS[index] for index in FIR_OUTPUT_LINK_BLOCKS)
 LINK_WORDS = (9, 2, 4, 0, 1, 130, 4, 8, 16, 32, 64, 0)
 FIR408_LINK_HANDSHAKES = {"FIR408 V0113P": RESPONSES, "FIR408 V0115P": V0115P_RESPONSES}
 
@@ -3086,19 +3089,40 @@ class InfoTest(unittest.TestCase):
                 self.assertIn("readback", result.stderr)
                 self.assertEqual(result.stdout, "")
 
+    def test_fir_text_crossover_checks_the_entire_output_bank_before_and_after_write(self):
+        linked = list(FIR_OUTPUT_LINK_REPLIES)
+        linked[0] = block_fields(13, (24, b"\x03\x00"))
+        linked[1] = block_fields(15, (32, b"\x00\x00"))
+        changed = list(FIR_OUTPUT_LINK_REPLIES)
+        # Out2 remains independent when the last two outputs form a new group.
+        changed[6] = block_fields(26, (22, b"\xC0\x00"))
+        changed[7] = block_fields(28, (30, b"\x00\x00"))
+        reads = (block_request(13), block_request(14))
+        for scenario, responses, requests, status, message in (
+            ("linked follower", linked, FIR_OUTPUT_LINK_REQUESTS, 7, "independent channel"),
+            ("new group during write", (*FIR_OUTPUT_LINK_REPLIES, BLOCKS[13], BLOCKS[14], ACK, *changed),
+             (*FIR_OUTPUT_LINK_REQUESTS, *reads, OUT2_HP_REQUEST, *FIR_OUTPUT_LINK_REQUESTS), 1, "links changed"),
+        ):
+            with self.subTest(scenario=scenario):
+                result = self.exchange((*RESPONSES, *responses), options=OUT2_HP_OPTIONS, requests=(*REQUESTS, *requests))
+                self.assertEqual(result.returncode, status, result.stderr)
+                self.assertIn(message, result.stderr)
+                self.assertEqual(result.stdout, "")
+
     def test_crossover_hp_write_preserves_q_in_the_split_out2_record(self):
         before = block_changed(0x0E, 3, 0x0B)
         after = block_fields(0x0E, (0, b"\x13"), (3, b"\x0B"))
         reads = (block_request(0x0D), block_request(0x0E))
         result = self.exchange(
-            (*RESPONSES, BLOCKS[0x0D], before, ACK, block_fields(0x0D, (46, b"\x1F\x00")), after),
+            (*RESPONSES, *FIR_OUTPUT_LINK_REPLIES, BLOCKS[0x0D], before, ACK, *FIR_OUTPUT_LINK_REPLIES,
+             block_fields(0x0D, (46, b"\x1F\x00")), after),
             options=OUT2_HP_OPTIONS,
-            requests=(*REQUESTS, *reads, OUT2_HP_REQUEST, *reads),
+            requests=(*REQUESTS, *FIR_OUTPUT_LINK_REQUESTS, *reads, OUT2_HP_REQUEST, *FIR_OUTPUT_LINK_REQUESTS, *reads),
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("Out2 HP Frequency 40.29 Hz Mode bs48", " ".join(result.stdout.split()))
 
-    def test_crossover_writes_accept_frequency_endpoints_and_verify_only_the_selected_output(self):
+    def test_crossover_writes_accept_frequency_endpoints_and_verify_the_selected_pair(self):
         for options, request, indices, before, after, expected in (
             (("--set-crossover", "Out1", "hp", "19.6875", "lr48"),
              bytes.fromhex("10 02 00 01 06 32 04 00 00 14 10 10 03 34"),
@@ -3113,9 +3137,9 @@ class InfoTest(unittest.TestCase):
             with self.subTest(options=options):
                 reads = tuple(block_request(index) for index in indices)
                 result = self.exchange(
-                    (*RESPONSES, *before, ACK, *after),
+                    (*RESPONSES, *FIR_OUTPUT_LINK_REPLIES, *before, ACK, *FIR_OUTPUT_LINK_REPLIES, *after),
                     options=options,
-                    requests=(*REQUESTS, *reads, request, *reads),
+                    requests=(*REQUESTS, *FIR_OUTPUT_LINK_REQUESTS, *reads, request, *FIR_OUTPUT_LINK_REQUESTS, *reads),
                 )
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn(expected, " ".join(result.stdout.split()))
@@ -3167,8 +3191,8 @@ class InfoTest(unittest.TestCase):
 
     def test_crossover_write_requires_the_block_with_q(self):
         result = self.exchange(
-            (*RESPONSES, BLOCKS[0x1A], BLOCKS[0x1C]), options=OUT8_LP_OPTIONS,
-            requests=(*REQUESTS, block_request(0x1A), block_request(0x1B)),
+            (*RESPONSES, *FIR_OUTPUT_LINK_REPLIES, BLOCKS[0x1A], BLOCKS[0x1C]), options=OUT8_LP_OPTIONS,
+            requests=(*REQUESTS, *FIR_OUTPUT_LINK_REQUESTS, block_request(0x1A), block_request(0x1B)),
         )
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertEqual(result.stdout, "")
@@ -3182,8 +3206,8 @@ class InfoTest(unittest.TestCase):
             (block_fields(0x1A, (44, b"\x2d\x01")), BLOCKS[0x1B], "Out8 HP: invalid raw crossover"),
         ):
             with self.subTest(problem=problem):
-                result = self.exchange((*RESPONSES, first, second), options=OUT8_LP_OPTIONS,
-                                       requests=(*REQUESTS, *reads))
+                result = self.exchange((*RESPONSES, *FIR_OUTPUT_LINK_REPLIES, first, second), options=OUT8_LP_OPTIONS,
+                                       requests=(*REQUESTS, *FIR_OUTPUT_LINK_REQUESTS, *reads))
                 self.assertEqual(result.returncode, 1, result.stderr)
                 self.assertIn(problem, result.stderr)
                 self.assertEqual(result.stdout, "")
@@ -3193,8 +3217,8 @@ class InfoTest(unittest.TestCase):
         for ack in (b"", ACK[:-1] + b"\x01",
                     with_checksum(bytes.fromhex("10 02 01 00 02 01 00 10 03"))):
             with self.subTest(ack=ack.hex()):
-                result = self.exchange((*RESPONSES, BLOCKS[0x0D], BLOCKS[0x0E], ack), options=OUT2_HP_OPTIONS,
-                                       requests=(*REQUESTS, *reads, OUT2_HP_REQUEST))
+                result = self.exchange((*RESPONSES, *FIR_OUTPUT_LINK_REPLIES, BLOCKS[0x0D], BLOCKS[0x0E], ack), options=OUT2_HP_OPTIONS,
+                                       requests=(*REQUESTS, *FIR_OUTPUT_LINK_REQUESTS, *reads, OUT2_HP_REQUEST))
                 self.assertEqual(result.returncode, 1, result.stderr)
                 self.assertIn("ACK", result.stderr)
                 self.assertEqual(result.stdout, "")
@@ -3211,9 +3235,9 @@ class InfoTest(unittest.TestCase):
             with self.subTest(field=field):
                 filter_after = block_fields(0x1A, (46, bytes.fromhex(filter_bytes)))
                 result = self.exchange(
-                    (*RESPONSES, BLOCKS[0x1A], slope_before, ACK, filter_after, slope_after),
+                    (*RESPONSES, *FIR_OUTPUT_LINK_REPLIES, BLOCKS[0x1A], slope_before, ACK, *FIR_OUTPUT_LINK_REPLIES, filter_after, slope_after),
                     options=OUT8_LP_OPTIONS,
-                    requests=(*REQUESTS, *reads, OUT8_LP_REQUEST, *reads),
+                    requests=(*REQUESTS, *FIR_OUTPUT_LINK_REQUESTS, *reads, OUT8_LP_REQUEST, *FIR_OUTPUT_LINK_REQUESTS, *reads),
                 )
                 self.assertEqual(result.returncode, 1, result.stderr)
                 self.assertIn("readback", result.stderr)

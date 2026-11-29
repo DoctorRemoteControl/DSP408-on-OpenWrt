@@ -32,7 +32,7 @@ from test_info import (ACK, COMPACT_TONE_PROFILES, compact_tone_frame, compact_t
                        compact_matrix_data, compact_matrix_request, compact_peq_data, compact_peq_request,
                        compact_status_indices, compact_v0104_handshake,
                        preset_write_request, v0104_crossover_blocks, v0104_crossover_edit_exchange,
-                       FIR408_LINK_HANDSHAKES, configuration_frame, fir408_link_exchanges, v0104_link_exchanges,
+                       FIR_OUTPUT_LINK_BLOCKS, FIR408_LINK_HANDSHAKES, configuration_frame, fir408_link_exchanges, v0104_link_exchanges,
                        v0104_matrix_blocks, v0104_preset_catalog, v0104_preset_requests,
                        v0104_status_blocks, v0104p_settings_exchanges, V0104P_SETTINGS_INDICES,
                        DSP408_TONE_BLOCK, V0104_TONE_READING, V0104P_TONE_HANDSHAKE, V0104P_TONE_READING,
@@ -1111,6 +1111,17 @@ esac
         self.assertEqual([row["channel"] for row in reply["inputs"] + reply["outputs"]], CHANNELS)
         self.assertEqual(reply["inputs"][0]["hp"], {"frequency_hz": 19.69, "mode": "bypass"})
         self.assertEqual(reply["outputs"][1]["hp"], {"frequency_hz": 1000.00, "mode": "lr24"})
+
+    def test_direct_fir_crossover_post_denies_linked_target_without_readback_option(self):
+        replies = [BLOCKS[index] for index in FIR_OUTPUT_LINK_BLOCKS]
+        replies[0] = block_fields(13, (24, b"\x03\x00"))
+        replies[1] = block_fields(15, (32, b"\x00\x00"))
+        frames = [*zip(REQUESTS, RESPONSES, strict=True),
+                  *zip(map(block_request, FIR_OUTPUT_LINK_BLOCKS), replies, strict=True)]
+        reply = self.assert_api_response("post", "crossover", self.request(
+            frames, path_info="/v1/crossover", method="POST",
+            body=urlencode(control_form("Out2", "hp", 40, "bs48"))), 409)
+        self.assertIn("independent channel", reply["error"])
 
     def test_v0104_crossover_http_write_checks_the_pair_and_link_bank(self):
         form = control_form("InD", "hp", 2000, "bw18") | {"readback": "1"}
