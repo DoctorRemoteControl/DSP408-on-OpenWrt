@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { locale, t as translate } from "../web/i18n.js";
 import { createChannelView } from "../web/settings-channel.js";
 import { populateCrossovers } from "../web/settings-crossover.js";
 import { createSettingForms } from "../web/settings-forms.js";
@@ -40,10 +41,11 @@ class Element {
   contains(node) { return this === node || this.children.some((child) => child.contains(node)); }
   closest(selector) { return selector === "#channel-controls" ? document.body : undefined; }
   setAttribute(key, value) { this[key] = String(value); }
+  removeAttribute(key) { delete this[key]; }
   getClientRects() { return []; }
   focus() { document.activeElement = this; }
   addEventListener(type, listener) { this.listeners.set(type, listener); }
-  fire(type, target = this) { this.listeners.get(type)?.({ target, preventDefault() {} }); }
+  fire(type, target = this) { return this.listeners.get(type)?.({ target, preventDefault() {} }); }
 
   querySelectorAll(selector) {
     const matches = (node) => {
@@ -315,4 +317,67 @@ test("the V0104 channel card reads an input pair even when write controls are av
   assert.deepEqual(panel.querySelectorAll("dd").map((field) => field.textContent),
     ["80.00", "Bessel · 24 dB/oct", "2000.00", "Linkwitz-Riley · 48 dB/oct"]);
   assert.equal(panel.querySelectorAll("form").length, 0);
+});
+
+test("standalone live meters read both crossover banks for DSP408 V0104", async (t) => {
+  setupDocument(t);
+  const elements = new Map();
+  function element(id) {
+    if (!elements.has(id)) elements.set(id, new Element("div"));
+    return elements.get(id);
+  }
+  Object.assign(document, {
+    documentElement: {}, hidden: true, querySelectorAll: () => [], addEventListener() {},
+    querySelector: (selector) => element(selector.slice(1)), getElementById: element,
+  });
+  element("channel-template").content = { firstElementChild: { cloneNode() {
+    const article = new Element("article");
+    for (const className of ["channel-name", "level", "meter", "indicators", "clip", "limiter"]) {
+      const child = Object.assign(new Element("span"), { className });
+      (["clip", "limiter"].includes(className) ? article.querySelector(".indicators") : article).append(child);
+    }
+    return article;
+  } } };
+  element("level-leds").ownerDocument = document;
+  const table = element("compact-crossover-table");
+  table.hidden = true;
+  const body = new Element("tbody");
+  table.tBodies = [body];
+
+  const inputs = ["InA", "InB", "InC", "InD"];
+  const outputs = Array.from({ length: 8 }, (_, index) => "Out" + (index + 1));
+  const channels = [...inputs, ...outputs];
+  const firmware = "DSP408 V0104";
+  const sample = { firmware, recorded_at: "2026-01-01T00:00:00Z",
+    channels: channels.map((id) => ({ id, level_db: -20, clip: false, limiter_active: false })) };
+  const filter = (frequency_hz, mode) => ({ frequency_hz, mode });
+  const pair = (channel) => {
+    const bypass = ["InB", "Out5"].includes(channel);
+    return { channel, hp: filter(1000, bypass ? "bypass" : "bw18"),
+      lp: filter(2000, bypass ? "bypass" : "lr36") };
+  };
+  const fetch = t.mock.method(globalThis, "fetch", async (url, options) => {
+    if (url === "./initial-meters.json") return Response.json(sample);
+    assert.equal(url, "./cgi-bin/dsp/v1/crossovers-json");
+    assert.equal(options.method, "GET");
+    assert.equal(options.headers["X-HTTP-Method-Override"], "GET");
+    return Response.json({ firmware, inputs: inputs.map(pair), outputs: outputs.map(pair) });
+  });
+
+  await import("../web/live.js");
+  await new Promise(setImmediate);
+  assert.equal(element("compact-crossovers").hidden, false);
+  assert.equal(element("live-dynamics").hidden, true);
+  assert.equal(table.hidden, true);
+  await element("read-crossovers").fire("click");
+  assert.equal(fetch.mock.callCount(), 2);
+  assert.equal(table.hidden, false);
+  assert.deepEqual(body.children.map((row) => row.children[0].textContent), channels);
+  const texts = (channel) => body.children[channels.indexOf(channel)].children.slice(1).map((cell) => cell.textContent);
+  const cutoff = new Intl.NumberFormat(locale);
+  assert.deepEqual(texts("Out2"), [`${cutoff.format(1000)} Hz · BW18`, `${cutoff.format(2000)} Hz · LR36`]);
+  for (const channel of ["InB", "Out5"]) {
+    assert.deepEqual(texts(channel), [`${cutoff.format(1000)} Hz · ${translate("Bypass")}`,
+      `${cutoff.format(2000)} Hz · ${translate("Bypass")}`]);
+  }
 });

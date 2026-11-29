@@ -1,7 +1,7 @@
 import { initLanguage, locale, t } from "./i18n.js";
 import { createMeterIndicators } from "./meter-indicators.js";
 import { createLevelLeds, displayedMeterLevel } from "./level-leds.js";
-import { checkedTestTone, dsp408ToneFirmware, dsp408V0104P, testToneValues } from "./test-tone.js";
+import { checkedTestTone, dsp408ToneFirmware, dsp408V0104, dsp408V0104P, testToneValues } from "./test-tone.js";
 
 initLanguage();
 
@@ -172,7 +172,7 @@ function renderSample(sample, recordedAt) {
     testToneFeedback.textContent = "";
     settingsFirmware = identity;
   }
-  crossoverPanel.hidden = !compactOutputs && identity !== dsp408V0104P;
+  crossoverPanel.hidden = !compactOutputs && identity !== dsp408V0104 && identity !== dsp408V0104P;
   dynamicsPanel.hidden = identity !== dsp408V0104P;
   testTonePanel.hidden = !dsp408ToneFirmware(identity);
   firmware.textContent = `Firmware ${sample.firmware}`;

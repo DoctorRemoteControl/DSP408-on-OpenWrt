@@ -44,12 +44,11 @@ the three classic models, see [V0104 and V0104P metering](docs/classic-v0104-met
 The [crossover reference](docs/reference.md#run-on-the-archer-c50)
 covers the direct commands for the compact DSP204 and DSP206.
 
-The standalone **Live Meters** page shows crossover values on demand for
-DSP204, DSP206 and DSP408 V0104P. On DSP408 V0104P it also reads input gates,
-output compressors and output limiters. It reads the stored test tone on
-DSP408 V0104 and V0104P. Read both crossover
-passes with `--crossovers-json`
-or the directly addressed CGI. On DSP204 and DSP206, use `--set-crossover`
+The standalone **Live Meters** page reads the high-pass and low-pass of
+every physical channel on DSP204, DSP206 and DSP408 with V0104 or V0104P.
+On DSP408 V0104P it also reads input gates, output compressors and output
+limiters. It reads the stored test tone on DSP408 V0104 and V0104P.
+Read both crossover passes with `--crossovers-json` or the directly addressed CGI. On DSP204 and DSP206, use `--set-crossover`
 or the write-enabled direct LAN CGI to
 edit an independent channel. The driver checks both passes and the link words
 after the ACK. These compact LAN edits were tested against the manufacturer

@@ -286,8 +286,9 @@ dsp408-info --cgi 192.0.2.20 9761 '' /tmp/dsp.lock /tmp/dsp-meter.sock
 The second command is the read-only web server CGI invocation. The
 standalone **Live Meters** preview uses its directly addressed read-only CGI
 and works independently of the persistent FIR408 V0113P configuration broker.
-For DSP408 V0104P, this view offers **Read crossovers** and **Read dynamics**
-after identifying the firmware from a meter reading.
+After identifying the firmware from a meter reading, this view offers
+**Read crossovers** for DSP204, DSP206 and DSP408 with V0104 or V0104P.
+On DSP408 V0104P, it also offers **Read dynamics**.
 
 ## HTTP API v1
 
