@@ -186,9 +186,14 @@ export async function populateCrossovers(panel, device, settings, forms, token, 
     if (settings.sameView(token)) {
       for (const [other, record] of records) {
         const output = crossoverRow(latest, other);
+        const wasIndependent = record.link.state === "independent";
         record.link = linkFor(latest, other);
         record.linkNote.textContent = linkNote(record.link);
         if (bank) draw(record, output);
+        if (wasIndependent !== (record.link.state === "independent")) {
+          record.renderPasses(output);
+          continue;
+        }
         for (const [key, update] of record.updates) {
           if (other !== id || key !== pass) update(filterValues(output[key]));
         }
@@ -232,37 +237,48 @@ export async function populateCrossovers(panel, device, settings, forms, token, 
     }
     record.linkNote = element("p", "crossover-link-note", linkNote(record.link));
     parent.append(record.linkNote);
-    const drafts = new Set();
-    for (const [pass, title] of crossoverPasses) {
-      const section = element("section", "crossover-pass");
-      section.append(element("h4", "", title));
-      if (initial.firmware === "DSP408 V0104" || record.link.state !== "independent") {
-        readOnlyValues(section, crossoverFields, filterValues(output[pass]));
-        parent.append(section);
-        continue;
+    const passes = element("div", "crossover-passes");
+    parent.append(passes);
+    record.renderPasses = (output) => {
+      passes.replaceChildren();
+      record.updates.clear();
+      if (bank) {
+        record.marker.draft(false);
+        record.draftStatus.hidden = true;
       }
-      const update = forms.valueFields(section, {
-        op: "crossover", channel: id, token, specs: crossoverFields, values: filterValues(output[pass]),
-        readBack: () => readBack(id, pass), prefix: [pass], fromCache: device.cachedSettings,
-        getSettingsVersion: device.cachedSettings ? () => version : undefined,
-        requireDraft: Boolean(bank),
-        canEdit: () => record.link.state === "independent",
-        action: bank ? (pass === "hp" ? t("Apply high-pass") : t("Apply low-pass")) : undefined,
-        onDraftChange: bank ? (active) => {
-          if (active) drafts.add(pass);
-          else drafts.delete(pass);
-          record.marker.draft(drafts.size > 0);
-          record.draftStatus.hidden = drafts.size === 0;
-        } : undefined,
-        successMessage: (confirmed, actual) => {
-          if (confirmed && filterValues(confirmed[pass]).some((value, index) => value !== actual[index])) {
-            return t("Write confirmed · DSP settings changed again · Showing current values");
-          }
-        },
-      });
-      record.updates.set(pass, update);
-      parent.append(section);
-    }
+      const drafts = new Set();
+      for (const [pass, title] of crossoverPasses) {
+        const section = element("section", "crossover-pass");
+        section.append(element("h4", "", title));
+        if (initial.firmware === "DSP408 V0104" || record.link.state !== "independent") {
+          record.updates.set(pass, readOnlyValues(section, crossoverFields, filterValues(output[pass])));
+          passes.append(section);
+          continue;
+        }
+        const update = forms.valueFields(section, {
+          op: "crossover", channel: id, token, specs: crossoverFields, values: filterValues(output[pass]),
+          readBack: () => readBack(id, pass), prefix: [pass], fromCache: device.cachedSettings,
+          getSettingsVersion: device.cachedSettings ? () => version : undefined,
+          requireDraft: Boolean(bank),
+          canEdit: () => record.link.state === "independent",
+          action: bank ? (pass === "hp" ? t("Apply high-pass") : t("Apply low-pass")) : undefined,
+          onDraftChange: bank ? (active) => {
+            if (active) drafts.add(pass);
+            else drafts.delete(pass);
+            record.marker.draft(drafts.size > 0);
+            record.draftStatus.hidden = drafts.size === 0;
+          } : undefined,
+          successMessage: (confirmed, actual) => {
+            if (confirmed && filterValues(confirmed[pass]).some((value, index) => value !== actual[index])) {
+              return t("Write confirmed · DSP settings changed again · Showing current values");
+            }
+          },
+        });
+        record.updates.set(pass, update);
+        passes.append(section);
+      }
+    };
+    record.renderPasses(output);
   }
   if (bank) showSelection();
 }

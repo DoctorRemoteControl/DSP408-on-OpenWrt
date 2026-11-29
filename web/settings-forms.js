@@ -55,7 +55,7 @@ export function createSettingForms(device, { onStatusUpdate, sameView, settingSu
     let writeFeedback = { state: "", message: "" };
     const isDraft = (index) => !sameValue(controls[index], fieldValue(controls[index]), confirmedFields[index]);
     const hasDraft = () => controls.some((_, index) => isDraft(index));
-    const reviewCompanionFields = op === "crossover";
+    const reviewCompanionFields = op === "crossover" || op === "fir-generator";
     const needsReview = () => reviewCompanionFields && conflicts.size > 0 && hasDraft();
 
     function snapshot() {
@@ -95,7 +95,7 @@ export function createSettingForms(device, { onStatusUpdate, sameView, settingSu
 
     function restoreDraft(previous) {
       const nextConflicts = new Set();
-      const hadCrossoverDraft = reviewCompanionFields && controls.some((field, index) =>
+      const hadCompoundDraft = reviewCompanionFields && controls.some((field, index) =>
         !sameValue(field, previous.values[index], previous.confirmedFields[index]));
       let confirmedValuesChanged = false;
       controls.forEach((field, index) => {
@@ -104,7 +104,7 @@ export function createSettingForms(device, { onStatusUpdate, sameView, settingSu
         const currentChanged = !sameValue(field, current, previous.confirmedFields[index]);
         const changed = previous.conflicts.has(index) || currentChanged;
         confirmedValuesChanged ||= currentChanged;
-        if (hadCrossoverDraft && changed) nextConflicts.add(index);
+        if (hadCompoundDraft && changed) nextConflicts.add(index);
         if (sameValue(field, draft, previous.confirmedFields[index]) || sameValue(field, current, draft)) {
           setFieldValue(field, current);
           return;

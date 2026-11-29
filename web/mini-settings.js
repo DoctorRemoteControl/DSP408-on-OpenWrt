@@ -50,22 +50,16 @@ export async function miniSettings(topic, output, firmware, read) {
     if (data?.firmware !== firmware) throw invalid();
     return data;
   }
-  async function textRows(op, pattern) {
-    const lines = (await read(op))?.text?.split("\n");
-    if (lines?.shift() !== "DSP: " + firmware || lines.pop() !== "" || lines.length !== ids.length) throw invalid();
-    return lines.map((line, index) => {
-      const parsed = pattern.exec(line);
-      if (parsed?.[1] !== ids[index]) throw invalid();
-      return parsed.slice(2);
-    });
-  }
-
   if (topic === "channels") {
-    const scalars = await textRows("channels", /^(\S+)\s+Gain\s+([-\d.]+) dB\s+Delay (n\/a|[\d.]+ ms)\s+Phase (normal|inverted)\s+Mute (on|off)$/);
-    const names = await textRows("names", /^(\S+) Name (.*)$/);
-    return table([t("Channel"), t("Channel name"), t("Gain (dB)"), t("Delay (ms)"), t("Polarity"), t("Mute")],
-      scalars.map(([gain, delay, phase, mute], i) => [ids[i], names[i][0], value(Number(gain)),
-        delay === "n/a" ? "—" : value(parseFloat(delay)), phase === "normal" ? "0°" : "180°", onOff(mute === "on")]));
+    const data = await structured("channel-status");
+    const rows = ordered(data.channels, ids, "id").map((row) => {
+      if (typeof row.name !== "string" || typeof row.muted !== "boolean" || !Number.isFinite(row.gain_db) ||
+          !["normal", "inverted"].includes(row.phase) ||
+          (row.id.startsWith("In") ? row.delay_ms !== null : !Number.isFinite(row.delay_ms))) throw invalid();
+      return [row.id, row.name, value(row.gain_db), row.delay_ms === null ? "—" : value(row.delay_ms),
+        row.phase === "normal" ? "0°" : "180°", onOff(row.muted)];
+    });
+    return table([t("Channel"), t("Channel name"), t("Gain (dB)"), t("Delay (ms)"), t("Polarity"), t("Mute")], rows);
   }
   if (topic === "routing") {
     const data = await structured("matrix-json");
@@ -101,7 +95,7 @@ export async function miniSettings(topic, output, firmware, read) {
     block.append(table([t("Gate"), ...cols, t("Hold (ms)"), "Bypass"], ordered(gates.inputs, inputs).map((r) =>
       [r.channel, ...timing(r), value(r.hold_ms), onOff(r.bypass)])),
       table([t("Output compressor"), ...cols, t("Ratio"), t("Knee (dB)"), "Bypass"], ordered(compressors.outputs, outputs).map((r) =>
-        [r.channel, ...timing(r), r.ratio_label === "Limit" ? t("Limit") : r.ratio_label ?? unknown(), value(r.knee_db), onOff(r.bypass)])));
+        [r.channel, ...timing(r), r.ratio_label === "Limit" ? t("Limit") : !r.ratio_label || r.ratio_label === "unknown" ? unknown() : r.ratio_label, value(r.knee_db), onOff(r.bypass)])));
     return block;
   }
   if (topic === "tone") {

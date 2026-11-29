@@ -59,26 +59,28 @@
         <button id="mini-close" type="button" class="icon-only" data-icon="close" data-i18n-title data-i18n-aria
           title="Close" aria-label="Close" data-i18n>Close</button>
       </header>
-      <div class="channel-picker">
-        <label><span data-i18n>View</span>
-          <select id="mini-topic">
-            <option value="channels" data-i18n>Channel settings</option>
-            <option value="links" data-i18n>Channel links</option>
-            <option value="routing" data-i18n>Routing</option>
-            <option value="crossovers" data-i18n>Crossovers</option>
-            <option value="peq">PEQ</option>
-            <option value="dynamics" data-i18n>Dynamics</option>
-            <option value="tone" data-i18n>Test tone</option>
-            <option value="presets" data-i18n>Presets</option>
-          </select>
-        </label>
-        <label id="mini-output-picker" hidden><span data-i18n>Output</span>
-          <select id="mini-output"><option>Out1</option><option>Out2</option><option>Out3</option><option>Out4</option></select>
-        </label>
-        <button id="read-mini-settings" data-icon="refresh" type="button" data-i18n>Read settings</button>
+      <div class="mini-settings-content">
+        <div class="channel-picker">
+          <label><span data-i18n>View</span>
+            <select id="mini-topic">
+              <option value="channels" data-i18n>Channel settings</option>
+              <option value="links" data-i18n>Channel links</option>
+              <option value="routing" data-i18n>Routing</option>
+              <option value="crossovers" data-i18n>Crossovers</option>
+              <option value="peq">PEQ</option>
+              <option value="dynamics" data-i18n>Dynamics</option>
+              <option value="tone" data-i18n>Test tone</option>
+              <option value="presets" data-i18n>Presets</option>
+            </select>
+          </label>
+          <label id="mini-output-picker" hidden><span data-i18n>Output</span>
+            <select id="mini-output"><option>Out1</option><option>Out2</option><option>Out3</option><option>Out4</option></select>
+          </label>
+          <button id="read-mini-settings" data-icon="refresh" type="button" data-i18n>Read settings</button>
+        </div>
+        <p id="mini-feedback" role="status"></p>
+        <div id="mini-values"></div>
       </div>
-      <p id="mini-feedback" role="status"></p>
-      <div id="mini-values"></div>
     </dialog>
     <section id="compact-crossovers" aria-labelledby="compact-crossovers-title" hidden>
       <h2 id="compact-crossovers-title" data-i18n>Crossovers</h2>

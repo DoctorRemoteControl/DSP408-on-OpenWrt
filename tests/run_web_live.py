@@ -88,7 +88,7 @@ def live_archive(binary: bytes, directory: str, address: str, port: int,
 esac
 '''
     if usb_device:
-        mini_reads = """    /v1/channels:|/v1/names:|/v1/matrix-json:|/v1/mini-links-json:|/v1/active-preset-slot:|/v1/presets-json:) ;;
+        mini_reads = """    /v1/channel-status:|/v1/matrix-json:|/v1/mini-links-json:|/v1/active-preset-slot:|/v1/presets-json:) ;;
     /v1/peq-json:channel=Out[1-4]) ;;
 """
         operation_check = operation_check.replace("    *)", mini_reads + "    *)")

@@ -117,7 +117,7 @@ async function crossoverView(t) {
   };
   const settings = {
     beginView: () => 1, sameView: (token) => token === 1,
-    settingSupported: (op) => op === "crossover",
+    settingSupported: (op) => op === "crossover" || op === "fir-generator",
     onStatusUpdate: (update) => updates.push(update),
     firImportSupported: () => false,
     async readStructured(op) {
@@ -126,6 +126,9 @@ async function crossoverView(t) {
         "crossovers-json": current,
         "limiters-json": { firmware, settings_version: current.settings_version, outputs: [
           { channel: "Out1", threshold_db: 0, ratio: 0, attack_ms: 1, release_ms: 10, knee_db: 0 },
+        ] },
+        "fir-json": { firmware, settings_version: current.settings_version, outputs: [
+          { channel: "Out1", type: "lowpass", window: "hamming", hp_hz: 125, lp_hz: 2000, taps: 512, ...current.generator },
         ] },
         "fir-mode-json": { firmware, channel: "Out1", mode: "iir", settings_version: current.settings_version },
         "fir-file-name": { firmware, channel: "Out1", name: "sample" },
@@ -140,6 +143,7 @@ async function crossoverView(t) {
   createChannelView(device, settings, forms, { value: "Out1" }, channelControls)();
   await flush();
   return {
+    generator: () => channelControls.querySelectorAll("form").find((form) => form.dataset.op === "fir-generator"),
     pass: (index) => channelControls.querySelectorAll("form").filter((form) => form.dataset.op === "crossover")[index],
     async refresh(next) {
       current = next;
@@ -165,6 +169,50 @@ function draftFrequency(form, value) {
   field.value = value;
   form.querySelector("fieldset").fire("input", field);
 }
+
+test("a FIR generator draft requires review when the DSP changes its window, cutoff and taps", async (t) => {
+  const view = await crossoverView(t);
+  draftFrequency(view.generator(), "250");
+  const newer = snapshot("2", 80, "lr24");
+  newer.generator = { hp_hz: 500, window: "kaiser", taps: 1024 };
+  await view.refresh(newer);
+  const form = view.generator();
+  assert.deepEqual(values(form), ["lowpass", "kaiser", "250", "2000", "1024"]);
+  assert.match(feedback(form), /500.*1024/);
+  form.fire("submit");
+  await view.flush();
+  assert.equal(view.writes.length, 0);
+  form.fire("submit");
+  await view.flush();
+  assert.deepEqual(view.writes[0], ["fir-generator", "Out1", ["lowpass", "kaiser", "250", "2000", "1024"], "2"]);
+});
+
+test("crossover readback refreshes linked output details and unlocks a newly independent channel", async (t) => {
+  const panel = setupDocument(t);
+  const ids = ["Out1", "Out2", "Out8"];
+  const device = { outputIds: ids, channels: new Map(), cachedSettings: true };
+  const filters = snapshot("1", 80, "lr24").outputs[0];
+  const data = { firmware, settings_version: "1", outputs: ids.map((channel) => ({ ...filters, channel })),
+    output_links: ids.map((channel) => channel === "Out1"
+      ? { channel, state: "independent", owner: null, members: [] }
+      : { channel, state: "linked", owner: "Out2", members: ["Out2", "Out8"] }) };
+  const forms = new Map();
+  const settingsForms = { valueFields: (section, spec) => {
+    forms.set(spec.channel + spec.prefix[0], spec);
+    return () => {};
+  } };
+  await populateCrossovers(panel, device, { readStructured: async () => data, sameView: () => true },
+    settingsForms, 1, { selection: { channel: "Out8" } });
+  data.settings_version = "2";
+  data.outputs[2] = { ...data.outputs[2], hp: { frequency_hz: 500, mode: "lr24" } };
+  await forms.get("Out1hp").readBack();
+  const follower = panel.querySelectorAll(".crossover-output")[2];
+  assert.match(follower.querySelector("dd").textContent, /500/);
+  assert.equal(forms.has("Out8hp"), false);
+  data.output_links = ids.map((channel) => ({ channel, state: "independent", owner: null, members: [] }));
+  await forms.get("Out1hp").readBack();
+  assert.equal(forms.get("Out8hp").values[0], "500.00");
+});
 
 test("a cached owner, follower or unknown link keeps the crossover visible and read only", async (t) => {
   const panel = setupDocument(t);

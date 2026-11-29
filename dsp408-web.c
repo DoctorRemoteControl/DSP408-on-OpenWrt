@@ -68,7 +68,7 @@ static const struct read_operation {
     { "test-tone", "--test-tone-json", 0, JSON | USB_READ },
     { "crossovers", "--crossovers", 0, CACHED_TEXT | USB_READ },
     { "crossovers-json", "--crossovers-json", 0, VERSIONED_CACHED_JSON | USB_READ },
-    { "links-json", "--links-json", 0, JSON | USB_READ },
+    { "links-json", "--links-json", 0, VERSIONED_CACHED_JSON | USB_READ },
     { "fir", "--fir", 0, CACHED_TEXT },
     { "fir-json", "--fir-json", 0, VERSIONED_CACHED_JSON },
     { "presets", "--presets", 0, CACHED_PRESETS_TEXT | USB_READ },
@@ -757,8 +757,6 @@ static int run_service_request(const char *binary, const char *address, const ch
     bool direct_session = tone || links;
     if (tone && broker_only)
         return response_error("404 Not Found", "Test tone requires a direct LAN connection.");
-    if (links && broker_only)
-        return response_error("404 Not Found", "Channel link reads require a direct LAN or USB connection.");
     if (upload) {
         if ((fields & ~HAS_SETTINGS_VERSION) != CHANNEL_WRITE_FIELDS || strcmp(values[FIELD_OP], "fir-upload") != 0)
             return response_error("400 Bad Request", "Invalid FIR upload.");

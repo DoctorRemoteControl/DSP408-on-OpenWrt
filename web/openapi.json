@@ -681,7 +681,7 @@
         "operationId": "getChannelLinks",
         "tags": ["System"],
         "summary": "Read both channel link banks on DSP408 V0104, FIR408 V0113P and FIR408 V0115P",
-        "description": "Reads the current configuration over direct LAN or USB. A complete bank with invalid link words is returned as unknown. A missing or malformed DSP block fails the request.",
+        "description": "Reads from the synchronized FIR408 V0113P configuration on a persistent router, or directly over LAN or USB. A complete bank with invalid link words is returned as unknown. A missing or malformed DSP block fails the request.",
         "parameters": [{"$ref": "#/components/parameters/GetHeader"}],
         "responses": {
           "200": {
@@ -3229,6 +3229,7 @@
       "ChannelLinks": {
         "type": "object",
         "properties": {
+          "settings_version": {"$ref": "#/components/schemas/SettingsVersion"},
           "firmware": {"type": "string", "enum": ["DSP408 V0104", "FIR408 V0113P", "FIR408 V0115P"]},
           "inputs": {"type": "array", "minItems": 4, "maxItems": 4, "items": {"$ref": "#/components/schemas/ChannelLink"}},
           "outputs": {"type": "array", "minItems": 8, "maxItems": 8, "items": {"$ref": "#/components/schemas/ChannelLink"}}

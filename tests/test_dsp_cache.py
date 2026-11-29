@@ -462,6 +462,9 @@ class DspCacheTest(unittest.TestCase):
         self.start_worker()
         self.ready()
         snapshot = self.call("crossovers-json")
+        links = self.call("links-json")
+        self.assertEqual((links["outputs"], links["settings_version"]), (snapshot["output_links"], snapshot["settings_version"]))
+        self.assertEqual([row["state"] for row in links["inputs"]], ["independent"] * 4)
         self.assertEqual([row["channel"] for row in snapshot["output_links"]], [f"Out{i}" for i in range(1, 9)])
         for index in (1, 7):
             row = snapshot["output_links"][index]
