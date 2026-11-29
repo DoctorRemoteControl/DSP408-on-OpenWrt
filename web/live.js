@@ -136,7 +136,7 @@ function formatIndicator(value) {
   return value === null ? t("Unknown") : value ? t("On") : t("Off");
 }
 
-function renderSample(sample, recordedAt) {
+function renderSample(sample, recordedAt, fresh) {
   const date = new Date(recordedAt);
   const compactOutputs = compactOutputCounts.get(sample?.firmware);
   const mini = miniFirmware.has(sample?.firmware);
@@ -162,6 +162,8 @@ function renderSample(sample, recordedAt) {
   }
 
   configureChannels(physicalInputs, physicalOutputs);
+  levelLeds.setFirmware(sample.firmware);
+  if (fresh) levelLeds.rememberClips(channels, date);
   for (const [id, card] of cards) {
     renderMeter(card, channels.get(id));
   }
@@ -413,7 +415,7 @@ readButton.addEventListener("click", async () => {
       method: "GET",
       headers: { "X-HTTP-Method-Override": "GET" },
     });
-    renderSample(sample, new Date().toISOString());
+    renderSample(sample, new Date().toISOString(), true);
     if (!document.hidden) levelLeds.setCurrent(true, 2000);
     setFeedback("online", t("Levels updated"));
   } catch (error) {
@@ -426,7 +428,7 @@ readButton.addEventListener("click", async () => {
 async function loadInitialSample() {
   try {
     const sample = await readJson("./initial-meters.json");
-    renderSample(sample, sample?.recorded_at);
+    renderSample(sample, sample?.recorded_at, false);
     setFeedback("online", t("Saved meter reading"));
   } catch (error) {
     setFeedback("error", t("Could not load saved meter reading · {0}", error.message));

@@ -80,6 +80,7 @@ export const consoleMessages = {
   "Saved meter reading": "Gespeicherter Pegelwert",
   "Could not load saved meter reading · {0}": "Gespeicherter Pegelwert konnte nicht geladen werden · {0}",
   "At or below 0 dB": "Bis einschließlich 0 dB",
+  "Last clip · {0} · {1}": "Letzter Clip · {0} · {1}",
   "Above 0 dB": "Über 0 dB",
   "No current level": "Kein aktueller Pegel",
   "Firmware meter scale": "Pegelskala der Firmware",

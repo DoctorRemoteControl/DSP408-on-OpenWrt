@@ -1,4 +1,8 @@
-import { t } from "./i18n.js";
+import { locale, t } from "./i18n.js";
+
+const clipTime = new Intl.DateTimeFormat(locale, {
+  hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
+});
 
 const descriptions = {
   normal: t("At or below 0 dB"),
@@ -52,6 +56,32 @@ export function createLevelLeds(container, inputIds, outputIds) {
 
   bank("In", t("Input"), inputIds);
   bank("Out", t("Output"), outputIds);
+  const marker = doc.createElement("span");
+  marker.className = "last-clip";
+  marker.hidden = true;
+  container.append(marker);
+  let firmware;
+
+  function setFirmware(identity) {
+    if (identity === firmware) return;
+    firmware = identity;
+    marker.hidden = true;
+  }
+
+  function rememberClips(channels, recordedAt) {
+    const clipped = Array.from(lamps.keys()).filter(id => channels.get(id)?.clip === true);
+    if (!clipped.length) return;
+    const time = clipTime.format(recordedAt);
+    const first = clipped.length === 1 ? clipped[0] : clipped[0] + " +" + (clipped.length - 1);
+    const label = t("Last clip · {0} · {1}", first, time);
+    const detail = t("Last clip · {0} · {1}", clipped.join(", "), time);
+    if (marker.textContent !== label) marker.textContent = label;
+    if (marker.title !== detail) {
+      marker.title = detail;
+      marker.setAttribute("aria-label", detail);
+    }
+    marker.hidden = false;
+  }
 
   function update(id, levelDb, clip) {
     const lamp = lamps.get(id);
@@ -71,5 +101,5 @@ export function createLevelLeds(container, inputIds, outputIds) {
     if (value && durationMs > 0) expiry = setTimeout(() => setCurrent(false), durationMs);
   }
 
-  return { update, setCurrent };
+  return { update, setCurrent, setFirmware, rememberClips };
 }

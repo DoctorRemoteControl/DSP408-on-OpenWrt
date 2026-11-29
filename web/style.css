@@ -732,16 +732,25 @@ h2::after {
   display: none;
 }
 
-.level-leds, .led-bank, .channel-led {
+.led-bank, .channel-led {
   display: inline-flex;
   align-items: center;
 }
 
 .level-leds {
-  gap: clamp(.45rem, 1.15vw, 1rem);
+  display: inline-grid;
+  grid-template-columns: max-content max-content;
+  align-items: center;
+  gap: .12rem clamp(.45rem, 1.15vw, 1rem);
   font: 650 clamp(.69rem, 1.35vw, .82rem)/1.15 var(--mono);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+
+.last-clip {
+  grid-column: 1 / -1;
+  justify-self: center;
+  color: var(--muted);
 }
 
 .led-bank {
@@ -1528,6 +1537,12 @@ body:has(.workspace-dialog[open]) {
   .eq-band-list button,
   .eq-editor-form :is(input, select) {
     min-height: 36px;
+  }
+}
+
+@media (orientation: landscape) and (min-width: 34rem) and (max-height: 14rem) {
+  .eq-editor-layout {
+    grid-template-rows: minmax(0, 1fr);
   }
 }
 

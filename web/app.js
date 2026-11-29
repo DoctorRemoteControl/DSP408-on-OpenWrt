@@ -492,8 +492,7 @@ async function readLiveMeters() {
     if (deviceFirmware !== undefined && data.firmware !== deviceFirmware) {
       throw new Error(t("The DSP firmware has changed"));
     }
-    for (const card of cards.values()) renderMeter(card, channels.get(card.id));
-    setLiveReading(liveMeterReading, new Date().toISOString());
+    showMeterReading(channels);
     liveMeterFailures = 0;
     setLiveMeterStatus("online", "");
   } catch (error) {
@@ -527,7 +526,13 @@ async function getCapabilities() {
   }
 }
 
-function applyStatus(data, recordedAt, { enableLiveWrites = false, includeMeters = true } = {}) {
+function showMeterReading(channels, at = new Date(), remember = true) {
+  for (const card of cards.values()) renderMeter(card, channels.get(card.id));
+  setLiveReading(liveMeterReading, at.toISOString());
+  if (remember) levelLeds.rememberClips(channels, at);
+}
+
+function applyStatus(data, recordedAt, { enableLiveWrites = false, includeMeters = true, saved = false } = {}) {
   const channels = channelsById(data);
   const writable = liveWrites && !liveMetering && (statusValid || enableLiveWrites);
   if (liveConsole) {
@@ -541,8 +546,9 @@ function applyStatus(data, recordedAt, { enableLiveWrites = false, includeMeters
     }
     setLiveReading(liveReading, recordedAt);
   }
+  levelLeds.setFirmware(data.firmware);
   if (includeMeters) {
-    setLiveReading(liveMeterReading, liveConsole ? recordedAt : new Date().toISOString());
+    showMeterReading(channels, liveConsole ? new Date(recordedAt) : new Date(), !saved);
     setLiveMeterStatus("online", "");
   }
   currentChannels = channels;
@@ -555,7 +561,6 @@ function applyStatus(data, recordedAt, { enableLiveWrites = false, includeMeters
   for (const card of cards.values()) {
     const item = channels.get(card.id);
     renderChannelSettings(card, item);
-    if (includeMeters) renderMeter(card, item);
   }
   return channels;
 }
@@ -671,6 +676,7 @@ async function refreshMeters(meterIsCurrent) {
   validateMeters(channels);
   if (deviceFirmware === undefined) {
     deviceFirmware = data.firmware;
+    levelLeds.setFirmware(deviceFirmware);
     firmware.textContent = deviceFirmware;
   }
   if (data.firmware !== deviceFirmware) {
@@ -683,10 +689,7 @@ async function refreshMeters(meterIsCurrent) {
     setConnection("loading", t("Updating DSP status …"));
     return;
   }
-  for (const card of cards.values()) {
-    renderMeter(card, channels.get(card.id));
-  }
-  setLiveReading(liveMeterReading, new Date().toISOString());
+  showMeterReading(channels);
   setLiveMeterStatus("online", "", liveConsole && !liveMetering);
   if (liveConsole) {
     setConnection("online", t("Levels updated · {0}", writableStatus() ? t("Editing enabled") : t("Read-only")));
@@ -768,7 +771,7 @@ async function startLiveOverview() {
   try {
     const data = await fetchDsp("./initial-status.json", { redirect: "error" });
     if (!cachedReadingKey) {
-      applyStatus(data, data?.recorded_at, { includeMeters: !liveMetering });
+      applyStatus(data, data?.recorded_at, { includeMeters: !liveMetering, saved: true });
       if (!liveMetering || connection.textContent === t("Loading saved channel status …")) {
         setConnection("online", t("Saved channel status · Read-only"));
       }

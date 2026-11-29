@@ -12,8 +12,29 @@ function fixture() {
   const row = doc.createElement("div");
   const leds = createLevelLeds(row, ["InA", "InB"], ["Out1"]);
   const lamp = row.children[0].children.find(node => node.dataset.channel === "InA");
-  return { leds, lamp };
+  return { leds, lamp, marker: row.children[2] };
 }
+
+test("only reported clips update the remembered channels and sample time", () => {
+  const { leds, marker } = fixture();
+  const at = new Date(2026, 10, 29, 14, 32, 8);
+  const levels = new Map([["Out1", { clip: true }], ["InA", { clip: true }], ["InB", { level_db: 3, clip: null }]]);
+  leds.setFirmware("FIR408");
+  assert.equal(marker.hidden, true);
+  leds.rememberClips(levels, at);
+  assert.match(marker.textContent, /Last clip · InA \+1 · 14:32:08/);
+  assert.match(marker.title, /InA, Out1/);
+  const saved = marker.textContent;
+  leds.setCurrent(false);
+  leds.setFirmware("FIR408");
+  leds.rememberClips(new Map([["InA", { level_db: 4, clip: false }]]), new Date());
+  assert.equal(marker.textContent, saved);
+  levels.get("InA").clip = false;
+  leds.rememberClips(levels, new Date(2026, 10, 29, 14, 33, 2));
+  assert.equal(marker.textContent, "Last clip · Out1 · 14:33:02");
+  leds.setFirmware("DSP408");
+  assert.equal(marker.hidden, true);
+});
 
 test("zero is green, positive values are orange and reported clip takes precedence", () => {
   const { leds, lamp } = fixture();

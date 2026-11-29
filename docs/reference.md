@@ -40,6 +40,9 @@ Samples with an unknown clip state show level colors without the red square.
 For the FIR408, the displayed number follows the original editor's
 firmware amplitude scale.
 An unlit ring means there is no current reading.
+After a channel reports a clip, **Last clip** shows its channel and local time
+below the LEDs across workspaces. A count such as `InA +1` indicates simultaneous
+clips. The marker stays until a newer clip, a firmware change, or a page reload.
 
 - **Overview** shows level, gain and mute for four inputs and eight outputs.
   On a phone, choose **All**, **Inputs** or **Outputs**. Tap a channel name
