@@ -583,6 +583,50 @@ class UsbTransportTests(unittest.TestCase):
             with self.subTest(firmware=firmware):
                 self.cgi("/v1/test-tone", 409, handshake(mini_handshake(firmware)))
 
+    def test_mini_usb_reads_channel_link_banks_separately_from_routing(self):
+        inputs = (5, 2, 0, 8)
+        outputs = (1, 10, 4, 0)
+        reads = mini_link_reads(inputs, outputs)
+        for firmware in ("4x4MINI V010", "4x4MINIPRO V010"):
+            with self.subTest(firmware=firmware):
+                exchanges = handshake(mini_handshake(firmware)) + reads
+                expected = {"firmware": firmware,
+                            "inputs": {"raw_masks": list(inputs), "groups": [["InA", "InC"], ["InB"], ["InD"]]},
+                            "outputs": {"raw_masks": list(outputs), "groups": [["Out1"], ["Out2", "Out4"], ["Out3"]]}}
+                status, output, error = self.run_usb(("--mini-links-json",), exchanges)
+                self.assertEqual(status, 0, error)
+                self.assertEqual(json.loads(output), expected)
+                self.assertEqual(self.cgi("/v1/mini-links-json", exchanges=exchanges), expected)
+                validate_response("get", "mini-links-json", 200, expected)
+                wrong_bank = expected | {"inputs": expected["inputs"] | {"groups": [["Out1"]]}}
+                with self.assertRaises(AssertionError):
+                    validate_response("get", "mini-links-json", 200, wrong_bank)
+                status, output, error = self.run_usb(("--mini-links",), exchanges)
+                self.assertEqual(status, 0, error)
+                self.assertIn("InA+InC, InB, InD", output)
+                self.assertIn("Out1, Out2+Out4, Out3", output)
+                text = self.cgi("/v1/mini-links", exchanges=exchanges)
+                self.assertEqual(text, {"text": output})
+                validate_response("get", "mini-links", 200, text)
+
+    def test_mini_usb_preserves_invalid_link_words_without_inventing_groups(self):
+        firmware = "4x4MINIPRO V010"
+        for bank in ((0x1001, 2, 4, 8), (1, 0, 4, 8), (5, 2, 4, 8), (1, 3, 4, 8)):
+            with self.subTest(bank=bank):
+                exchanges = handshake(mini_handshake(firmware)) + mini_link_reads(bank, (1, 2, 4, 8))
+                result = self.cgi("/v1/mini-links-json", exchanges=exchanges)
+                self.assertEqual(result["inputs"], {"raw_masks": list(bank), "groups": None})
+                self.assertEqual(result["outputs"]["groups"], [["Out1"], ["Out2"], ["Out3"], ["Out4"]])
+                validate_response("get", "mini-links-json", 200, result)
+
+    def test_mini_usb_links_require_complete_blocks_and_verified_firmware(self):
+        setup = handshake(mini_handshake("4x4MINI V010"))
+        self.cgi("/v1/mini-links-json", 502, setup + [(block_request(0), [configuration_frame(0, bytes(49))])])
+        self.cgi("/v1/mini-links-json", 403, body="value=1")
+        for firmware in ("4x4MINI V0100", "4x4MINIPRO V011", "FIR408 V0113P"):
+            with self.subTest(firmware=firmware):
+                self.cgi("/v1/mini-links-json", 409, handshake(mini_handshake(firmware)))
+
     def test_mini_usb_reads_thirty_presets_with_independent_availability(self):
         names = [b"Default Preset"] * 29 + [b'Last\0"saved"  ']
         flags = bytes([0xff, 0, 1]) + bytes(26) + bytes([0xff])
@@ -789,6 +833,7 @@ class UsbTransportTests(unittest.TestCase):
             "dump", "meters", "clip", "live-meters", "crossovers", "crossovers-json", "links-json", "peq-json",
             "gates", "gates-json", "limiters", "limiters-json", "output-compressors", "output-compressors-json", "test-tone",
             "presets", "presets-json", "active-preset-slot", "preset-name", "preset-name-json",
+            "mini-links", "mini-links-json",
         })
         result = self.cgi("/v1/capabilities")
         self.assertFalse(result["preset_write"])
@@ -921,6 +966,17 @@ class UsbTransportTests(unittest.TestCase):
                     if worker.poll() is None:
                         worker.kill()
                         worker.wait(timeout=2)
+
+
+def mini_link_reads(inputs, outputs):
+    config = bytearray(480)
+    for index, (input_mask, output_mask) in enumerate(zip(inputs, outputs, strict=True)):
+        pack_into("<H", config, 38 + 24 * index, input_mask)
+        pack_into("<H", config, 184 + 74 * index, output_mask)
+        pack_into("<H", config, 120 + 74 * index, 0x0f)
+    blocks = (0, 1, 2, 3, 5, 6, 8)
+    return [(block_request(index), [configuration_frame(index, config[index * 50:(index + 1) * 50])])
+            for index in blocks]
 
 
 def mini_handshake(firmware):

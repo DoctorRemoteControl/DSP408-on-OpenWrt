@@ -716,6 +716,76 @@ static int read_mini_config_blocks(struct session *session, const uint8_t *block
     return 0;
 }
 
+static void print_mini_link_groups(const uint16_t masks[4], unsigned first, bool json)
+{
+    if (!compact_link_bank_valid(masks, 4)) {
+        fputs(json ? "null" : "unknown (invalid masks)", stdout);
+        return;
+    }
+    if (json)
+        putchar('[');
+    const char *group_separator = "";
+    for (unsigned owner = 0; owner < 4; owner++) {
+        if (masks[owner] == 0)
+            continue;
+        printf("%s%s", group_separator, json ? "[" : "");
+        const char *member_separator = "";
+        for (unsigned member = owner; member < 4; member++) {
+            if (masks[owner] & (1u << member)) {
+                fputs(member_separator, stdout);
+                printf(json ? "\"%s\"" : "%s", channels[first + member]);
+                member_separator = json ? "," : "+";
+            }
+        }
+        if (json)
+            putchar(']');
+        group_separator = json ? "," : ", ";
+    }
+    if (json)
+        putchar(']');
+}
+
+static void print_mini_link_bank(const uint8_t *config, unsigned first, bool json)
+{
+    bool input = first == IN_A;
+    unsigned base = input ? 38 : 184;
+    unsigned stride = input ? MINI_INPUT_STRIDE : MINI_OUTPUT_STRIDE;
+    uint16_t masks[4];
+    for (unsigned index = 0; index < 4; index++)
+        masks[index] = (uint16_t)read_u16(config + base + stride * index);
+
+    if (json)
+        printf("\"%s\":{\"raw_masks\":[%u,%u,%u,%u],\"groups\":",
+               input ? "inputs" : "outputs", (unsigned)masks[0], (unsigned)masks[1],
+               (unsigned)masks[2], (unsigned)masks[3]);
+    else {
+        const char *label = input ? "Inputs" : "Outputs";
+        printf("%s raw masks %04X %04X %04X %04X\n%s groups ", label,
+               (unsigned)masks[0], (unsigned)masks[1], (unsigned)masks[2], (unsigned)masks[3], label);
+    }
+    print_mini_link_groups(masks, first, json);
+    putchar(json ? '}' : '\n');
+}
+
+int read_mini_links(struct session *session, const char *name, bool json)
+{
+    static const uint8_t blocks[] = {0, 1, 2, 3, 5, 6, 8};
+    uint8_t config[MINI_CONFIG_SIZE];
+    if (read_mini_config_blocks(session, blocks, sizeof(blocks), config) != 0)
+        return 1;
+    if (json)
+        printf("{\"firmware\":\"%s\",", name);
+    else
+        printf("DSP: %s\n", name);
+    print_mini_link_bank(config, IN_A, json);
+    if (json)
+        putchar(',');
+    print_mini_link_bank(config, OUT_1, json);
+    if (json)
+        puts("}");
+    return 0;
+}
+
 static int read_mini_names(struct session *session, const char *name)
 {
     static const uint8_t blocks[] = {0, 1, 2, 3, 5, 6};

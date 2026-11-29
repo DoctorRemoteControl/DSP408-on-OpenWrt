@@ -365,6 +365,8 @@ for the USB transport across supported firmware. Use `status`,
 to read settings or levels on supported firmware. `names` supports Mini
 and Mini Pro, whose matrix
 reports input assignments with `null` crosspoint gains in JSON.
+`mini-links` and `mini-links-json` read the raw link masks on Mini and Mini Pro V010.
+The JSON response also resolves valid masks into channel groups.
 `clip` reports the clip state for the connected firmware.
 `capabilities` returns empty write channel lists and disables preset
 writes and FIR import. Read the connected firmware from `/v1/meters`.
@@ -453,6 +455,7 @@ curl -fsS -H 'X-HTTP-Method-Override: GET' "$dsp_api/live-meters"
 | `preset-name` | `value=active` or a user slot supported by the firmware | JSON with the preset name in `text` |
 | `peq-json` | `channel` | `bands` with frequency in Hz, Q, gain in dB, type and individual bypass, plus `global_bypass` on compact DSP LAN and Mini USB |
 | `matrix-json` | | `outputs` with the physical crosspoints, each with `enabled` and its saved `gain_db` |
+| `mini-links-json` | | USB Mini and Mini Pro input and output banks, each with `raw_masks` and `groups` |
 | `gates-json` | | `inputs` with threshold in dB and attack, release, and hold times in milliseconds |
 | `input-compressors-json` | | `inputs` with threshold and knee in dB, attack and release in milliseconds, frequency in Hz, and ratio and type indices |
 | `output-compressors-json` | | `outputs` with threshold and knee in dB, attack and release in milliseconds, and ratio index on DSP204/DSP206 direct LAN and DSP408 V0104P LAN or USB |
