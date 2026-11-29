@@ -1310,27 +1310,30 @@ esac
 printf 'Status: 200 OK\r\nContent-Type: application/json\r\nCache-Control: no-store\r\n\r\n'
 printf '{"operation":"%s"}\n' "$PATH_INFO"
 '''
-        with tempfile.TemporaryDirectory(prefix="dsp408-live.", dir="/tmp") as directory:
-            host = "dsp408.lan:8080"
-            package = live_archive(binary, directory, HOST, 9761, (host,), b'{"channels":[{}]}')
-            with tarfile.open(fileobj=BytesIO(package)) as bundle:
-                wrapper = bundle.extractfile("www/cgi-bin/dsp").read().decode()
-                executable = Path(directory) / "dsp408-info"
-                executable.write_bytes(bundle.extractfile("dsp408-info").read())
-                executable.chmod(0o700)
-                self.assertIn("www/test-tone.js", bundle.getnames())
-                self.assertIn("www/settings-fields.js", bundle.getnames())
+        # Use the same alphanumeric path template as the router's mktemp.
+        directory = Path(subprocess.check_output(["mktemp", "-d", "/tmp/dsp408-live.XXXXXXXX"], text=True).strip())
+        self.addCleanup(directory.rmdir)
+        host = "dsp408.lan:8080"
+        package = live_archive(binary, str(directory), HOST, 9761, (host,), b'{"channels":[{}]}')
+        with tarfile.open(fileobj=BytesIO(package)) as bundle:
+            wrapper = bundle.extractfile("www/cgi-bin/dsp").read().decode()
+            executable = directory / "dsp408-info"
+            self.addCleanup(executable.unlink, missing_ok=True)
+            executable.write_bytes(bundle.extractfile("dsp408-info").read())
+            executable.chmod(0o700)
+            self.assertIn("www/test-tone.js", bundle.getnames())
+            self.assertIn("www/settings-fields.js", bundle.getnames())
 
-            env = dict(os.environ, HTTP_HOST=host, PATH_INFO="/v1/test-tone", QUERY_STRING="",
-                       REQUEST_METHOD="GET", HTTP_X_HTTP_METHOD_OVERRIDE="GET")
+        env = dict(os.environ, HTTP_HOST=host, PATH_INFO="/v1/test-tone", QUERY_STRING="",
+                   REQUEST_METHOD="GET", HTTP_X_HTTP_METHOD_OVERRIDE="GET")
 
-            def invoke(**overrides):
-                return subprocess.run(["sh", "-c", wrapper], env=dict(env, **overrides),
-                                      capture_output=True, text=True, timeout=2)
+        def invoke(**overrides):
+            return subprocess.run(["sh", "-c", wrapper], env=dict(env, **overrides),
+                                  capture_output=True, text=True, timeout=2)
 
-            self.assertEqual(self.assert_response(invoke(), 200), {"operation": "/v1/test-tone"})
-            self.assert_response(invoke(REQUEST_METHOD="POST", PATH_INFO="/v1/test-tone-source"), 405)
-            self.assert_response(invoke(PATH_INFO="/v1/test-tone-sine"), 404)
+        self.assertEqual(self.assert_response(invoke(), 200), {"operation": "/v1/test-tone"})
+        self.assert_response(invoke(REQUEST_METHOD="POST", PATH_INFO="/v1/test-tone-source"), 405)
+        self.assert_response(invoke(PATH_INFO="/v1/test-tone-sine"), 404)
 
     def test_compact_http_test_tone_pauses_meters_and_uses_the_direct_settings_lock(self):
         profile = COMPACT_TONE_PROFILES[0]
