@@ -20,7 +20,6 @@ function transferResponse(mode, numeratorReal, numeratorImag, denominatorReal, d
 
 // Evaluate the Audio EQ Cookbook prototypes at the prewarped digital frequency.
 function bandResponse(band, frequency, mode) {
-  if (band.bypass) return 0;
   const ratio = Math.tan(Math.PI * frequency / sampleRate) / Math.tan(Math.PI * band.frequency_hz / sampleRate);
   const squared = ratio ** 2;
   const secondOrderReal = 1 - squared;
@@ -50,12 +49,14 @@ function bandResponse(band, frequency, mode) {
   }
 }
 
-export function eqResponse(bands, frequency, selected, mode = "magnitude") {
-  const values = bands.map((band) => bandResponse(band, frequency, mode));
-  return [values.reduce((sum, value) => sum + value, 0), values[selected]];
+export function eqResponse(bands, frequency, selected, mode = "magnitude", previewBypass = false) {
+  const values = bands.map(band => band.bypass ? 0 : bandResponse(band, frequency, mode));
+  const selectedValue = previewBypass && bands[selected].bypass
+    ? bandResponse(bands[selected], frequency, mode) : values[selected];
+  return [values.reduce((sum, value) => sum + value, 0), selectedValue];
 }
 
-function sampleResponse(bands, selected, mode) {
+function sampleResponse(bands, selected, mode, previewBypass) {
   const points = Array.from({ length: 257 }, (_, index) => minFrequency * Math.exp(logSpan * index / 256));
   for (const band of bands) {
     const centre = band.frequency_hz;
@@ -65,10 +66,10 @@ function sampleResponse(bands, selected, mode) {
   points[256] = maxFrequency;
   return points.filter((frequency) => frequency >= minFrequency && frequency <= maxFrequency)
     .sort((first, second) => first - second)
-    .map((frequency) => [frequency, ...eqResponse(bands, frequency, selected, mode)]);
+    .map((frequency) => [frequency, ...eqResponse(bands, frequency, selected, mode, previewBypass)]);
 }
 
-function drawResponse(canvas, rows, mode, fixedRange) {
+function drawResponse(canvas, rows, mode, fixedRange, phone) {
   const { clientWidth: width, clientHeight: height } = canvas;
   if (!width || !height || !rows.length) return;
   const resolution = Math.min(window.devicePixelRatio || 1, 3);
@@ -124,7 +125,7 @@ function drawResponse(canvas, rows, mode, fixedRange) {
   context.clip();
   for (const [column, swatch, dash] of [[1, "--accent", []], [2, "--amber", [5, 4]]]) {
     context.beginPath();
-    context.lineWidth = column === 1 ? 2.15 : 1.5;
+    context.lineWidth = column === 1 ? (phone ? 3 : 2.15) : (phone ? 2 : 1.5);
     context.setLineDash(dash);
     context.strokeStyle = color(swatch);
     rows.forEach((row, index) => {
@@ -132,12 +133,22 @@ function drawResponse(canvas, rows, mode, fixedRange) {
       else context.lineTo(x(row[0]), y(row[column]));
     });
     context.stroke();
+    if (phone && !phase && column === 1) {
+      context.lineTo(right, y(0));
+      context.lineTo(left, y(0));
+      context.closePath();
+      context.save();
+      context.globalAlpha = .16;
+      context.fillStyle = color("--accent");
+      context.fill();
+      context.restore();
+    }
   }
   context.restore();
   return { x, y, low, high, plotWidth: right - left, plotHeight: bottom - top };
 }
 
-export function createEqCurve(parent, { count, selectBand, editable, valuesForBand, dragBand }) {
+export function createEqCurve(parent, { count, selectBand, editable, valuesForBand, dragBand, phoneLayout }) {
   const figure = element("figure", "eq-curve");
   const caption = element("figcaption");
   const plot = element("div", "eq-plot");
@@ -147,7 +158,8 @@ export function createEqCurve(parent, { count, selectBand, editable, valuesForBa
   figure.append(caption, plot);
   const legend = element("div", "eq-curve-legend");
   const selectedLabel = element("span");
-  legend.append(element("span", "", t("All active bands")), selectedLabel);
+  const totalLabel = element("span");
+  legend.append(totalLabel, selectedLabel);
   figure.append(legend);
   parent.append(figure);
   let rows = [];
@@ -197,7 +209,7 @@ export function createEqCurve(parent, { count, selectBand, editable, valuesForBa
   });
 
   function render() {
-    scale = drawResponse(canvas, rows, mode, drag?.scale);
+    scale = drawResponse(canvas, rows, mode, drag?.scale, phoneLayout.matches);
     if (!scale || mode === "phase") return;
     for (const [index, band] of bands.entries()) {
       const handle = handles[index];
@@ -211,15 +223,19 @@ export function createEqCurve(parent, { count, selectBand, editable, valuesForBa
 
   function updatePlot() {
     if (figure.hidden || !bands.length) return;
-    rows = sampleResponse(bands, selected, mode);
+    const phone = phoneLayout.matches;
+    rows = sampleResponse(bands, selected, mode, phone);
     caption.textContent = mode === "phase" ? t("Estimated PEQ phase") : t("Estimated PEQ magnitude");
-    selectedLabel.textContent = `Band ${selected + 1}${bands[selected].bypass ? t(" · Bypassed") : ""}`;
+    totalLabel.textContent = phone && bands.every(band => band.bypass) ? t("All bands bypassed") : t("All active bands");
+    selectedLabel.textContent = phone && bands[selected].bypass ? t("Band {0} · Bypass preview", selected + 1)
+      : `Band ${selected + 1}${bands[selected].bypass ? t(" · Bypassed") : ""}`;
     canvas.setAttribute("aria-label", t("{0} from 20 Hz to 20 kHz for all active bands and {1}", caption.textContent, selectedLabel.textContent));
     render();
   }
 
   const observer = new ResizeObserver(render);
   observer.observe(canvas);
+  phoneLayout.addEventListener("change", updatePlot);
   return {
     show(view) {
       if (drag) {
@@ -239,6 +255,9 @@ export function createEqCurve(parent, { count, selectBand, editable, valuesForBa
       for (const handle of handles) handle.disabled = pending;
       updatePlot();
     },
-    disconnect() { observer.disconnect(); },
+    disconnect() {
+      observer.disconnect();
+      phoneLayout.removeEventListener("change", updatePlot);
+    },
   };
 }

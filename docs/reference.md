@@ -64,6 +64,8 @@ clips. The marker stays until a newer clip, a firmware change, or a page reload.
   Drag a numbered point on the plot to adjust that band. Turning the phone or
   changing pages keeps its selection and drafts. Larger landscape screens show
   the plot and controls side by side.
+  On a landscape phone the green curve includes all enabled bands. The dashed
+  curve previews the selected filter even while it is bypassed.
   Drag a numbered point to set frequency and, for peak or shelf filters, gain.
   Use the fields for precise settings, Q, filter type, and bypass. The browser
   previews the response from 20 Hz to 20 kHz as you edit. **Magnitude** shows

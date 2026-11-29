@@ -195,6 +195,8 @@ export const settingsMessages = {
   "Read configuration": "Konfiguration lesen",
   "Unknown EQ filter type": "Unbekannter EQ-Filtertyp",
   "All active bands": "Alle aktiven Bänder",
+  "All bands bypassed": "Alle Bänder im Bypass",
+  "Band {0} · Bypass preview": "Band {0} · Vorschau (Bypass)",
   "Select band {0} on graph": "Band {0} im Diagramm auswählen",
   "Estimated PEQ magnitude": "Berechneter PEQ-Pegelverlauf",
   "Estimated PEQ phase": "Berechneter PEQ-Phasenverlauf",

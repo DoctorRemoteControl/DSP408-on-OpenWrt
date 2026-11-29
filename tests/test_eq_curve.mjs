@@ -28,6 +28,17 @@ test("models cutoffs and shelf midpoints at the band frequencies", () => {
   assert.ok(eqResponse([band("high-shelf")], 20000, 0)[0] > 5.9);
 });
 
+test("the bypassed band's preview shows its filter shape without changing the total EQ", () => {
+  const bands = [band("peak", { gain_db: -3 }), band("peak", { gain_db: 9, bypass: true })];
+  const [total, preview] = eqResponse(bands, 1000, 1, "magnitude", true);
+  db(total, -3);
+  db(preview, 9);
+  assert(eqResponse(bands, 200, 1, "magnitude", true)[1] < 1);
+  const [totalPhase, bandPhase] = eqResponse([band("allpass1", { bypass: true })], 1000, 0, "phase", true);
+  db(totalPhase, 0);
+  db(bandPhase, -90);
+});
+
 test("models phase in degrees at filter cutoffs", () => {
   for (const [type, phase] of [
     ["lp6", -45], ["hp6", 45], ["lp12", -90], ["hp12", 90],

@@ -191,7 +191,7 @@ export function openEqEditor(device, { channel, count, specs, readBands, onStatu
   let needsRead = false;
   const editable = () => dialog.open && isCurrent() && !saving && !needsRead && canEdit();
   const curve = createEqCurve(plot, {
-    count, selectBand, editable, valuesForBand,
+    count, selectBand, editable, valuesForBand, phoneLayout: pages.landscape,
     dragBand(frequency, gain) {
       controls[0].field.value = frequency;
       if (gain !== undefined) controls[2].field.value = gain;

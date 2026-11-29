@@ -26,7 +26,7 @@ async function openEditor(browser, options) {
         const leds = createLevelLeds(document.querySelector("#level-leds"), ["InA","InB","InC","InD"], ids);
         leds.rememberClips(new Map([["Out6", {clip: true}]]), new Date());
         const bands = Array.from({length: 9}, (_, index) => ({ frequency_hz: 40 * 2 ** index,
-          q: 1, gain_db: 0, type: "peak", bypass: false }));
+          q: 1, gain_db: index === 2 ? 9 : index === 5 ? -6 : 0, type: "peak", bypass: index === 2 }));
         document.querySelector("#open").onclick = () => openEqEditor(
           {channels: new Map(), queueTask: task => task()}, {
             channel: "Out1", count: bands.length, specs: filterFields, readBands: () => ({bands}),
@@ -68,6 +68,19 @@ test("landscape phone gives both PEQ pages the screen and preserves band drafts 
   await dialog.locator(".eq-phone-mode").selectOption("bands");
   assert.equal(await dialog.locator(".eq-band-table tbody tr").count(), points);
   await dialog.locator(".eq-band-table tbody button").nth(2).click();
+  await dialog.locator(".eq-phone-mode").selectOption("magnitude");
+  assert.match(await dialog.locator(".eq-curve-legend").innerText(), /Band 3 · Bypass preview/);
+  const heights = await graph.evaluate(canvas => {
+    const pixels = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height).data;
+    const green = [], amber = [];
+    for (let i = 0; i < pixels.length; i += 4) {
+      const y = Math.floor(i / 4 / canvas.width);
+      if (pixels[i] === 163 && pixels[i + 1] === 255 && pixels[i + 2] === 98) green.push(y);
+      if (pixels[i] === 255 && pixels[i + 1] === 210 && pixels[i + 2] === 142) amber.push(y);
+    }
+    return [green, amber].map(rows => Math.max(...rows) - Math.min(...rows));
+  });
+  assert(heights.every(height => height > 10), "Both the active cut and bypassed boost draw non-flat traces");
   await bandButton.click();
   assert.equal(await graph.isVisible(), false);
   assert.equal(await dialog.locator(".eq-band-list button").nth(2).getAttribute("aria-pressed"), "true");
