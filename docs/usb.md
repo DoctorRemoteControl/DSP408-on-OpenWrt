@@ -104,6 +104,28 @@ continuous meter views, then wait for their sessions to finish before
 running the command. The device lock is advisory and coordinates instances
 of this program. The USB HTTP API provides read access.
 
+## Edit Mini link groups over USB
+
+The direct CLI supports checked group changes for `4x4MINI V010` and
+`4x4MINIPRO V010`. The selected channels must be independent and in the
+same bank when creating a new group. The lowest-numbered channel leads.
+The Mini copies processing settings to its followers. Channel names and
+routing stay local. Dissolving a group keeps each member's stored settings.
+
+```sh
+./build/usb/dsp408-info --link-edit-capabilities --usb-device /dev/hidraw6
+./build/usb/dsp408-info --link-edit-preview create Out1+Out4 --usb-device /dev/hidraw6
+./build/usb/dsp408-info --link-edit-apply "<plan from preview>" --confirm --usb-device /dev/hidraw6
+```
+
+To dissolve, preview `dissolve Out4` using one member of the group. Save the
+plan if the connection drops and apply it again after reconnecting. The
+device node, Linux USB physical interface path, serial if available,
+firmware, active preset and read configuration bind the plan. Use the
+same Mini, USB port and device node to resume. On an interface without a
+serial, a replacement device with identical settings on the same port
+cannot be distinguished. The Mini's USB CGI and Live Meters provide reads.
+
 ## Serve the USB read API
 
 Use the USB binary as a CGI with the local HID path and a lock file. The

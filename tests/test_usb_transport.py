@@ -14,8 +14,8 @@ import unittest
 
 from api_contract import validate_response
 from test_info import (
-    ACTIVE_SLOT_REQUEST, BLOCKS, METER_REQUEST, METER_RESPONSE, PRESET_FLAGS_REQUEST, REQUESTS, RESPONSES,
-    SESSION_CONFIRM_REQUEST, preset_write_request,
+    ACK, ACTIVE_SLOT_REQUEST, BLOCKS, METER_REQUEST, METER_RESPONSE, PRESET_FLAGS_REQUEST, REQUESTS, RESPONSES,
+    active_slot_response, SESSION_CONFIRM_REQUEST, preset_write_request,
     RUNNER as TCP_RUNNER, STATUS_BLOCK_INDICES,
     V0104_BLOCKS, V0104_CROSSOVER_INDICES, V0104_METER_RESPONSE, V0104_RESPONSES, block_request,
     compact_crossover_data, compact_crossover_frames, compact_v0104_handshake,
@@ -122,6 +122,69 @@ class UsbTransportTests(unittest.TestCase):
         self.assertEqual(status, 0, err)
         blocks = json.loads(out)["blocks"]
         self.assertEqual(tuple(bytes.fromhex(block["raw_hex"]) for block in blocks), V0104_BLOCKS)
+
+    def test_checked_mini_link_plans_are_bound_to_hid_interface_and_use_leader_first(self):
+        def configure():
+            config = bytearray(480)
+            for channel in range(4):
+                pack_into("<H", config, 38 + 24 * channel, 1 << channel)
+                pack_into("<H", config, 184 + 74 * channel, 1 << channel)
+            return config
+
+        def snapshot(config):
+            slot = (ACTIVE_SLOT_REQUEST, [active_slot_response(3)])
+            return [slot, *mini_status_reads(config, range(10)), slot]
+
+        def write_row(selector, mask, ack=ACK):
+            body = bytes((3, 0x3B, selector, mask))
+            return (with_checksum(b"\x10\x02\x00\x01" + body + b"\x10\x03"), [ack])
+
+        def read_masks(config):
+            return mini_status_reads(config, (0, 1, 1, 2, 3, 5, 6, 8))
+
+        for firmware in ("4x4MINI V010", "4x4MINIPRO V010"):
+            with self.subTest(firmware=firmware):
+                init = handshake(mini_handshake(firmware))
+                config = configure()
+                code, out, err = self.run_usb(("--link-edit-preview", "create", "Out4+Out1"),
+                                              init + snapshot(config))
+                self.assertEqual(code, 0, err)
+                plan = json.loads(out)
+                self.assertEqual(plan["members"], ["Out1", "Out4"])
+                apply = ("--link-edit-apply", plan["plan"], "--confirm")
+                code, _, err = self.run_usb(apply, init + snapshot(config),
+                                            env_extra={"DSP408_TEST_HIDRAW_PHYS": "usb-other/input0"})
+                self.assertEqual(code, 16, err)
+                self.assertEqual(self.run_usb(("--link-edit-apply", plan["plan"], "yes"))[0], 2)
+
+                slot = (ACTIVE_SLOT_REQUEST, [active_slot_response(3)])
+                first = bytearray(config)
+                pack_into("<H", first, 184, 9)
+                after = bytearray(first)
+                pack_into("<H", after, 184 + 74 * 3, 0)
+                invalid_ack = with_checksum(bytes.fromhex("10 02 01 00 02 01 FF 10 03"))
+                code, _, err = self.run_usb(apply, init + snapshot(config) + [slot, write_row(4, 9, invalid_ack)])
+                self.assertEqual(code, 18, err)
+                renamed = bytearray(first)
+                renamed[334] = ord("N")
+                code, _, err = self.run_usb(apply, init + snapshot(renamed))
+                self.assertEqual(code, 16, err)
+
+                # The DSP has accepted the leader row and copied its configuration despite the invalid ACK.
+                # Resume from that exact prefix and accept a changed follower gain as part of the native copy.
+                pack_into("<H", first, 400, 225)
+                pack_into("<H", after, 400, 225)
+                code, out, err = self.run_usb(apply, init + snapshot(first) + [slot, write_row(7, 0)] +
+                                              read_masks(after) + [
+                                                  slot, (SESSION_CONFIRM_REQUEST, [ACK])
+                                              ] + snapshot(after))
+                self.assertEqual(code, 0, err)
+                self.assertTrue(json.loads(out)["ok"])
+                self.cgi("/v1/link-edit-apply", expected=403, body=f"value={plan['plan']}&arg1=1")
+
+        for identity in (V0104_RESPONSES, mini_handshake("4x4MINI V010 ")):
+            code, _, err = self.run_usb(("--link-edit-preview", "create", "InA+InD"), handshake(identity))
+            self.assertEqual(code, 15, err)
 
     def test_link_groups_over_usb_cli_and_cgi(self):
         for firmware in ("DSP408 V0104", "DSP408 V0104P", *FIR408_LINK_HANDSHAKES):

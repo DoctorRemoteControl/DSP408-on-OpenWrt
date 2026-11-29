@@ -8,7 +8,7 @@ build cover the additional profiles in the firmware table.
 | Interface | What you can do |
 | --- | --- |
 | Web console | View levels, CLIP and LIMIT. Edit channel settings, routing, EQ, crossovers, dynamics and presets on supported firmware. |
-| SSH | Use `dspctl` to read the synchronized settings and make confirmed changes on the configured FIR408. |
+| SSH | Use `dspctl` for synchronized FIR408 settings or checked channel link edits on a supported LAN DSP. |
 | HTTP API | Integrate the console's read and write operations using the [OpenAPI specification](web/openapi.json). |
 
 ## Get started
@@ -30,14 +30,15 @@ and these addresses are covered in the [installation guide](docs/installation.md
 | Device and firmware | Ethernet | USB HID |
 | --- | --- | --- |
 | FIR408 V0113P | Persistent configuration sync, live levels, link group reads and verified writes on the supported channels. External FIR files can be backed up and imported on `InA`, `InB` and `Out8`. | Read-only configuration and meter access, including link groups. |
-| FIR408 V0115P | Read-only meter access with editor-scale levels and CLIP, and link group reads. Verified with firmware emulation and simulated replies. | Read-only meters and link groups. |
-| DSP408 V0104 | Channel settings, routing, crossovers, link group reads, presets, configuration dumps and meters. Checked crossover and test-tone writes. | Read-only channel settings, routing, crossovers, link groups, configuration dumps, meters and stored test tone. |
-| DSP204 and DSP206 V0104 | Identification, meters, raw dumps, channel status, routing, crossovers, link group reads, parametric EQ and dynamics. Checked routing and crosspoint gain writes. Gain, mute, delay, crossover, EQ band and dynamics writes require independent channels. | Identification, meters, raw dumps, crossovers and link groups. |
-| DSP204 and DSP206 V0104P | Identification, meters, raw dumps, channel status, routing, crossovers, link group reads, parametric EQ and dynamics. Checked routing and crosspoint gain writes. Gain, mute, delay, crossover, EQ band and dynamics writes require independent channels. | Identification, meters, crossovers and link groups. |
-| DSP408 V0104P | Identification, native editor levels, CLIP, panel LIMIT, crossovers, link group reads, input gates, output compressors, output limiters and stored test tone. | The same read-only operations. |
-| `4x4MINI V010` and `4x4MINIPRO V010` | — | Identification, meters, raw dumps, channel names and link groups, four-by-four routing, gain, polarity, mute, output delay, output crossovers, seven EQ bands per output, input gates, output compressors, stored test tone, preset reads and [direct CLI preset recall](docs/usb.md#recall-a-mini-preset-from-the-shell). |
+| FIR408 V0115P | Editor-scale levels and CLIP, link group reads and checked group edits. Verified with firmware emulation and simulated replies. | Read-only meters and link groups. |
+| DSP408 V0104 | Channel settings, routing, crossovers, link group reads, presets, configuration dumps and meters. Checked channel link, crossover and test-tone writes. | Read-only channel settings, routing, crossovers, link groups, configuration dumps, meters and stored test tone. |
+| DSP204 and DSP206 V0104 | Identification, meters, raw dumps, channel status, routing, crossovers, link group reads, parametric EQ and dynamics. Checked link, routing and crosspoint gain writes. Gain, mute, delay, crossover, EQ band and dynamics writes require independent channels. | Identification, meters, raw dumps, crossovers and link groups. |
+| DSP204 and DSP206 V0104P | Identification, meters, raw dumps, channel status, routing, crossovers, link group reads, parametric EQ and dynamics. Checked link, routing and crosspoint gain writes. Gain, mute, delay, crossover, EQ band and dynamics writes require independent channels. | Identification, meters, crossovers and link groups. |
+| DSP408 V0104P | Identification, native editor levels, CLIP, panel LIMIT, crossovers, link group reads, input gates, output compressors, output limiters and stored test tone. Checked channel link edits. | Read-only access to the same settings. |
+| `4x4MINI V010` and `4x4MINIPRO V010` | — | Identification, meters, raw dumps, channel names and link groups, four-by-four routing, gain, polarity, mute, output delay, output crossovers, seven EQ bands per output, input gates, output compressors, stored test tone, preset reads, [direct CLI preset recall](docs/usb.md#recall-a-mini-preset-from-the-shell) and [checked channel link edits](docs/usb.md#edit-mini-link-groups-over-usb). |
 
-The persistent C50 console and `dspctl` are designed for FIR408 V0113P.
+The persistent C50 settings cache uses FIR408 V0113P. For the other LAN
+profiles in the table, use the [checked link editor](docs/reference.md#create-or-dissolve-a-channel-link-group).
 Use the [operation reference](docs/reference.md) and the `capabilities`
 API operation for channel and firmware requirements. For meter data on
 the three classic models, see [V0104 and V0104P metering](docs/classic-v0104-meters.md).

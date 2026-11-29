@@ -143,7 +143,7 @@ int connect_usb_session(struct session *session, const char *device, bool exclus
         perror(device);
         return 1;
     }
-    // Let readers coexist, and reserve the device for the entire recall transaction.
+    // Let readers coexist and reserve the device for an entire checked edit.
     if (flock(fd, (exclusive ? LOCK_EX : LOCK_SH) | LOCK_NB) < 0) {
         fprintf(stderr, "%s: could not lock USB device (%s).\n", device, strerror(errno));
         close(fd);
@@ -173,13 +173,39 @@ int connect_usb_session(struct session *session, const char *device, bool exclus
         return 1;
     }
 
-    *session = (struct session){ .fd = fd, .usb = true };
+    *session = (struct session){ .fd = fd, .usb = true, .usb_device = device };
     if (reset_deadline(session) != 0) {
         close(fd);
         session->fd = -1;
         return 1;
     }
     return 0;
+}
+
+bool identify_mini_link_endpoint(struct session *session, const char *firmware, char identity[SHA256_HEX_SIZE + 1])
+{
+    if (!session->usb || !mini_firmware_for(firmware) || flock(session->fd, LOCK_EX | LOCK_NB) != 0)
+        return false;
+
+    char physical[128] = {0}, serial[128] = {0};
+    int physical_length = ioctl(session->fd, HIDIOCGRAWPHYS(sizeof(physical) - 1), physical);
+    if (physical_length <= 0 || (size_t)physical_length >= sizeof(physical) - 1 || !*physical)
+        return false;
+#ifdef HIDIOCGRAWUNIQ
+    if (ioctl(session->fd, HIDIOCGRAWUNIQ(sizeof(serial) - 1), serial) < 0)
+        memset(serial, 0, sizeof(serial));
+#endif
+    // Include both interface path and hardware serial when supplied by Linux.
+    uint8_t fingerprint[sizeof(physical) + sizeof(serial) + 32] = {0};
+    size_t node_length = strlen(session->usb_device);
+    if (node_length >= 32)
+        return false;
+    memcpy(fingerprint, physical, sizeof(physical));
+    memcpy(fingerprint + sizeof(physical), serial, sizeof(serial));
+    memcpy(fingerprint + sizeof(physical) + sizeof(serial), session->usb_device, node_length);
+    sha256_hex(fingerprint, sizeof(fingerprint), identity);
+    session->mini_link_session = true;
+    return true;
 }
 #endif
 
@@ -332,9 +358,19 @@ static bool usb_request_allowed(const struct session *session, const uint8_t *bo
                          (body[0] == PRESET_DIRECTORY && body[1] < MINI_PRESET_COUNT) ||
                          (session->usb_mini_recall && body[0] == RECALL_PRESET_CMD && body[1] <= MINI_PRESET_COUNT));
 }
+
+static bool usb_mini_link_request(const uint8_t *body, uint8_t size)
+{
+    if (size == 1)
+        return body[0] == SESSION_CONFIRM;
+    if (size != 3 || body[0] != WRITE_LINK_ROW || body[1] >= OUT_1 + MINI_OUTPUT_COUNT || body[2] > 0x0f)
+        return false;
+    unsigned self = 1u << (body[1] % MINI_OUTPUT_COUNT);
+    return body[2] == 0 || ((body[2] & self) != 0 && (body[2] & (self - 1)) == 0);
+}
 #endif
 
-static int send_request(struct session *session, const uint8_t *body, uint8_t size, int64_t deadline)
+static int send_request(struct session *session, const uint8_t *body, uint8_t size, int64_t deadline, bool mini_link_edit)
 {
     uint8_t request[MAX_FRAME_SIZE] = { DLE, STX, 0x00, 0x01, size };
     size_t trailer = HEADER_SIZE + size;
@@ -344,7 +380,9 @@ static int send_request(struct session *session, const uint8_t *body, uint8_t si
     request[trailer + 2] = checksum(request, trailer + 2);
 #ifdef DSP408_ENABLE_USB
     if (session->usb) {
-        if (!usb_request_allowed(session, body, size)) {
+        bool allowed = mini_link_edit ? session->mini_link_session && usb_mini_link_request(body, size) :
+                                       usb_request_allowed(session, body, size);
+        if (!allowed) {
             errno = ENOTSUP;
             return -1;
         }
@@ -358,6 +396,10 @@ static int send_request(struct session *session, const uint8_t *body, uint8_t si
         return -1;
     }
 #endif
+    if (mini_link_edit) {
+        errno = ENOTSUP;
+        return -1;
+    }
     size_t sent = 0;
     return transfer(session->fd, request, trailer + TRAILER_SIZE, &sent, true, deadline);
 }
@@ -367,7 +409,7 @@ void send_dsp_session_end(struct session *session)
     enum { SESSION_END = 0x11, CLOSE_WAIT_MS = 300 };
     const uint8_t command = SESSION_END;
     int64_t now = monotonic_ms();
-    if (now < 0 || send_request(session, &command, 1, now + CLOSE_WAIT_MS) < 0)
+    if (now < 0 || send_request(session, &command, 1, now + CLOSE_WAIT_MS, false) < 0)
         return;
 
     // The FIR408 can close the socket without a protocol acknowledgment.
@@ -410,9 +452,10 @@ static const char *await_reply(struct session *session, const uint8_t *body, uin
     }
 }
 
-const char *exchange(struct session *session, const uint8_t *body, uint8_t size, uint8_t expected)
+static const char *exchange_request(struct session *session, const uint8_t *body, uint8_t size, uint8_t expected,
+                                    bool mini_link_edit)
 {
-    if (send_request(session, body, size, session->deadline) < 0) {
+    if (send_request(session, body, size, session->deadline, mini_link_edit) < 0) {
         int error = errno;
         const char *message = strerror(error);
         // Retrying after a partially transmitted frame would corrupt the stream.
@@ -421,6 +464,18 @@ const char *exchange(struct session *session, const uint8_t *body, uint8_t size,
     }
     return await_reply(session, body, size, expected);
 }
+
+const char *exchange(struct session *session, const uint8_t *body, uint8_t size, uint8_t expected)
+{
+    return exchange_request(session, body, size, expected, false);
+}
+
+#ifdef DSP408_ENABLE_USB
+const char *exchange_mini_link_edit(struct session *session, const uint8_t *body, uint8_t size)
+{
+    return exchange_request(session, body, size, WRITE_ACK, true);
+}
+#endif
 
 const char *confirm_dsp_session(struct session *session, bool already_sent)
 {

@@ -94,6 +94,15 @@ static int print_capabilities(void)
     return 0;
 }
 
+#ifdef DSP408_ENABLE_USB
+static bool exact_mini_identity(const uint8_t *reply, const char *name)
+{
+    const char *mini = mini_firmware_for(name);
+    return mini && reply[4] == 1 + strlen(mini) &&
+           memcmp(reply + HEADER_SIZE + 1, mini, strlen(mini)) == 0;
+}
+#endif
+
 static int run(struct session *session, const struct dsp_loan *loan, enum mode mode, bool json,
                unsigned channel, unsigned input, unsigned target, unsigned compact_matrix_gain,
                const struct dynamics *limiter, const struct gate *gate, const struct input_compressor *compressor,
@@ -103,9 +112,10 @@ static int run(struct session *session, const struct dsp_loan *loan, enum mode m
 {
     uint8_t handshake_frames[HANDSHAKE_FRAME_COUNT][MAX_FRAME_SIZE];
     char name[UINT8_MAX] = { 0 };
+    bool link_edit = mode == LINK_EDIT_CAPABILITIES || mode == LINK_EDIT_PREVIEW || mode == LINK_EDIT_APPLY;
     bool capture_handshake = mode == DUMP;
 #ifdef DSP408_ENABLE_USB
-    capture_handshake |= session->usb && mode == RECALL_PRESET;
+    capture_handshake |= session->usb && (mode == RECALL_PRESET || link_edit);
 #endif
     if (loan || session->cached_config) {
         strcpy(name, supported_firmware);
@@ -133,8 +143,15 @@ static int run(struct session *session, const struct dsp_loan *loan, enum mode m
     bool compact_lan = compact && direct_lan;
     bool v0104_crossover_write = mode == SET_CROSSOVER && direct_lan && !loan && !session->cached_config &&
                                   strcmp(name, dsp408_v0104_firmware) == 0;
-    if (mode == LINK_EDIT_CAPABILITIES || mode == LINK_EDIT_PREVIEW || mode == LINK_EDIT_APPLY)
-        return direct_lan ? run_channel_link_edit(session, name, mode, link_value, link_selection) : LINK_EDIT_UNSUPPORTED;
+    if (link_edit) {
+#ifdef DSP408_ENABLE_USB
+        if (session->usb && !exact_mini_identity(handshake_frames[HANDSHAKE_DEVICE_FRAME], name)) {
+            fputs("USB link edits require 4x4MINI V010 or 4x4MINIPRO V010.\n", stderr);
+            return LINK_EDIT_UNSUPPORTED;
+        }
+#endif
+        return run_channel_link_edit(session, name, mode, link_value, link_selection);
+    }
     if (mode == LINKS)
         return read_channel_links(session, name);
     if (mode == TEST_TONE || mode == SET_TEST_TONE_SOURCE || mode == SET_TEST_TONE_SINE) {
@@ -167,9 +184,7 @@ static int run(struct session *session, const struct dsp_loan *loan, enum mode m
 #ifdef DSP408_ENABLE_USB
     const char *mini = session->usb ? mini_firmware_for(name) : NULL;
     if (session->usb && mode == RECALL_PRESET) {
-        const uint8_t *identity = handshake_frames[HANDSHAKE_DEVICE_FRAME];
-        if (!mini || identity[4] != 1 + strlen(mini) ||
-            memcmp(identity + HEADER_SIZE + 1, mini, strlen(mini)) != 0) {
+        if (!exact_mini_identity(handshake_frames[HANDSHAKE_DEVICE_FRAME], name)) {
             fputs("USB preset recall requires 4x4MINI V010 or 4x4MINIPRO V010.\n", stderr);
             return 1;
         }
@@ -809,6 +824,10 @@ int run_dsp_command(int argc, char **argv, const struct dsp_loan *loan, struct d
                         "--limiters | --limiters-json | --test-tone | --test-tone-json | "
                         "--presets | --presets-json | --active-preset-slot | --mini-links | --mini-links-json] "
                         "--usb-device /dev/hidrawN\n", argv[0]);
+        fprintf(output, "     %s --link-edit-capabilities --usb-device /dev/hidrawN\n"
+                        "     %s --link-edit-preview <create|dissolve> <Channels> --usb-device /dev/hidrawN\n"
+                        "     %s --link-edit-apply <Plan> --confirm --usb-device /dev/hidrawN\n",
+                argv[0], argv[0], argv[0]);
         fprintf(output, "     %s (--peq | --peq-json) <Out1..Out4> --usb-device /dev/hidrawN\n", argv[0]);
         fprintf(output, "     %s (--preset-name | --preset-name-json) <active|U01..U30> --usb-device /dev/hidrawN\n", argv[0]);
         fprintf(output, "     %s --recall-preset <F00|U01..U30> --usb-device /dev/hidrawN (Mini/Mini Pro)\n"
@@ -836,7 +855,7 @@ int run_dsp_command(int argc, char **argv, const struct dsp_loan *loan, struct d
         switch (mode) {
         case IDENTIFY: case DUMP: case METERS: case METERS_JSON: case CLIP:
         case CHANNELS: case NAMES: case STATUS: case CHANNEL_STATUS: case MATRIX: case CROSSOVERS:
-        case LINKS: case MINI_LINKS:
+        case LINKS: case MINI_LINKS: case LINK_EDIT_CAPABILITIES: case LINK_EDIT_PREVIEW: case LINK_EDIT_APPLY:
         case GATES: case LIMITERS: case OUTPUT_COMPRESSORS: case TEST_TONE: case PEQ:
         case PRESETS: case PRESET_NAME: case ACTIVE_PRESET_SLOT: case RECALL_PRESET:
             usb_device = argv[address_arg + 1];
@@ -982,7 +1001,8 @@ int run_dsp_command(int argc, char **argv, const struct dsp_loan *loan, struct d
     struct session session = { .fd = -1, .loan = loan, .capture = capture, .cached_config = cached_config };
 #ifdef DSP408_ENABLE_USB
     if (usb_device != NULL) {
-        int status = connect_usb_session(&session, usb_device, mode == RECALL_PRESET);
+        bool link_edit = mode == LINK_EDIT_CAPABILITIES || mode == LINK_EDIT_PREVIEW || mode == LINK_EDIT_APPLY;
+        int status = connect_usb_session(&session, usb_device, link_edit || mode == RECALL_PRESET);
         if (status != 0)
             return status;
     } else

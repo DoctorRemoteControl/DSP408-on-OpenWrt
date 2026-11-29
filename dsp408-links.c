@@ -7,7 +7,7 @@
 #include <sys/socket.h>
 
 enum {
-    WRITE_LINK_ROW = 0x3b, LINK_EDIT_MS = 22000, FIR_LINK_TAP_LIMIT = 4096,
+    LINK_EDIT_MS = 22000, FIR_LINK_TAP_LIMIT = 4096,
     LINK_PLAN_LENGTH = 10 + 2 * CHANNEL_COUNT + 2 * SHA256_HEX_SIZE,
 };
 
@@ -18,7 +18,7 @@ const char link_edit_interrupted_error[] = "Link edit needs readback. Apply the 
 
 struct link_layout {
     const struct compact_dsp_profile *compact;
-    bool fir;
+    bool fir, mini;
     unsigned inputs, outputs, blocks, last_block, max_slot;
 };
 
@@ -56,6 +56,8 @@ static unsigned selector(const struct link_layout *layout, unsigned channel)
 
 static unsigned link_address(const struct link_layout *layout, unsigned channel)
 {
+    if (layout->mini)
+        return channel < OUT_1 ? 38 + MINI_INPUT_STRIDE * channel : 184 + MINI_OUTPUT_STRIDE * (channel - OUT_1);
     return layout->compact ? compact_link_address(channel) : channel_link_address(channel, !layout->fir);
 }
 
@@ -165,7 +167,9 @@ static bool read_snapshot(struct session *session, const struct link_layout *lay
         return false;
     for (unsigned block = 0; block < layout->blocks; block++) {
         const char *error;
-        if (layout->compact)
+        if (layout->mini)
+            error = query_mini_block(session, (uint8_t)block);
+        else if (layout->compact)
             error = query_compact_block(session, (uint8_t)block, layout->compact);
         else
             error = layout->fir ? query_block(session, (uint8_t)block) : query_v0104_block(session, (uint8_t)block);
@@ -184,20 +188,73 @@ static bool read_snapshot(struct session *session, const struct link_layout *lay
     return query_active_slot(session, &slot, layout->max_slot) && slot == snapshot->slot;
 }
 
+static const char *query_mini_masks(struct session *session, const struct link_layout *layout,
+                                    unsigned first, uint16_t *actual)
+{
+    for (unsigned channel = first; channel < first + MINI_OUTPUT_COUNT; channel++) {
+        uint8_t raw[2];
+        const char *error = query_mini_record(session, link_address(layout, channel), raw, sizeof(raw));
+        if (error)
+            return error;
+        actual[channel] = read_u16(raw);
+    }
+    return NULL;
+}
+
 static bool compare_live_masks(struct session *session, const struct link_layout *layout,
                                const uint16_t expected[CHANNEL_COUNT])
 {
     uint16_t actual[CHANNEL_COUNT] = {0};
     for (unsigned first = IN_A; first <= OUT_1; first += OUT_1) {
         unsigned count = bank_count(layout, first);
-        const char *error = layout->compact ? query_compact_links(session, layout->compact, first, count, actual + first) :
-                                             query_link_bank(session, !layout->fir, first, count, actual + first);
+        const char *error;
+        if (layout->mini)
+            error = query_mini_masks(session, layout, first, actual);
+        else if (layout->compact)
+            error = query_compact_links(session, layout->compact, first, count, actual + first);
+        else
+            error = query_link_bank(session, !layout->fir, first, count, actual + first);
         if (error) {
             fprintf(stderr, "Channel links: readback failed (%s).\n", error);
             return false;
         }
     }
     return memcmp(expected, actual, sizeof(actual)) == 0;
+}
+
+static void clear_copy_fields(const struct link_layout *layout, uint8_t *bytes, unsigned size, unsigned channel)
+{
+    unsigned at = link_address(layout, channel);
+    bool input = channel < OUT_1;
+    unsigned bit = bank_bit(channel);
+    if (layout->mini) {
+        // Names and routing stay local on Mini and Mini Pro.
+        unsigned length = input ? 14 : 62;
+        memset(bytes + at - length, 0, length);
+        unsigned mute = input ? 408 : 410;
+        write_u16(bytes + mute, read_u16(bytes + mute) & ~bit);
+        if (!input) {
+            memset(bytes + 412 + 2 * (channel - OUT_1), 0, 2);
+            write_u16(bytes + 428, read_u16(bytes + 428) & ~bit);
+        }
+        return;
+    }
+
+    unsigned length = input ? (layout->fir ? 128 : 130) : layout->fir ? 88 : 84;
+    memset(bytes + at - length, 0, length);
+    if (layout->fir)
+        memset(bytes + FIR_NAME_TABLE_OFFSET + FIR_FILE_NAME_SIZE * channel, 0, FIR_FILE_NAME_SIZE);
+    unsigned global = link_address(layout, OUT_1 + layout->outputs - 1) + 2;
+    unsigned mute = global + (input ? 0 : 2);
+    write_u16(bytes + mute, read_u16(bytes + mute) & ~bit);
+    unsigned bypass = global + 4 + 2 * selector(layout, channel);
+    memset(bytes + bypass, 0, 2);
+    if (!layout->fir) {
+        unsigned global_peq = size - (input ? 6 : 4);
+        write_u16(bytes + global_peq, read_u16(bytes + global_peq) & ~bit);
+        if (input)
+            write_u16(bytes + global_peq + 4, read_u16(bytes + global_peq + 4) & ~bit);
+    }
 }
 
 static void hash_snapshot(const struct link_layout *layout, const uint8_t *configuration,
@@ -218,26 +275,9 @@ static void hash_snapshot(const struct link_layout *layout, const uint8_t *confi
             unsigned channel = plan->members[row];
             unsigned at = link_address(layout, channel);
             memset(bytes + at, 0, 2);
-            if (plan->create && row > 0) {
-                // Ignore destination fields the native copy can replace. The leader and other channels stay bound.
-                unsigned length = channel < OUT_1 ? (layout->fir ? 128 : 138) :
-                                  layout->fir ? 88 : layout->compact ? 98 : 102;
-                memset(bytes + at - length, 0, length);
-                if (layout->fir)
-                    memset(bytes + FIR_NAME_TABLE_OFFSET + FIR_FILE_NAME_SIZE * channel, 0, FIR_FILE_NAME_SIZE);
-
-                unsigned global = link_address(layout, OUT_1 + layout->outputs - 1) + 2;
-                uint16_t mute = read_u16(bytes + global + (channel < OUT_1 ? 0 : 2));
-                write_u16(bytes + global + (channel < OUT_1 ? 0 : 2), mute & ~bank_bit(channel));
-                unsigned bypass = global + 4 + 2 * selector(layout, channel);
-                memset(bytes + bypass, 0, 2);
-                if (!layout->fir) {
-                    unsigned global_peq = (unsigned)size - (channel < OUT_1 ? 6 : 4);
-                    write_u16(bytes + global_peq, read_u16(bytes + global_peq) & ~bank_bit(channel));
-                    if (channel < OUT_1)
-                        write_u16(bytes + global_peq + 4, read_u16(bytes + global_peq + 4) & ~bank_bit(channel));
-                }
-            }
+            // The leader and every field outside the firmware's copy targets stay bound.
+            if (plan->create && row > 0)
+                clear_copy_fields(layout, bytes, (unsigned)size, channel);
         }
     }
     sha256_hex(data, (size_t)prefix + size, hash);
@@ -294,7 +334,7 @@ static void print_members(const struct link_plan *plan)
 }
 
 static int preview_edit(const struct link_layout *layout, const struct link_snapshot *snapshot,
-                        const char *endpoint, const char *firmware, struct link_plan *plan)
+                        const char *endpoint, const char *binding, const char *firmware, struct link_plan *plan)
 {
     plan->slot = snapshot->slot;
     memcpy(plan->before, snapshot->masks, sizeof(plan->before));
@@ -305,8 +345,8 @@ static int preview_edit(const struct link_layout *layout, const struct link_snap
     if (taps > FIR_LINK_TAP_LIMIT)
         return report(LINK_EDIT_TAP_LIMIT, link_edit_tap_error);
 
-    hash_snapshot(layout, snapshot->configuration, endpoint, firmware, plan, false, plan->before_hash);
-    hash_snapshot(layout, snapshot->configuration, endpoint, firmware, plan, true, plan->recovery_hash);
+    hash_snapshot(layout, snapshot->configuration, binding, firmware, plan, false, plan->before_hash);
+    hash_snapshot(layout, snapshot->configuration, binding, firmware, plan, true, plan->recovery_hash);
     printf("{\"firmware\":\"%s\",\"endpoint\":\"%s\",\"active_slot\":%u,\"operation\":\"%s\",\"members\":",
            firmware, endpoint, plan->slot, plan->create ? "create" : "dissolve");
     print_members(plan);
@@ -329,6 +369,25 @@ static bool compare_hash(const struct link_layout *layout, const struct link_sna
     return strcmp(hash, recovering ? plan->recovery_hash : plan->before_hash) == 0;
 }
 
+static const char *acknowledged_link_command(struct session *session, const struct link_layout *layout,
+                                             const uint8_t *body, uint8_t size)
+{
+    const char *error = discard_pending_responses(session);
+    if (!error) {
+#ifdef DSP408_ENABLE_USB
+        if (layout->mini)
+            error = exchange_mini_link_edit(session, body, size);
+        else
+#else
+        (void)layout;
+#endif
+            error = exchange(session, body, size, WRITE_ACK);
+    }
+    if (!error && session->response[4] != 1)
+        error = "unexpected ACK length";
+    return error;
+}
+
 static int apply_edit(struct session *session, const struct link_layout *layout, struct link_snapshot *snapshot,
                       const char *endpoint, const char *firmware, const struct link_plan *plan)
 {
@@ -346,12 +405,9 @@ static int apply_edit(struct session *session, const struct link_layout *layout,
         if (!query_active_slot(session, &slot, layout->max_slot) || slot != plan->slot)
             return report(LINK_EDIT_INTERRUPTED, link_edit_interrupted_error);
         const uint8_t body[] = {WRITE_LINK_ROW, (uint8_t)selector(layout, channel), plan->rows[row]};
-        const char *error = discard_pending_responses(session);
-        if (!error)
-            error = exchange(session, body, sizeof(body), WRITE_ACK);
-        if (error || session->response[4] != 1) {
-            fprintf(stderr, "Channel links: %s ACK failed (%s).\n",
-                    channels[channel], error ? error : "unexpected ACK length");
+        const char *error = acknowledged_link_command(session, layout, body, sizeof(body));
+        if (error) {
+            fprintf(stderr, "Channel links: %s ACK failed (%s).\n", channels[channel], error);
             return report(LINK_EDIT_INTERRUPTED, link_edit_interrupted_error);
         }
         expected[channel] = plan->rows[row];
@@ -360,8 +416,9 @@ static int apply_edit(struct session *session, const struct link_layout *layout,
     }
 
     unsigned slot;
+    const uint8_t finish = SESSION_CONFIRM;
     if (!query_active_slot(session, &slot, layout->max_slot) || slot != plan->slot ||
-        discard_pending_responses(session) || confirm_dsp_session(session, false) ||
+        acknowledged_link_command(session, layout, &finish, 1) ||
         !read_snapshot(session, layout, snapshot) || memcmp(snapshot->masks, expected, sizeof(expected)) ||
         !compare_hash(layout, snapshot, endpoint, firmware, plan, true))
         return report(LINK_EDIT_INTERRUPTED, link_edit_interrupted_error);
@@ -376,25 +433,47 @@ static int apply_edit(struct session *session, const struct link_layout *layout,
 int run_channel_link_edit(struct session *session, const char *firmware, enum mode mode,
                           const char *value, const char *selection)
 {
+    bool usb = false;
+#ifdef DSP408_ENABLE_USB
+    usb = session->usb;
+#endif
+    bool mini = usb && mini_firmware_for(firmware);
     const struct compact_dsp_profile *compact = compact_dsp_profile_for(firmware);
     bool fir = strcmp(firmware, fir408_v0115p_firmware) == 0;
     bool classic = strcmp(firmware, dsp408_v0104_firmware) == 0 || strcmp(firmware, dsp408_v0104p_firmware) == 0;
-    if ((!compact && !fir && !classic) || session->loan || session->cached_config)
+    if (usb && !mini)
+        return report(LINK_EDIT_UNSUPPORTED, "USB link edits require 4x4MINI V010 or 4x4MINIPRO V010.");
+    if ((!mini && !compact && !fir && !classic) || session->loan || session->cached_config)
         return report(LINK_EDIT_UNSUPPORTED, link_edit_firmware_error);
     struct link_layout layout = {
-        .compact = compact, .fir = fir, .inputs = compact ? COMPACT_INPUT_COUNT : OUT_1,
-        .outputs = compact ? compact->output_count : OUTPUT_COUNT,
-        .blocks = compact ? compact->block_count : fir ? FIR_BLOCK_COUNT : V0104_BLOCK_COUNT,
-        .last_block = compact ? compact->final_block_size : fir ? FIR_LAST_BLOCK_SIZE : V0104_LAST_BLOCK_SIZE,
-        .max_slot = fir ? PRESET_COUNT : V0104_PRESET_COUNT,
+        .compact = compact, .fir = fir, .mini = mini, .inputs = compact ? COMPACT_INPUT_COUNT : OUT_1,
+        .outputs = mini ? MINI_OUTPUT_COUNT : compact ? compact->output_count : OUTPUT_COUNT,
+        .blocks = mini ? MINI_BLOCK_COUNT : compact ? compact->block_count : fir ? FIR_BLOCK_COUNT : V0104_BLOCK_COUNT,
+        .last_block = mini ? MINI_LAST_BLOCK_SIZE : compact ? compact->final_block_size :
+                      fir ? FIR_LAST_BLOCK_SIZE : V0104_LAST_BLOCK_SIZE,
+        .max_slot = mini ? MINI_PRESET_COUNT : fir ? PRESET_COUNT : V0104_PRESET_COUNT,
     };
-    struct sockaddr_in peer;
-    socklen_t peer_size = sizeof(peer);
-    char ip[INET_ADDRSTRLEN], endpoint[INET_ADDRSTRLEN + 7];
-    if (getpeername(session->fd, (struct sockaddr *)&peer, &peer_size) != 0 || peer.sin_family != AF_INET ||
-        !inet_ntop(AF_INET, &peer.sin_addr, ip, sizeof(ip)))
-        return report(1, "Could not verify the DSP LAN endpoint.");
-    snprintf(endpoint, sizeof(endpoint), "%s:%u", ip, (unsigned)ntohs(peer.sin_port));
+
+    char endpoint[32];
+    const char *binding = endpoint;
+#ifdef DSP408_ENABLE_USB
+    char usb_identity[SHA256_HEX_SIZE + 1];
+    if (mini) {
+        if (!identify_mini_link_endpoint(session, firmware, usb_identity))
+            return report(1, "Could not exclusively identify the selected USB DSP interface.");
+        snprintf(endpoint, sizeof(endpoint), "%s", session->usb_device);
+        binding = usb_identity;
+    } else
+#endif
+    {
+        struct sockaddr_in peer;
+        socklen_t peer_size = sizeof(peer);
+        char ip[INET_ADDRSTRLEN];
+        if (getpeername(session->fd, (struct sockaddr *)&peer, &peer_size) != 0 || peer.sin_family != AF_INET ||
+            !inet_ntop(AF_INET, &peer.sin_addr, ip, sizeof(ip)))
+            return report(1, "Could not verify the DSP LAN endpoint.");
+        snprintf(endpoint, sizeof(endpoint), "%s:%u", ip, (unsigned)ntohs(peer.sin_port));
+    }
 
     struct link_plan plan = {0};
     if (mode == LINK_EDIT_PREVIEW) {
@@ -420,6 +499,6 @@ int run_channel_link_edit(struct session *session, const char *firmware, enum mo
         return 0;
     }
     if (mode == LINK_EDIT_PREVIEW)
-        return preview_edit(&layout, &snapshot, endpoint, firmware, &plan);
-    return apply_edit(session, &layout, &snapshot, endpoint, firmware, &plan);
+        return preview_edit(&layout, &snapshot, endpoint, binding, firmware, &plan);
+    return apply_edit(session, &layout, &snapshot, binding, firmware, &plan);
 }

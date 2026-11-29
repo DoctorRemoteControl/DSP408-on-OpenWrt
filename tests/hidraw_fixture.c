@@ -54,6 +54,15 @@ int __wrap_ioctl(int fd, unsigned long request, ...)
             memcpy(report->value, descriptor, sizeof(descriptor));
             if (getenv("DSP408_TEST_HIDRAW_BAD_DESCRIPTOR") != NULL)
                 report->value[15] = 0x20;
+        } else if (request == HIDIOCGRAWPHYS(127)) {
+            char *physical = va_arg(args, char *);
+            const char *name = getenv("DSP408_TEST_HIDRAW_PHYS");
+            if (name == NULL)
+                name = "usb-fixture/input0";
+            size_t length = strnlen(name, 126);
+            memcpy(physical, name, length);
+            physical[length] = '\0';
+            status = (int)length + 1;
         } else {
             status = -1;
         }

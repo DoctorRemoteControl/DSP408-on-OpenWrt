@@ -30,7 +30,7 @@ enum {
     WRITE_CROSSOVER_LP = 0x31, WRITE_CROSSOVER_HP = 0x32,
     WRITE_PEQ = 0x33, WRITE_GAIN = 0x34, WRITE_MUTE = 0x35, WRITE_PHASE = 0x36, WRITE_DELAY = 0x38,
     WRITE_TEST_TONE = 0x39,
-    WRITE_ROUTE = 0x3a, WRITE_NAME = 0x3d, WRITE_GATE = 0x3e, WRITE_LIMITER = 0x3f, WRITE_MATRIX_GAIN = 0x41,
+    WRITE_ROUTE = 0x3a, WRITE_LINK_ROW = 0x3b, WRITE_NAME = 0x3d, WRITE_GATE = 0x3e, WRITE_LIMITER = 0x3f, WRITE_MATRIX_GAIN = 0x41,
     WRITE_FIR_GENERATOR = 0x4b, WRITE_FIR_MODE = 0x4c,
     CHANNEL_NAME_SIZE = 8,
     WRITE_ACK = 0x01,
@@ -112,8 +112,8 @@ struct dsp_capture {
 struct session {
     int fd;
 #ifdef DSP408_ENABLE_USB
-    bool usb;
-    bool usb_mini_recall;
+    bool usb, usb_mini_recall, mini_link_session;
+    const char *usb_device;
 #endif
     int64_t deadline;
     uint8_t response[MAX_FRAME_SIZE];
@@ -205,6 +205,8 @@ int connect_session_with_timeout(struct session *session, const struct sockaddr_
 #ifdef DSP408_ENABLE_USB
 bool usb_device_path(const char *device);
 int connect_usb_session(struct session *session, const char *device, bool exclusive);
+bool identify_mini_link_endpoint(struct session *session, const char *firmware, char identity[SHA256_HEX_SIZE + 1]);
+const char *exchange_mini_link_edit(struct session *session, const uint8_t *body, uint8_t size);
 #endif
 int reset_deadline(struct session *session);
 int reset_deadline_with_timeout(struct session *session, unsigned timeout_ms);
