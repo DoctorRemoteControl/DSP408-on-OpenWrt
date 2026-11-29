@@ -17,9 +17,14 @@ async function openEditor(browser, options) {
     await route.fulfill({ contentType: "text/html", body: `
       <meta name="viewport" content="width=device-width,initial-scale=1,interactive-widget=resizes-content">
       <link rel="stylesheet" href="style.css"><button id="open">EQ</button>
+      <nav class="view-nav"><div class="level-leds" id="level-leds"></div></nav>
       <script type="module">
         import { openEqEditor } from "./settings-eq-editor.js";
         import { filterFields } from "./settings-channel.js";
+        import { createLevelLeds } from "./level-leds.js";
+        const ids = Array.from({length: 8}, (_, i) => "Out" + (i + 1));
+        const leds = createLevelLeds(document.querySelector("#level-leds"), ["InA","InB","InC","InD"], ids);
+        leds.rememberClips(new Map([["Out6", {clip: true}]]), new Date());
         const bands = Array.from({length: 9}, (_, index) => ({ frequency_hz: 40 * 2 ** index,
           q: 1, gain_db: 0, type: "peak", bypass: false }));
         document.querySelector("#open").onclick = () => openEqEditor(
@@ -47,6 +52,16 @@ test("landscape phone gives both PEQ pages the screen and preserves band drafts 
   const bounds = await graph.boundingBox();
   assert(bounds.width > viewport.width * .95);
   assert(bounds.height > viewport.height * .70);
+  for (const width of [568, 667, 844, 915]) {
+    await page.setViewportSize({width, height: 390});
+    const close = await dialog.locator('[data-icon="close"]').boundingBox();
+    const lamps = await dialog.locator(".led-bank").last().boundingBox();
+    const switcher = await dialog.locator(".eq-page-switch").boundingBox();
+    assert(close.x + close.width <= width, "Close stays in view at " + width);
+    assert(lamps.x >= 0 && (lamps.x + lamps.width <= switcher.x || lamps.y >= switcher.y + switcher.height),
+      "The LED banks and page switcher fit at " + width);
+  }
+  await page.setViewportSize(viewport);
   const points = await dialog.locator(".eq-point").count();
   await dialog.locator(".eq-phone-mode").selectOption("phase");
   assert.equal(await dialog.locator(".eq-point:visible").count(), 0);

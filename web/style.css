@@ -1316,6 +1316,43 @@ body:has(.workspace-dialog[open]) {
   grid-row: 1 / span 2;
 }
 
+.eq-editor[data-eq-page] {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.eq-editor[data-eq-page] > header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) repeat(3, auto);
+  gap: .1rem .3rem;
+  padding-block: max(.2rem, env(safe-area-inset-top)) .2rem;
+}
+
+.eq-editor[data-eq-page] > header > h2 {
+  grid-area: 1 / 1;
+  min-width: 0;
+  font-size: 1rem;
+}
+
+.eq-editor[data-eq-page] > header > .level-leds {
+  grid-area: 2 / 1;
+  justify-self: start;
+}
+
+.eq-editor[data-eq-page] > header > :is(.eq-page-switch, button) {
+  grid-row: 1 / span 2;
+}
+
+@media (max-width: 45rem) {
+  .eq-editor[data-eq-page] > header > .level-leds {
+    grid-column: 1 / -1;
+    justify-self: center;
+  }
+
+  .eq-editor[data-eq-page] > header > :is(.eq-page-switch, button) {
+    grid-row: 1;
+  }
+}
+
 .eq-title-phone, .eq-editor[data-eq-page] .eq-title-wide {
   display: none;
 }
