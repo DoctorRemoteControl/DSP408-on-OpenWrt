@@ -16,7 +16,7 @@ from test_info import (
     BLOCKS, METER_REQUEST, METER_RESPONSE, REQUESTS, RESPONSES, RUNNER as TCP_RUNNER, STATUS_BLOCK_INDICES,
     V0104_BLOCKS, V0104_CROSSOVER_INDICES, V0104_METER_RESPONSE, V0104_RESPONSES, block_request,
     compact_crossover_data, compact_crossover_frames, compact_v0104_handshake,
-    configuration_frame, v0104_crossover_blocks, with_checksum,
+    configuration_frame, v0104_crossover_blocks, v0104p_settings_exchanges, V0104P_SETTINGS_INDICES, with_checksum,
 )
 
 
@@ -222,6 +222,30 @@ class UsbTransportTests(unittest.TestCase):
         self.assertEqual(cli["outputs"][-1]["channel"], "Out6")
         self.assertEqual(self.cgi("/v1/crossovers-json", exchanges=exchanges), cli)
 
+    def test_v0104p_reads_verified_settings_over_usb_cli_and_cgi(self):
+        for operation in V0104P_SETTINGS_INDICES:
+            with self.subTest(operation=operation):
+                exchanges = [(request, [response]) for request, response in v0104p_settings_exchanges(operation)]
+                status, output, error = self.run_usb((f"--{operation}-json",), exchanges)
+                self.assertEqual(status, 0, error)
+                cli = json.loads(output)
+                self.assertEqual(cli["firmware"], "DSP408 V0104P")
+                self.assertEqual(self.cgi(f"/v1/{operation}-json", exchanges=exchanges), cli)
+                validate_response("get", f"{operation}-json", 200, cli)
+                for bank, count in (("inputs", 4), ("outputs", 8)):
+                    if bank in cli:
+                        self.assertEqual(len(cli[bank]), count)
+
+    def test_usb_dynamics_remain_unavailable_for_other_firmware(self):
+        for identity in ("DSP204 V0104P", "DSP408 V0104", "DSP408 V0104PX", "FIR408 V0113P"):
+            setup = handshake(compact_v0104_handshake(identity))
+            for operation in ("gates", "output-compressors", "limiters"):
+                with self.subTest(identity=identity, operation=operation):
+                    status, output, _ = self.run_usb((f"--{operation}-json",), setup)
+                    self.assertNotEqual(status, 0)
+                    self.assertEqual(output, "")
+        self.cgi("/v1/input-compressors-json", 404)
+
     def test_refuses_configuration_for_firmware_without_usb_evidence(self):
         init, identity, system = V0104_RESPONSES
         unknown_identity = with_checksum(identity[:-1].replace(b"V0104", b"V0103"))
@@ -278,6 +302,7 @@ class UsbTransportTests(unittest.TestCase):
         self.assertEqual(set(result["read"]), {
             "capabilities", "status", "channel-status", "channels", "matrix", "matrix-json",
             "dump", "meters", "clip", "live-meters", "crossovers", "crossovers-json",
+            "gates", "gates-json", "limiters", "limiters-json", "output-compressors", "output-compressors-json",
         })
         result = self.cgi("/v1/capabilities")
         self.assertFalse(result["preset_write"])

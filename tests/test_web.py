@@ -29,7 +29,7 @@ from test_info import (ACK, COMPACT_TONE_PROFILES, compact_tone_frame, compact_t
                        compact_matrix_data, compact_matrix_request, compact_peq_data, compact_peq_request,
                        compact_status_indices, compact_v0104_handshake,
                        preset_write_request, v0104_crossover_blocks, v0104_matrix_blocks, v0104_preset_catalog, v0104_preset_requests,
-                       v0104_status_blocks, with_checksum)
+                       v0104_status_blocks, v0104p_settings_exchanges, V0104P_SETTINGS_INDICES, with_checksum)
 from web_mock import make_server
 
 
@@ -1082,6 +1082,24 @@ esac
         self.assertEqual([row["channel"] for row in reply["inputs"] + reply["outputs"]], CHANNELS)
         self.assertEqual(reply["inputs"][0]["hp"], {"frequency_hz": 19.69, "mode": "bypass"})
         self.assertEqual(reply["outputs"][1]["hp"], {"frequency_hz": 1000.00, "mode": "lr24"})
+
+    def test_v0104p_http_settings_return_the_exact_profile_and_channel_banks(self):
+        groups = {"crossovers": ["inputs", "outputs"], "gates": ["inputs"],
+                  "output-compressors": ["outputs"], "limiters": ["outputs"]}
+        for operation, banks in groups.items():
+            with self.subTest(operation=operation):
+                exchange = v0104p_settings_exchanges(operation)
+                op_json = operation + "-json"
+                data = self.assert_api_response("get", op_json, self.request(exchange, path_info=f"/v1/{op_json}"), 200)
+                self.assertEqual(data["firmware"], "DSP408 V0104P")
+                self.assertNotIn("settings_version", data)
+                self.assertEqual([row["channel"] for bank in banks for row in data[bank]],
+                                 [id for bank in banks for id in (CHANNELS[:4] if bank == "inputs" else CHANNELS[4:])])
+                text = self.assert_api_response("get", operation, self.request(exchange, path_info=f"/v1/{operation}"), 200)
+                self.assertTrue(text["text"].startswith("DSP: DSP408 V0104P\n"))
+        for operation in V0104P_SETTINGS_INDICES:
+            setup = zip(REQUESTS, compact_v0104_handshake("DSP408 V0104PX"), strict=True)
+            self.assert_response(self.request(list(setup), path_info=f"/v1/{operation}-json"), 502)
 
     def test_compact_scalar_http_status_and_delay_write_use_physical_channels(self):
         name = "DSP206 V0104P"

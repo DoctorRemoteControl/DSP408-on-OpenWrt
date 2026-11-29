@@ -217,7 +217,8 @@ static void decode_v0104_crossover(const uint8_t *record, struct crossover *pass
 
 static unsigned compact_crossover_address(unsigned channel)
 {
-    return channel < OUT_1 ? 142 + 140 * channel : 310 + 100 * (channel - OUT_1);
+    return channel < OUT_1 ? 142 + CLASSIC_INPUT_RECORD_STRIDE * channel
+                           : 310 + COMPACT_OUTPUT_RECORD_STRIDE * (channel - OUT_1);
 }
 
 static const char *query_v0104_crossover(struct session *session, unsigned channel,
@@ -233,7 +234,8 @@ static const char *query_v0104_crossover(struct session *session, unsigned chann
         if (error == NULL)
             memcpy(record, session->response + HEADER_SIZE + 2 + address % BLOCK_DATA_SIZE, sizeof(record));
     } else {
-        unsigned address = channel < OUT_1 ? 142 + 140 * channel : 594 + 104 * (channel - OUT_1);
+        unsigned address = channel < OUT_1 ? 142 + CLASSIC_INPUT_RECORD_STRIDE * channel
+                                           : 594 + V0104_OUTPUT_RECORD_STRIDE * (channel - OUT_1);
         error = query_v0104_record(session, address, record, sizeof(record));
     }
     if (error != NULL)
@@ -283,7 +285,7 @@ int read_crossovers(struct session *session, const char *name, bool json)
 {
     struct crossover state[CHANNEL_COUNT][CROSSOVER_PASS_COUNT];
     const struct compact_dsp_profile *compact = compact_dsp_profile_for(name);
-    bool classic = compact || strcasecmp(name, dsp408_v0104_firmware) == 0;
+    bool classic = compact || strcasecmp(name, dsp408_v0104_firmware) == 0 || strcmp(name, dsp408_v0104p_firmware) == 0;
     unsigned input_count = compact ? COMPACT_INPUT_COUNT : classic ? OUT_1 : 0;
     unsigned output_count = compact ? compact->output_count : CHANNEL_COUNT - OUT_1;
     for (unsigned index = 0; index < input_count + output_count; index++) {

@@ -6,6 +6,7 @@ initLanguage();
 
 const inputIds = ["InA", "InB", "InC", "InD"];
 const outputIds = ["Out1", "Out2", "Out3", "Out4", "Out5", "Out6", "Out7", "Out8"];
+const dsp408V0104P = "DSP408 V0104P";
 const miniFirmware = new Set(["4x4MINI V010", "4x4MINIPRO V010"]);
 const compactOutputCounts = new Map([
   ["DSP204 V0104", 4], ["DSP204 V0104P", 4],
@@ -39,7 +40,21 @@ const crossoverButton = document.querySelector("#read-crossovers");
 const crossoverFeedback = document.querySelector("#crossover-feedback");
 const crossoverTable = document.querySelector("#compact-crossover-table");
 const cutoffFormat = new Intl.NumberFormat(locale, { maximumFractionDigits: 2 });
+const dynamicsPanel = document.querySelector("#live-dynamics");
+const dynamicsButton = document.querySelector("#read-dynamics");
+const dynamicsFeedback = document.querySelector("#dynamics-feedback");
+const dynamicsTables = document.querySelector("#dynamics-tables");
+const dynamicsTiming = [["attack_ms", "Attack (ms)"], ["release_ms", "Release (ms)"]];
+const dynamicsThreshold = ["threshold_db", "Threshold (dB)"];
+const outputDynamicsFields = [dynamicsThreshold, ["ratio", "Ratio index"], ...dynamicsTiming, ["knee_db", "Knee (dB)"]];
+const dynamicsGroups = [
+  ["gates-json", "inputs", "Gate", [dynamicsThreshold, ...dynamicsTiming, ["hold_ms", "Hold (ms)"]]],
+  ["output-compressors-json", "outputs", "Output compressor", outputDynamicsFields],
+  ["limiters-json", "outputs", "Limiter", outputDynamicsFields],
+];
+const thresholdFormat = new Intl.NumberFormat(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 let crossoverFirmware;
+let settingsRevision = 0;
 let levelLeds;
 
 function createChannels(ids, container) {
@@ -140,13 +155,17 @@ function renderSample(sample, recordedAt) {
     inputSignal.textContent = formatIndicator(sample.input_signal);
     inputClip.textContent = formatIndicator(sample.input_clip);
   }
-  const identity = compactOutputs ? sample.firmware : undefined;
+  const identity = compactOutputs || sample.firmware === dsp408V0104P ? sample.firmware : undefined;
   if (identity !== crossoverFirmware) {
+    settingsRevision++;
     crossoverTable.hidden = true;
     crossoverFeedback.textContent = "";
+    dynamicsTables.hidden = true;
+    dynamicsFeedback.textContent = "";
     crossoverFirmware = identity;
   }
   crossoverPanel.hidden = !crossoverFirmware;
+  dynamicsPanel.hidden = identity !== dsp408V0104P;
   firmware.textContent = `Firmware ${sample.firmware}`;
   lastReading.dateTime = recordedAt;
   lastReading.textContent = timeFormat.format(date);
@@ -167,10 +186,35 @@ async function readJson(url, options) {
   return data;
 }
 
-function crossoverRows(data, identity) {
+function readSettings(operation) {
+  return readJson(`./cgi-bin/dsp/v1/${operation}`, {
+    method: "GET",
+    headers: { "X-HTTP-Method-Override": "GET" },
+  });
+}
+
+function checkSettingsFirmware(data, identity) {
   if (data?.firmware !== identity) {
     throw new Error(t("DSP firmware does not match the last device status reading"));
   }
+}
+
+function tableRow(id, values) {
+  const row = document.createElement("tr");
+  const heading = document.createElement("th");
+  heading.scope = "row";
+  heading.textContent = id;
+  row.append(heading);
+  for (const value of values) {
+    const cell = document.createElement("td");
+    cell.textContent = value;
+    row.append(cell);
+  }
+  return row;
+}
+
+function crossoverRows(data, identity) {
+  checkSettingsFirmware(data, identity);
   const filterText = (filter, id) => {
     const mode = filter?.mode;
     if (!Number.isFinite(filter?.frequency_hz) || filter.frequency_hz <= 0 ||
@@ -181,24 +225,15 @@ function crossoverRows(data, identity) {
     return `${cutoffFormat.format(filter.frequency_hz)} Hz · ${label}`;
   };
   const rows = [];
-  for (const [group, ids] of [[data.inputs, inputIds.slice(0, 2)],
-                              [data.outputs, outputIds.slice(0, compactOutputCounts.get(identity))]]) {
+  const compactOutputs = compactOutputCounts.get(identity);
+  for (const [group, ids] of [[data.inputs, compactOutputs ? inputIds.slice(0, 2) : inputIds],
+                              [data.outputs, outputIds.slice(0, compactOutputs ?? outputIds.length)]]) {
     for (const [index, id] of ids.entries()) {
       const channel = group?.[index];
       if (!Array.isArray(group) || group.length !== ids.length || channel?.channel !== id) {
         throw new Error(t("Missing crossover settings for {0}", id));
       }
-      const row = document.createElement("tr");
-      const heading = document.createElement("th");
-      heading.scope = "row";
-      heading.textContent = id;
-      row.append(heading);
-      for (const pass of ["hp", "lp"]) {
-        const cell = document.createElement("td");
-        cell.textContent = filterText(channel[pass], id);
-        row.append(cell);
-      }
-      rows.push(row);
+      rows.push(tableRow(id, [filterText(channel.hp, id), filterText(channel.lp, id)]));
     }
   }
   return rows;
@@ -207,23 +242,78 @@ function crossoverRows(data, identity) {
 crossoverButton.addEventListener("click", async () => {
   const identity = crossoverFirmware;
   if (!identity || crossoverButton.disabled) return;
+  const revision = settingsRevision;
   crossoverButton.disabled = true;
   crossoverFeedback.textContent = t("Reading crossovers…");
   try {
-    const data = await readJson("./cgi-bin/dsp/v1/crossovers-json", {
-      method: "GET",
-      headers: { "X-HTTP-Method-Override": "GET" },
-    });
-    if (identity !== crossoverFirmware) return;
+    const data = await readSettings("crossovers-json");
+    if (revision !== settingsRevision) return;
     crossoverTable.tBodies[0].replaceChildren(...crossoverRows(data, identity));
     crossoverTable.hidden = false;
     crossoverFeedback.textContent = "";
   } catch (error) {
-    if (identity !== crossoverFirmware) return;
+    if (revision !== settingsRevision) return;
     crossoverTable.hidden = true;
     crossoverFeedback.textContent = error.message;
   } finally {
     crossoverButton.disabled = false;
+  }
+});
+
+function dynamicsTable(data, group, title, fields) {
+  checkSettingsFirmware(data, dsp408V0104P);
+  const ids = group === "inputs" ? inputIds : outputIds;
+  const channels = data[group];
+  const caption = t(title);
+  const table = document.createElement("table");
+  table.createCaption().textContent = caption;
+  const header = table.createTHead().insertRow();
+  for (const label of ["Channel", ...fields.map(([, label]) => label)]) {
+    const cell = document.createElement("th");
+    cell.scope = "col";
+    cell.textContent = t(label);
+    header.append(cell);
+  }
+  const body = table.createTBody();
+  for (const [index, id] of ids.entries()) {
+    const channel = channels?.[index];
+    if (!Array.isArray(channels) || channels.length !== ids.length || channel?.channel !== id) {
+      throw new Error(t("Missing {0} settings for {1}", caption, id));
+    }
+    const values = fields.map(([key]) => {
+      const value = channel[key];
+      const threshold = key === "threshold_db";
+      if (threshold ? !Number.isFinite(value) : !Number.isInteger(value)) {
+        throw new Error(t("Invalid {0} settings for {1}", caption, id));
+      }
+      return threshold ? thresholdFormat.format(value) : String(value);
+    });
+    body.append(tableRow(id, values));
+  }
+  return table;
+}
+
+dynamicsButton.addEventListener("click", async () => {
+  if (crossoverFirmware !== dsp408V0104P || dynamicsButton.disabled) return;
+  const revision = settingsRevision;
+  dynamicsButton.disabled = true;
+  dynamicsFeedback.textContent = t("Reading dynamics…");
+  try {
+    const tables = [];
+    for (const [operation, group, title, fields] of dynamicsGroups) {
+      const data = await readSettings(operation);
+      if (revision !== settingsRevision) return;
+      tables.push(dynamicsTable(data, group, title, fields));
+    }
+    dynamicsTables.replaceChildren(...tables);
+    dynamicsTables.hidden = false;
+    dynamicsFeedback.textContent = "";
+  } catch (error) {
+    if (revision !== settingsRevision) return;
+    dynamicsTables.hidden = true;
+    dynamicsFeedback.textContent = error.message;
+  } finally {
+    dynamicsButton.disabled = false;
   }
 });
 

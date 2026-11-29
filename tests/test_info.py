@@ -225,6 +225,33 @@ def v0104_crossover_blocks():
             for index in V0104_CROSSOVER_INDICES}
 
 
+V0104P_SETTINGS_INDICES = {
+    "crossovers": V0104_CROSSOVER_INDICES,
+    "gates": (0, 3, 6, 8, 9),
+    "output-compressors": (13, 15, 17, 19, 21, 23, 25, 27),
+    "limiters": (13, 15, 17, 19, 21, 23, 25, 27),
+}
+
+
+def v0104p_settings_data():
+    data = bytearray([0xA5]) * 1448
+    for index, frame in v0104_crossover_blocks().items():
+        data[50 * index:50 * (index + 1)] = frame[7:-3]
+    for index, offset in enumerate((24, 164, 304, 444)):
+        struct.pack_into("<HHHH", data, offset, 290 + index, 200 + index, 480 + index, 7 + index)
+    for index, offset in enumerate((654, 758, 862, 966, 1070, 1174, 1278, 1382)):
+        struct.pack_into("<HHHHH", data, offset, 9 + index, 341 + index, 650 + index, 258 + index, 199 + index)
+        struct.pack_into("<HHHH", data, offset + 10, 509 + index, 1810 + index, 290 + index, 213 + index)
+    return data
+
+
+def v0104p_settings_exchanges(operation):
+    data = v0104p_settings_data()
+    setup = zip(REQUESTS, compact_v0104_handshake("DSP408 V0104P"), strict=True)
+    return [*setup, *((block_request(index), configuration_frame(index, data[50 * index:50 * (index + 1)]))
+                     for index in V0104P_SETTINGS_INDICES[operation])]
+
+
 def compact_crossover_data(output_count):
     size = 724 if output_count == 4 else 928
     data = bytearray([0xA5]) * size
@@ -749,12 +776,67 @@ class InfoTest(unittest.TestCase):
         for name in ("DSP204 V0104P", "DSP206 V0104P", "DSP408 V0104P"):
             unsupported = (("--presets",), ("--set-phase", "Out1", "normal"))
             if name == "DSP408 V0104P":
-                unsupported += (("--dump",), ("--status",), ("--channel-status",), ("--set-gain", "Out1", "-14"))
+                unsupported += (("--dump",), ("--status",), ("--channel-status",), ("--input-compressors",),
+                                ("--set-gain", "Out1", "-14"), OUT2_HP_OPTIONS, OUT6_LIMITER_OPTIONS,
+                                IND_GATE_OPTIONS, IND_COMPRESSOR_OPTIONS,
+                                ("--set-output-compressor", "Out1", "-14", "9", "80", "120", "6"))
             for options in unsupported:
                 with self.subTest(firmware=name, options=options):
                     result = self.exchange(compact_v0104_handshake(name), options=options, shutdown_reply=False)
                     self.assertNotEqual(result.returncode, 0)
                     self.assertEqual(result.stdout, "")
+
+    def test_v0104p_settings_require_the_exact_firmware_identity(self):
+        for identity in ("dsp408 V0104P", "DSP408 V0104PX", "FIR408 V0104P"):
+            for operation in V0104P_SETTINGS_INDICES:
+                with self.subTest(identity=identity, operation=operation):
+                    result = self.exchange(compact_v0104_handshake(identity), options=(f"--{operation}-json",))
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertEqual(result.stdout, "")
+
+    def test_v0104p_settings_reject_truncation_before_printing_any_rows(self):
+        for operation, index, size, channel in (("crossovers", 14, 3, "Out2"), ("gates", 9, 1, "InD"),
+                                                ("output-compressors", 27, 40, "Out8"), ("limiters", 27, 48, "Out8")):
+            with self.subTest(operation=operation):
+                exchange = v0104p_settings_exchanges(operation)
+                last = next(i for i, (request, _) in enumerate(exchange) if request == block_request(index))
+                exchange = exchange[:last + 1]
+                exchange[last] = (block_request(index), v0104_block_response(index, size))
+                requests, responses = zip(*exchange, strict=True)
+                result = self.exchange(responses, options=(f"--{operation}-json",), requests=requests)
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual(result.stdout, "")
+                self.assertIn(f"{channel} ", result.stderr)
+                self.assertIn("unexpected block reply length", result.stderr)
+
+    def test_v0104p_reads_crossover_gate_compressor_and_limiter_settings(self):
+        by_operation = {}
+        for operation in V0104P_SETTINGS_INDICES:
+            with self.subTest(operation=operation):
+                requests, responses = zip(*v0104p_settings_exchanges(operation), strict=True)
+                result = self.exchange(responses, options=(f"--{operation}-json",), requests=requests)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                payload = json.loads(result.stdout)
+                self.assertEqual(payload["firmware"], "DSP408 V0104P")
+                by_operation[operation] = payload
+        inputs, outputs = ["InA", "InB", "InC", "InD"], [f"Out{i}" for i in range(1, 9)]
+        for operation, payload in by_operation.items():
+            for group, ids in (("inputs", inputs), ("outputs", outputs)):
+                if group in payload:
+                    self.assertEqual([row["channel"] for row in payload[group]], ids)
+            if operation == "crossovers":
+                self.assertEqual(payload["inputs"][0]["hp"], {"frequency_hz": 19.69, "mode": "bypass"})
+                self.assertEqual(payload["outputs"][1]["hp"], {"frequency_hz": 1000.0, "mode": "lr24"})
+                self.assertEqual(payload["outputs"][1]["lp"]["mode"], "bw30")
+            elif operation == "gates":
+                self.assertEqual(payload["inputs"][-1], {"channel": "InD", "threshold_db": -85.0,
+                                                        "attack_ms": 294, "release_ms": 204, "hold_ms": 484})
+            elif operation == "output-compressors":
+                self.assertEqual(payload["outputs"][-1], {"channel": "Out8", "threshold_db": 13.0, "ratio": 16,
+                                                         "attack_ms": 349, "release_ms": 658, "knee_db": 265})
+            else:
+                self.assertEqual(payload["outputs"][-1], {"channel": "Out8", "threshold_db": 20.0, "ratio": 15,
+                                                         "attack_ms": 517, "release_ms": 1818, "knee_db": 297})
 
     def test_v0115p_meters_use_native_scale_and_isolate_the_ambiguous_clip_slot(self):
         result = self.exchange((*V0115P_RESPONSES, V0115P_METERS), options=("--meters-json",),

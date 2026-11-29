@@ -78,11 +78,11 @@ def live_archive(binary: bytes, directory: str, address: str, port: int,
     allowed = "|".join(map(shlex.quote, hosts))
     command = shlex.join([f"{directory}/dsp408-info", "--cgi", str(target), str(port), "", LIVE_LOCK])
     operation_check = "" if console else '''case "${PATH_INFO-}:${QUERY_STRING-}" in
-    :op=meters|/v1:op=meters|/v1/meters:|/v1/crossovers-json:) ;;
+    :op=meters|/v1:op=meters|/v1/meters:|/v1/crossovers-json:|/v1/gates-json:|/v1/output-compressors-json:|/v1/limiters-json:) ;;
     *) reject '404 Not Found' ;;
 esac
 '''
-    error = "Only read requests are allowed." if console else "Only manual meter and crossover readings are allowed."
+    error = "Only read requests are allowed." if console else "Only manual meter and settings readings are allowed."
     wrapper = rf'''#!/bin/sh
 reject() {{
     printf '{label} request rejected: %s\n' "$1" >&2

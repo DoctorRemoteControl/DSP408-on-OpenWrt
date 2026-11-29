@@ -9,8 +9,8 @@ static const struct block_location fir_limiter[] = {
 };
 
 enum {
-    COMPACT_LIMITER_RECORD_SIZE = 8, COMPACT_LIMITER_RATIO = 15,
-    COMPACT_OUTPUT_DYNAMICS_SIZE = OUTPUT_COMPRESSOR_RECORD_SIZE + COMPACT_LIMITER_RECORD_SIZE,
+    CLASSIC_LIMITER_RECORD_SIZE = 8, CLASSIC_LIMITER_RATIO = 15,
+    COMPACT_OUTPUT_DYNAMICS_SIZE = OUTPUT_COMPRESSOR_RECORD_SIZE + CLASSIC_LIMITER_RECORD_SIZE,
 };
 
 static struct dynamics decode_dynamics(const uint8_t *record)
@@ -75,42 +75,45 @@ static unsigned compact_output_dynamics_address(unsigned index)
     return COMPACT_OUTPUT_RATIO_ADDRESS + COMPACT_OUTPUT_RECORD_STRIDE * index;
 }
 
-static struct dynamics decode_compact_limiter(const uint8_t *record)
+static struct dynamics decode_classic_limiter(const uint8_t *record)
 {
     return (struct dynamics) {
-        .ratio = COMPACT_LIMITER_RATIO, .attack = read_u16(record), .release = read_u16(record + 2),
+        .ratio = CLASSIC_LIMITER_RATIO, .attack = read_u16(record), .release = read_u16(record + 2),
         .knee = read_u16(record + 4), .threshold = read_u16(record + 6)
     };
 }
 
-static bool compact_dynamics_timing_and_threshold_in_range(const struct dynamics *state)
+static bool classic_dynamics_timing_and_threshold_in_range(const struct dynamics *state)
 {
     return state->attack < DYNAMICS_ATTACK_MAX && state->release < DYNAMICS_RELEASE_MAX &&
            state->threshold <= 2 * (DYNAMICS_THRESHOLD_MAX - DYNAMICS_THRESHOLD_MIN);
 }
 
-static const char *query_compact_output_dynamics(struct session *session, const struct compact_dsp_profile *compact,
+static const char *query_classic_output_dynamics(struct session *session, const struct compact_dsp_profile *compact,
                                                 unsigned index, bool compressor, struct dynamics *state)
 {
     uint8_t record[OUTPUT_COMPRESSOR_RECORD_SIZE];
     unsigned offset = compressor ? 0 : OUTPUT_COMPRESSOR_RECORD_SIZE;
-    unsigned size = compressor ? OUTPUT_COMPRESSOR_RECORD_SIZE : COMPACT_LIMITER_RECORD_SIZE;
-    const char *error = query_compact_record(session, compact, compact_output_dynamics_address(index) + offset,
-                                             record, size);
+    unsigned size = compressor ? OUTPUT_COMPRESSOR_RECORD_SIZE : CLASSIC_LIMITER_RECORD_SIZE;
+    unsigned address = compact ? compact_output_dynamics_address(index)
+                               : V0104_OUTPUT_RATIO_ADDRESS + V0104_OUTPUT_RECORD_STRIDE * index;
+    const char *error = compact ? query_compact_record(session, compact, address + offset, record, size)
+                                : query_v0104_record(session, address + offset, record, size);
     if (error != NULL)
         return error;
-    *state = compressor ? decode_dynamics(record) : decode_compact_limiter(record);
-    return compact_dynamics_timing_and_threshold_in_range(state) ? NULL : "invalid raw dynamics value";
+    *state = compressor ? decode_dynamics(record) : decode_classic_limiter(record);
+    return classic_dynamics_timing_and_threshold_in_range(state) ? NULL : "invalid raw dynamics value";
 }
 
 int read_output_dynamics(struct session *session, const char *name, bool compressor, bool json)
 {
     const struct compact_dsp_profile *compact = compact_dsp_profile_for(name);
+    bool classic = compact || strcmp(name, dsp408_v0104p_firmware) == 0;
     unsigned count = compact ? compact->output_count : OUTPUT_COUNT;
     const char *label = compressor ? "Output Compressor" : "Limiter";
     struct dynamics state[OUTPUT_COUNT];
     for (unsigned index = 0; index < count; index++) {
-        const char *error = compact ? query_compact_output_dynamics(session, compact, index, compressor, &state[index])
+        const char *error = classic ? query_classic_output_dynamics(session, compact, index, compressor, &state[index])
                                     : query_limiter(session, OUT_1 + index, &state[index]);
         if (error != NULL) {
             fprintf(stderr, "%s %s: %s\n", channels[OUT_1 + index], label, error);
@@ -153,12 +156,18 @@ static bool gate_in_range(const struct gate *state)
 }
 
 static const char *query_gate(struct session *session, unsigned channel, const struct compact_dsp_profile *compact,
-                              struct gate *state)
+                              bool v0104p, struct gate *state)
 {
     uint8_t record[GATE_RECORD_SIZE];
-    const char *error = compact ? query_compact_record(session, compact, GATE_OFFSET + COMPACT_INPUT_RECORD_STRIDE * channel,
-                                                       record, sizeof(record))
-                                : query_record(session, GATE_OFFSET + INPUT_RECORD_STRIDE * channel, record, sizeof(record));
+    unsigned stride = compact || v0104p ? CLASSIC_INPUT_RECORD_STRIDE : INPUT_RECORD_STRIDE;
+    unsigned address = GATE_OFFSET + stride * channel;
+    const char *error;
+    if (compact)
+        error = query_compact_record(session, compact, address, record, sizeof(record));
+    else if (v0104p)
+        error = query_v0104_record(session, address, record, sizeof(record));
+    else
+        error = query_record(session, address, record, sizeof(record));
     if (error != NULL)
         return error;
     *state = decode_gate(record);
@@ -175,10 +184,11 @@ static void print_gate(unsigned channel, const struct gate *state, const char *s
 int read_gates(struct session *session, const char *name, bool json)
 {
     const struct compact_dsp_profile *compact = compact_dsp_profile_for(name);
+    bool v0104p = strcmp(name, dsp408_v0104p_firmware) == 0;
     unsigned count = compact ? COMPACT_INPUT_COUNT : IN_D + 1;
     struct gate state[IN_D + 1];
     for (unsigned channel = IN_A; channel < count; channel++) {
-        const char *error = query_gate(session, channel, compact, &state[channel]);
+        const char *error = query_gate(session, channel, compact, v0104p, &state[channel]);
         if (error != NULL) {
             fprintf(stderr, "%s Gate: %s\n", channels[channel], error);
             return 1;
@@ -293,8 +303,8 @@ static bool compact_dynamics_record_in_range(enum mode mode, const uint8_t *reco
         struct gate gate = decode_gate(record);
         return gate_in_range(&gate);
     }
-    struct dynamics state = mode == SET_LIMITER ? decode_compact_limiter(record) : decode_dynamics(record);
-    return compact_dynamics_timing_and_threshold_in_range(&state) &&
+    struct dynamics state = mode == SET_LIMITER ? decode_classic_limiter(record) : decode_dynamics(record);
+    return classic_dynamics_timing_and_threshold_in_range(&state) &&
            state.ratio <= DYNAMICS_RATIO_MAX && state.knee <= DYNAMICS_KNEE_MAX;
 }
 
@@ -312,17 +322,17 @@ int write_compact_dynamics(struct session *session, const struct compact_dsp_pro
         fputs("Dynamics writes require a physical channel in the corresponding bank.\n", stderr);
         return 2;
     }
-    if (limiter && dynamics->ratio != COMPACT_LIMITER_RATIO) {
+    if (limiter && dynamics->ratio != CLASSIC_LIMITER_RATIO) {
         fputs("The compact DSP limiter requires its fixed ratio index 15.\n", stderr);
         return 2;
     }
     unsigned index = channel - first;
     unsigned selector = input ? index : COMPACT_INPUT_COUNT + index;
-    unsigned address = input ? GATE_OFFSET + COMPACT_INPUT_RECORD_STRIDE * index
+    unsigned address = input ? GATE_OFFSET + CLASSIC_INPUT_RECORD_STRIDE * index
                              : compact_output_dynamics_address(index);
     unsigned size = input ? GATE_RECORD_SIZE : COMPACT_OUTPUT_DYNAMICS_SIZE;
     unsigned offset = limiter ? OUTPUT_COMPRESSOR_RECORD_SIZE : 0;
-    unsigned write_size = input ? GATE_RECORD_SIZE : limiter ? COMPACT_LIMITER_RECORD_SIZE : OUTPUT_COMPRESSOR_RECORD_SIZE;
+    unsigned write_size = input ? GATE_RECORD_SIZE : limiter ? CLASSIC_LIMITER_RECORD_SIZE : OUTPUT_COMPRESSOR_RECORD_SIZE;
     uint8_t body[2 + OUTPUT_COMPRESSOR_RECORD_SIZE] = {settings[mode].command, (uint8_t)selector};
     uint8_t *target = body + 2;
     if (input)
@@ -418,7 +428,7 @@ int write_gate(struct session *session, unsigned channel, const struct gate *tar
         return 1;
 
     struct gate actual;
-    const char *error = query_gate(session, channel, NULL, &actual);
+    const char *error = query_gate(session, channel, NULL, false, &actual);
     if (error != NULL) {
         fprintf(stderr, "%s Gate: DSP ACK received. The readback failed (%s).\n",
                 channels[channel], error);

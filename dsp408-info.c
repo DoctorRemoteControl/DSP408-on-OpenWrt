@@ -116,7 +116,9 @@ static int run(struct session *session, const struct dsp_loan *loan, enum mode m
     bool compact_crossover_write = compact && mode == SET_CROSSOVER;
     bool compact_lan = compact != NULL;
     bool scalar_write = mode == SET_GAIN || mode == SET_MUTE || mode == SET_DELAY;
-    bool v0104p_meter_read = meter_read && strcmp(name, dsp408_v0104p_firmware) == 0;
+    bool dynamics_read = mode == GATES || mode == LIMITERS || mode == OUTPUT_COMPRESSORS;
+    bool v0104p = strcmp(name, dsp408_v0104p_firmware) == 0;
+    bool v0104p_read = v0104p && (meter_read || mode == CROSSOVERS || dynamics_read);
     bool v0115p_meter_read = meter_read && strcasecmp(name, fir408_v0115p_firmware) == 0;
 #ifdef DSP408_ENABLE_USB
     compact_lan = compact_lan && !session->usb;
@@ -141,14 +143,20 @@ static int run(struct session *session, const struct dsp_loan *loan, enum mode m
                                    : read_meters(session, mini, mode == CLIP);
     }
     if (session->usb && mode != IDENTIFY && strcmp(name, supported_firmware) != 0 &&
-        strcmp(name, dsp408_v0104_firmware) != 0 && !compact_read && !v0104p_meter_read && !v0115p_meter_read) {
+        strcmp(name, dsp408_v0104_firmware) != 0 && !compact_read && !v0104p_read && !v0115p_meter_read) {
         fprintf(stderr, "Firmware %s: USB configuration and meter reads require %s or %s.\n",
                 name, supported_firmware, dsp408_v0104_firmware);
         return 1;
     }
+    if (session->usb && dynamics_read && !v0104p) {
+        fputs("USB dynamics reads require DSP408 V0104P.\n", stderr);
+        return 1;
+    }
 #endif
-    if (!compact_lan && (mode == OUTPUT_COMPRESSORS || mode == SET_OUTPUT_COMPRESSOR)) {
-        fprintf(stderr, "Firmware %s: output compressor operations require DSP204 or DSP206 V0104 or V0104P on LAN.\n", name);
+    if (!compact_lan && (mode == SET_OUTPUT_COMPRESSOR || (mode == OUTPUT_COMPRESSORS && !v0104p))) {
+        fprintf(stderr, "Firmware %s: output compressor %s require DSP204 or DSP206 V0104 or V0104P on LAN%s.\n",
+                name, mode == SET_OUTPUT_COMPRESSOR ? "writes" : "reads",
+                mode == SET_OUTPUT_COMPRESSOR ? "" : " or DSP408 V0104P");
         return 1;
     }
     if (mode >= CHANNELS) {
@@ -159,7 +167,6 @@ static int run(struct session *session, const struct dsp_loan *loan, enum mode m
         bool peq_operation = mode == PEQ || mode == SET_PEQ;
         bool matrix_operation = mode == MATRIX || mode == SET_ROUTE || mode == SET_MATRIX_GAIN;
         bool dynamics_write = mode == SET_GATE || mode == SET_LIMITER || mode == SET_OUTPUT_COMPRESSOR;
-        bool dynamics_read = mode == GATES || mode == LIMITERS || mode == OUTPUT_COMPRESSORS;
         bool supports_compact_lan = compact_lan && (channel_read || scalar_write || peq_operation || matrix_operation ||
                                                    dynamics_read || dynamics_write);
         bool preset_read = mode == PRESETS || mode == PRESET_NAME || mode == ACTIVE_PRESET_SLOT;
@@ -167,7 +174,7 @@ static int run(struct session *session, const struct dsp_loan *loan, enum mode m
                               mode == MATRIX || mode == CROSSOVERS || mode == CLIP;
         if (identity_match != 0 && !(v0104 && supports_v0104) &&
             !compact_read && !compact_crossover_write && !supports_compact_lan &&
-            !v0104p_meter_read && !v0115p_meter_read) {
+            !v0104p_read && !v0115p_meter_read) {
             const char *operation = "Channel state reads and writes";
             if (mode == DUMP)
                 operation = "Configuration dumps";
@@ -183,6 +190,8 @@ static int run(struct session *session, const struct dsp_loan *loan, enum mode m
                 operation = "Matrix reads";
             else if (mode == CROSSOVERS)
                 operation = "Crossover reads";
+            else if (dynamics_read)
+                operation = "Dynamics reads";
             else if (peq_operation)
                 operation = "Parametric EQ operations";
             else if (mode == FIR_WINDOW || mode == FIR_WINDOWS || mode == FIR_BACKUP)
@@ -190,6 +199,8 @@ static int run(struct session *session, const struct dsp_loan *loan, enum mode m
             fprintf(stderr, "Firmware %s: %s require %s", name, operation, supported_firmware);
             if (supports_v0104)
                 fprintf(stderr, " or %s", dsp408_v0104_firmware);
+            if (mode == CROSSOVERS || dynamics_read || meter_read)
+                fprintf(stderr, " or %s", dsp408_v0104p_firmware);
             if (mode == CLIP || mode == METERS_JSON)
                 fprintf(stderr, " or %s", fir408_v0115p_firmware);
             fputs(".\n", stderr);
@@ -207,7 +218,7 @@ static int run(struct session *session, const struct dsp_loan *loan, enum mode m
                 profile = compact->firmware;
             else if (v0104)
                 profile = dsp408_v0104_firmware;
-            else if (v0104p_meter_read)
+            else if (v0104p)
                 profile = dsp408_v0104p_firmware;
             else if (v0115p_meter_read)
                 profile = fir408_v0115p_firmware;
@@ -687,7 +698,8 @@ int run_dsp_command(int argc, char **argv, const struct dsp_loan *loan, struct d
                 argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0]);
 #ifdef DSP408_ENABLE_USB
         fprintf(output, "USB: %s [--dump | --meters | --meters-json | --clip | --channels | --status | "
-                        "--channel-status | --matrix | --matrix-json | --crossovers | --crossovers-json] "
+                        "--channel-status | --matrix | --matrix-json | --crossovers | --crossovers-json | "
+                        "--gates | --gates-json | --output-compressors | --output-compressors-json | --limiters | --limiters-json] "
                         "--usb-device /dev/hidrawN\n", argv[0]);
         fprintf(output, "     %s --cgi --usb-device /dev/hidrawN <origin> <lock-file> [meter-socket]\n"
                         "     %s --meterd --usb-device /dev/hidrawN <lock-file> <meter-socket>\n",
@@ -706,6 +718,7 @@ int run_dsp_command(int argc, char **argv, const struct dsp_loan *loan, struct d
         switch (mode) {
         case IDENTIFY: case DUMP: case METERS: case METERS_JSON: case CLIP:
         case CHANNELS: case STATUS: case CHANNEL_STATUS: case MATRIX: case CROSSOVERS:
+        case GATES: case LIMITERS: case OUTPUT_COMPRESSORS:
             usb_device = argv[address_arg + 1];
             break;
         default:

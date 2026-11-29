@@ -139,6 +139,16 @@ and API endpoints, see the operation reference.
   length. DSP408 V0104 ends at `0x1C` with 48 data bytes. FIR408 V0113P
   ends at `0x1F` with six data bytes.[^fir408-reference] The program
   writes the JSON after validating every response.
+- DSP408 V0104P crossover and dynamics reads use addressed `0x27` requests
+  with correlated `0x24` replies. Firmware emulation verified the 1448-byte
+  configuration layout against the V0104 image. The format has 29 blocks,
+  with 50 data bytes per block and 48 in block `0x1C`. For these reads,
+  only the blocks holding the requested records are queried. Offsets from
+  the start of configuration data are `142 + 140 × input` and
+  `594 + 104 × output` for the HP/LP pair, `24 + 140 × input` for the gate,
+  and `654 + 104 × output` for the compressor followed immediately by the
+  limiter. Input and output indices start at zero. The classic limiter record
+  contains attack, release, knee and threshold as four little-endian words.
 - `--channels` reads 14 configuration blocks on DSP408 V0104 or 13 on
   FIR408 V0113P. Block `0x03` contains the `InA` delay for both profiles.
   The V0104 `Out7` delay starts at the beginning of block `0x1A`.

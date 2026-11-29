@@ -34,7 +34,7 @@ and these addresses are covered in the [installation guide](docs/installation.md
 | DSP408 V0104 | Read-only channel settings, routing, crossovers, presets, configuration dumps and meters. | Read-only channel settings, routing, crossovers, configuration dumps and meters. |
 | DSP204 and DSP206 V0104 | Identification, meters, raw dumps, channel status, routing, crossovers, parametric EQ and dynamics. Checked routing and crosspoint gain writes. Gain, mute, delay, crossover, EQ band and dynamics writes require independent channels. | Identification, meters, raw dumps and crossover reads. |
 | DSP204 and DSP206 V0104P | Identification, meters, raw dumps, channel status, routing, crossovers, parametric EQ and dynamics. Checked routing and crosspoint gain writes. Gain, mute, delay, crossover, EQ band and dynamics writes require independent channels. | Identification, meters and crossover reads. |
-| DSP408 V0104P | Identification, native editor levels, CLIP and panel LIMIT. | Identification and read-only meters. |
+| DSP408 V0104P | Identification, native editor levels, CLIP, panel LIMIT, crossovers, input gates, output compressors and output limiters. | The same read-only operations. |
 | `4x4MINI V010` and `4x4MINIPRO V010` | — | Identification and read-only USB meters for four inputs and four outputs. |
 
 The persistent C50 console and `dspctl` are designed for FIR408 V0113P.
@@ -44,9 +44,11 @@ the three classic models, see [V0104 and V0104P metering](docs/classic-v0104-met
 The [crossover reference](docs/reference.md#run-on-the-archer-c50)
 covers the direct commands for the compact DSP204 and DSP206.
 
-For DSP204 and DSP206, the standalone **Live Meters** page shows crossover
-values on demand. Read both passes with `--crossovers-json` or the directly
-addressed CGI. Use `--set-crossover` or the write-enabled direct LAN CGI to
+The standalone **Live Meters** page shows crossover values on demand for
+DSP204, DSP206 and DSP408 V0104P. On DSP408 V0104P it also reads input gates,
+output compressors and output limiters. Read both passes with `--crossovers-json`
+or the directly addressed CGI. On DSP204 and DSP206, use `--set-crossover`
+or the write-enabled direct LAN CGI to
 edit an independent channel. The driver checks both passes and the link words
 after the ACK. These compact LAN edits were tested against the manufacturer
 firmware in emulation. [Direct meter and CGI setup](docs/reference.md#standalone-metering)

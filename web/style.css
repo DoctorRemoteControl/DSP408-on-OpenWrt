@@ -2224,15 +2224,19 @@ html:lang(de) #view-overview[data-meters-stale] .level::before { content: "Zulet
   .header-layout .connection, .header-layout .language-picker { grid-column: auto; grid-row: auto; }
 }
 
-#compact-crossovers {
+#compact-crossovers, #live-dynamics {
   margin-block: 1.25rem;
 }
 
-#compact-crossover-table {
+#compact-crossover-table, #dynamics-tables table {
   border-collapse: collapse;
   text-align: left;
 }
 
-#compact-crossover-table :is(th, td) {
+#compact-crossover-table :is(th, td), #dynamics-tables :is(th, td) {
   padding: 0.4rem 1rem 0.4rem 0;
 }
+
+#dynamics-tables { overflow-x: auto; }
+#dynamics-tables table + table { margin-top: 1rem; }
+#dynamics-tables caption { text-align: left; font-weight: 600; }

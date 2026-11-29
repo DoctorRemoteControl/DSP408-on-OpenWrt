@@ -15,7 +15,8 @@ Use `dsp408-info --meters <IPv4> [Port]` for native levels and the output
 LIMIT states, `--clip <IPv4> [Port]` for CLIP on every physical channel, or
 `--meters-json <IPv4> [Port]` for all fields. The HTTP meter response uses
 the same JSON shape. DSP408 V0104 also includes these fields in `--status`.
-V0104P configuration snapshots, general settings reads and editing are unavailable.
+DSP408 V0104P also supports dedicated read-only
+[crossover and dynamics commands](reference.md#run-on-the-archer-c50).
 
 The editor scale is `20 × log10(amplitude)`, with −140 dB for zero.
 Both `level_db` and `editor_level_db` use that scale. Negative amplitudes

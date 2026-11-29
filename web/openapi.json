@@ -377,7 +377,7 @@
         "operationId": "getGates",
         "tags": ["Filters and dynamics"],
         "summary": "Read noise gates for supported inputs",
-        "description": "DSP204 and DSP206 V0104 and V0104P return InA and InB on direct LAN. FIR408 V0113P returns four inputs.",
+        "description": "DSP204 and DSP206 V0104 and V0104P return InA and InB on direct LAN. DSP408 V0104P returns all four inputs over direct LAN or USB. FIR408 V0113P returns four inputs.",
         "parameters": [{"$ref": "#/components/parameters/GetHeader"}],
         "responses": {
           "200": {
@@ -397,7 +397,7 @@
         "operationId": "getGatesStructured",
         "tags": ["Filters and dynamics"],
         "summary": "Read noise gate settings for all inputs as structured data",
-        "description": "DSP204 and DSP206 V0104 and V0104P return InA and InB on direct LAN. FIR408 V0113P returns four inputs.",
+        "description": "DSP204 and DSP206 V0104 and V0104P return InA and InB on direct LAN. DSP408 V0104P returns all four inputs over direct LAN or USB. FIR408 V0113P returns four inputs.",
         "parameters": [{"$ref": "#/components/parameters/GetHeader"}],
         "responses": {
           "200": {
@@ -551,7 +551,7 @@
         "operationId": "getOutputCompressors",
         "tags": ["Filters and dynamics"],
         "summary": "Read the output compressors on DSP204 and DSP206",
-        "description": "Available over direct LAN on V0104 and V0104P.",
+        "description": "DSP204 and DSP206 V0104 and V0104P use direct LAN. DSP408 V0104P returns eight outputs over direct LAN or USB.",
         "parameters": [{"$ref": "#/components/parameters/GetHeader"}],
         "responses": {
           "200": {
@@ -571,7 +571,7 @@
         "operationId": "getOutputCompressorsStructured",
         "tags": ["Filters and dynamics"],
         "summary": "Read structured output compressor settings on DSP204 and DSP206",
-        "description": "Available over direct LAN on V0104 and V0104P.",
+        "description": "DSP204 and DSP206 V0104 and V0104P use direct LAN. DSP408 V0104P returns eight outputs over direct LAN or USB.",
         "parameters": [{"$ref": "#/components/parameters/GetHeader"}],
         "responses": {
           "200": {
@@ -591,7 +591,7 @@
         "operationId": "getLimiters",
         "tags": ["Filters and dynamics"],
         "summary": "Read limiters for all outputs",
-        "description": "All physical outputs are returned. DSP204 and DSP206 V0104 and V0104P report their fixed ratio index 15 on direct LAN.",
+        "description": "All physical outputs are returned. The classic profiles report fixed ratio index 15. DSP408 V0104P reads over direct LAN or USB.",
         "parameters": [{"$ref": "#/components/parameters/GetHeader"}],
         "responses": {
           "200": {
@@ -611,7 +611,7 @@
         "operationId": "getLimitersStructured",
         "tags": ["Filters and dynamics"],
         "summary": "Read limiter settings for all outputs as structured data",
-        "description": "All physical outputs are returned. DSP204 and DSP206 V0104 and V0104P report their fixed ratio index 15 on direct LAN.",
+        "description": "All physical outputs are returned. The classic profiles report fixed ratio index 15. DSP408 V0104P reads over direct LAN or USB.",
         "parameters": [{"$ref": "#/components/parameters/GetHeader"}],
         "responses": {
           "200": {
@@ -631,7 +631,7 @@
         "operationId": "getCrossovers",
         "tags": ["Filters and dynamics"],
         "summary": "Read IIR high-pass and low-pass filters",
-        "description": "DSP204 and DSP206 V0104/V0104P and DSP408 V0104 return their physical inputs and outputs. FIR408 V0113P returns outputs.",
+        "description": "DSP204, DSP206 and DSP408 V0104 and V0104P return their physical inputs and outputs over LAN or USB. FIR408 V0113P returns outputs.",
         "parameters": [{"$ref": "#/components/parameters/GetHeader"}],
         "responses": {
           "200": {
@@ -2826,7 +2826,7 @@
       "GateSettings": {
         "type": "object",
         "properties": {
-          "firmware": {"type": "string", "enum": ["FIR408 V0113P", "DSP204 V0104", "DSP204 V0104P", "DSP206 V0104", "DSP206 V0104P"]},
+          "firmware": {"type": "string", "enum": ["FIR408 V0113P", "DSP204 V0104", "DSP204 V0104P", "DSP206 V0104", "DSP206 V0104P", "DSP408 V0104P"]},
           "settings_version": {"$ref": "#/components/schemas/SettingsVersion"},
           "inputs": {
             "type": "array",
@@ -2848,11 +2848,15 @@
           }
         },
         "required": ["firmware", "inputs"],
-        "if": {"properties": {"firmware": {"const": "FIR408 V0113P"}}},
-        "then": {"properties": {"inputs": {"minItems": 4}}},
-        "else": {"properties": {"settings_version": false, "inputs": {"maxItems": 2, "prefixItems": [
-          {"properties": {"channel": {"const": "InA"}}}, {"properties": {"channel": {"const": "InB"}}}
-        ]}}},
+        "allOf": [
+          {"if": {"properties": {"firmware": {"enum": ["FIR408 V0113P", "DSP408 V0104P"]}}},
+           "then": {"properties": {"inputs": {"minItems": 4}}},
+           "else": {"properties": {"inputs": {"maxItems": 2, "prefixItems": [
+             {"properties": {"channel": {"const": "InA"}}}, {"properties": {"channel": {"const": "InB"}}}
+           ]}}}},
+          {"if": {"properties": {"firmware": {"const": "FIR408 V0113P"}}},
+           "else": {"properties": {"settings_version": false}}}
+        ],
         "additionalProperties": false
       },
       "InputCompressorSettings": {
@@ -2888,7 +2892,7 @@
       "LimiterSettings": {
         "type": "object",
         "properties": {
-          "firmware": {"type": "string", "enum": ["FIR408 V0113P", "DSP204 V0104", "DSP204 V0104P", "DSP206 V0104", "DSP206 V0104P"]},
+          "firmware": {"type": "string", "enum": ["FIR408 V0113P", "DSP204 V0104", "DSP204 V0104P", "DSP206 V0104", "DSP206 V0104P", "DSP408 V0104P"]},
           "settings_version": {"$ref": "#/components/schemas/SettingsVersion"},
           "outputs": {
             "type": "array",
@@ -2902,7 +2906,7 @@
         "if": {"properties": {"firmware": {"const": "FIR408 V0113P"}}},
         "then": {"properties": {"outputs": {"minItems": 8, "items": {"properties": {"release_ms": {"minimum": 10}}}}}},
         "else": {
-          "$ref": "#/components/schemas/CompactDynamicsOutputCount",
+          "$ref": "#/components/schemas/ClassicDynamicsOutputCount",
           "properties": {"settings_version": false, "outputs": {"items": {"properties": {"ratio": {"const": 15}}}}}
         },
         "additionalProperties": false
@@ -2910,7 +2914,7 @@
       "OutputCompressorSettings": {
         "type": "object",
         "properties": {
-          "firmware": {"type": "string", "enum": ["DSP204 V0104", "DSP204 V0104P", "DSP206 V0104", "DSP206 V0104P"]},
+          "firmware": {"type": "string", "enum": ["DSP204 V0104", "DSP204 V0104P", "DSP206 V0104", "DSP206 V0104P", "DSP408 V0104P"]},
           "outputs": {
             "type": "array",
             "description": "Physical outputs in channel order.",
@@ -2918,20 +2922,25 @@
           }
         },
         "required": ["firmware", "outputs"],
-        "$ref": "#/components/schemas/CompactDynamicsOutputCount",
+        "$ref": "#/components/schemas/ClassicDynamicsOutputCount",
         "additionalProperties": false
       },
-      "CompactDynamicsOutputCount": {
-        "if": {"properties": {"firmware": {"enum": ["DSP204 V0104", "DSP204 V0104P"]}}},
-        "then": {"properties": {"outputs": {"minItems": 4, "maxItems": 4, "items": {"properties": {"channel": {"pattern": "^Out[1-4]$"}}}}}},
-        "else": {"properties": {"outputs": {"minItems": 6, "maxItems": 6, "items": {"properties": {"channel": {"pattern": "^Out[1-6]$"}}}}}}
+      "ClassicDynamicsOutputCount": {
+        "allOf": [
+          {"if": {"properties": {"firmware": {"enum": ["DSP204 V0104", "DSP204 V0104P"]}}},
+           "then": {"properties": {"outputs": {"minItems": 4, "maxItems": 4, "items": {"properties": {"channel": {"pattern": "^Out[1-4]$"}}}}}}},
+          {"if": {"properties": {"firmware": {"enum": ["DSP206 V0104", "DSP206 V0104P"]}}},
+           "then": {"properties": {"outputs": {"minItems": 6, "maxItems": 6, "items": {"properties": {"channel": {"pattern": "^Out[1-6]$"}}}}}}},
+          {"if": {"properties": {"firmware": {"const": "DSP408 V0104P"}}},
+           "then": {"properties": {"outputs": {"minItems": 8, "maxItems": 8}}}}
+        ]
       },
       "OutputDynamics": {
         "type": "object",
         "properties": {
           "channel": {"type": "string", "pattern": "^Out[1-8]$"},
           "threshold_db": {"type": "number", "minimum": -90, "maximum": 20, "multipleOf": 0.5},
-          "ratio": {"type": "integer", "minimum": 0, "maximum": 65535, "description": "Stored ratio index, or the fixed index 15 for compact limiters. Selectable indices range from 0 to 15."},
+          "ratio": {"type": "integer", "minimum": 0, "maximum": 65535, "description": "Stored ratio index, or the fixed index 15 for classic limiters. Selectable indices range from 0 to 15."},
           "attack_ms": {"type": "integer", "minimum": 1, "maximum": 999},
           "release_ms": {"type": "integer", "minimum": 1, "maximum": 3000},
           "knee_db": {"type": "integer", "minimum": 0, "maximum": 65535, "description": "Stored 16-bit knee in dB. Values 0 through 12 can be edited."}
@@ -2943,7 +2952,7 @@
         "type": "object",
         "properties": {
           "settings_version": {"$ref": "#/components/schemas/SettingsVersion"},
-          "firmware": {"type": "string", "enum": ["DSP204 V0104", "DSP204 V0104P", "DSP206 V0104", "DSP206 V0104P", "DSP408 V0104", "FIR408 V0113P"]},
+          "firmware": {"type": "string", "enum": ["DSP204 V0104", "DSP204 V0104P", "DSP206 V0104", "DSP206 V0104P", "DSP408 V0104", "DSP408 V0104P", "FIR408 V0113P"]},
           "inputs": {
             "type": "array",
             "minItems": 2,
@@ -2976,7 +2985,7 @@
             "else": {"required": ["inputs"], "properties": {"settings_version": false}}
           },
           {
-            "if": {"properties": {"firmware": {"const": "DSP408 V0104"}}},
+            "if": {"properties": {"firmware": {"enum": ["DSP408 V0104", "DSP408 V0104P"]}}},
             "then": {"properties": {"inputs": {"minItems": 4}, "outputs": {"minItems": 8}}}
           },
           {

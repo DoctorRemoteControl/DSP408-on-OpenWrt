@@ -286,6 +286,8 @@ dsp408-info --cgi 192.0.2.20 9761 '' /tmp/dsp.lock /tmp/dsp-meter.sock
 The second command is the read-only web server CGI invocation. The
 standalone **Live Meters** preview uses its directly addressed read-only CGI
 and works independently of the persistent FIR408 V0113P configuration broker.
+For DSP408 V0104P, this view offers **Read crossovers** and **Read dynamics**
+after identifying the firmware from a meter reading.
 
 ## HTTP API v1
 
@@ -437,9 +439,9 @@ curl -fsS -H 'X-HTTP-Method-Override: GET' "$dsp_api/live-meters"
 | `matrix-json` | | `outputs` with the physical crosspoints, each with `enabled` and its saved `gain_db` |
 | `gates-json` | | `inputs` with threshold in dB and attack, release, and hold times in milliseconds |
 | `input-compressors-json` | | `inputs` with threshold and knee in dB, attack and release in milliseconds, frequency in Hz, and ratio and type indices |
-| `output-compressors-json` | | `outputs` with threshold and knee in dB, attack and release in milliseconds, and ratio index on DSP204 and DSP206 direct LAN |
+| `output-compressors-json` | | `outputs` with threshold and knee in dB, attack and release in milliseconds, and ratio index on DSP204/DSP206 direct LAN and DSP408 V0104P LAN or USB |
 | `limiters-json` | | `outputs` with threshold and knee in dB, attack and release in milliseconds, and ratio index |
-| `crossovers-json` | | `outputs` with `hp` and `lp` frequency and mode per output, plus `inputs` on DSP204/DSP206 V0104 and V0104P and DSP408 V0104 |
+| `crossovers-json` | | `outputs` with `hp` and `lp` frequency and mode per output, plus `inputs` on DSP204, DSP206 and DSP408 V0104 and V0104P |
 | `fir-mode-json` | `channel=Out1` through `Out8` | Channel and active FIR/IIR mode |
 | `active-preset-slot` | | Active preset slot `F00` or `U01` through `U19` |
 | `presets-json` | | `active_name` and `slots` with the 19 user slots and their names |
@@ -454,7 +456,7 @@ Each structured dynamics response includes `firmware` and lists entries
 in channel order. Each entry includes `channel`. Saved gate release and
 hold times can be below the write minimum of 10 ms.
 Compressor and limiter reads return the saved 16-bit ratio and knee values.
-Compact limiter reads report the fixed ratio index 15. The FIR408 console
+Classic limiter reads report the fixed ratio index 15. The FIR408 console
 shows a read-only record if either value is outside its editing range.
 
 Cached channel, routing, EQ, crossover, dynamics, and FIR mode responses include a
@@ -712,6 +714,9 @@ release (ms), and knee (dB) for `Out1` through `Out8` on FIR408 V0113P.
 On DSP204 and DSP206 V0104 and V0104P, direct LAN gate reads cover `InA`
 and `InB`. `--output-compressors <IPv4> [Port]` and `--limiters` read the
 four or six physical outputs. The limiter ratio is fixed at index `15`.
+DSP408 V0104P supports read-only gate settings on `InA` through `InD`, and
+read-only compressor and limiter settings on `Out1` through `Out8`. These
+commands also accept `--usb-device /dev/hidrawN` on a USB-enabled build.
 
 The `-json` forms of these commands accept the same address and port
 arguments and return the structured settings used by the HTTP API.
@@ -727,11 +732,11 @@ Their `--peq-json` and `peq-json` responses also report the channel-wide
 `--crossovers <IPv4> [Port]` shows the high-pass and low-pass frequency
 and mode for each channel with IIR crossover settings. DSP204 and DSP206
 V0104 and V0104P report two inputs and, respectively, four or six outputs.
-DSP408 V0104 reports four inputs and eight outputs. FIR408 V0113P reports
+DSP408 V0104 and V0104P report four inputs and eight outputs. FIR408 V0113P reports
 eight outputs. `--crossovers-json` and the direct HTTP endpoints provide
 the same readback, including with the optional local USB transport.
 The [standalone Live Meters preview](#standalone-metering) offers a
-separate **Read crossovers** button for DSP204 and DSP206.
+separate **Read crossovers** button for DSP204, DSP206 and DSP408 V0104P.
 
 `--fir <IPv4> [Port]` reads the saved FIR settings for `Out1` through
 `Out8` on FIR408 V0113P. For `bypass`, it shows only the filter type.

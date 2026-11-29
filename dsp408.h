@@ -162,7 +162,9 @@ extern const char supported_firmware[];
 extern const char fir408_v0115p_firmware[];
 extern const char dsp408_v0104_firmware[];
 extern const char dsp408_v0104p_firmware[];
-enum { COMPACT_INPUT_COUNT = 2, COMPACT_INPUT_RECORD_STRIDE = 140,
+enum { CLASSIC_INPUT_RECORD_STRIDE = 140,
+       V0104_OUTPUT_RATIO_ADDRESS = 654, V0104_OUTPUT_RECORD_STRIDE = 104,
+       COMPACT_INPUT_COUNT = 2,
        COMPACT_OUTPUT_RATIO_ADDRESS = 370, COMPACT_OUTPUT_RECORD_STRIDE = 100 };
 struct compact_dsp_profile {
     const char *firmware;
