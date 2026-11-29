@@ -396,6 +396,24 @@ and API endpoints, see the operation reference.
   After restoration, the device returned all 32 original configuration
   blocks byte for byte.[^web-live-validation]
 
+## Mini and Mini Pro USB verification
+
+The original firmware handlers for `4x4MINI V010` build `20230511A`
+and `4x4MINIPRO V010` build `20230106A` were exercised in emulation.
+The matching replies were replayed through the Linux hidraw fixture and
+the CLI and CGI readers. Each model provides ten configuration blocks.
+Blocks 0–8 carry 50 data bytes and block 9 carries 30. The meter reply has
+eight Q27 slots, a compressor status byte, and shared input SIGNAL and CLIP.
+[Mini readback layout and meter scale](mini-usb-meters.md)
+
+On both firmware builds, recalling an empty user slot reports the
+requested slot and loads the factory settings. The CLI checks occupancy
+before sending a user recall. After a bare ACK it verifies the full
+configuration readback, the current slot and the active name. The local
+browser simulator exercises preset recall and store with in-memory
+records. [USB preset recall](usb.md#recall-a-mini-preset-from-the-shell) ·
+[Local simulator](mini-usb-meters.md#try-presets-in-the-local-simulator)
+
 ## Evidence sources
 
 The footnotes identify the vendor editor analyses, DSP Raider captures,

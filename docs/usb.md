@@ -2,9 +2,10 @@
 
 [Project overview](../README.md) · [USB API reference](reference.md#usb-http-mode)
 
-Run these commands from the root of the repository on a Linux host.
-The C50 update package contains the Ethernet build. Build the USB binary
-separately with `make USB=1`.
+Run these commands from the root of the repository on a Linux host with a
+USB port and hidraw support. The Archer C50 v6 deployment uses Ethernet.
+Build the local USB binary with `make USB=1`. To try Mini and Mini Pro
+without a DSP attached, use the [local simulator](mini-usb-meters.md#try-presets-in-the-local-simulator).
 
 ## Identify the USB device
 
@@ -21,6 +22,12 @@ write access, and the HID report descriptor. It reads kernel metadata
 without opening the device node or sending DSP commands. It shows the name
 reported by Linux.
 
+If the utility reports no matching interface, use `lsusb -d 0168:0821`
+from the `usbutils` package to check whether Linux enumerated the DSP.
+If Linux sees the interface, check the hidraw driver and the access flags
+printed by the utility. A matching vendor and product ID identifies the
+USB interface. The next step reads the actual firmware identity.
+
 ## Read a DSP over USB
 
 On a Linux or OpenWrt system with a USB host port and Linux hidraw support,
@@ -32,10 +39,11 @@ commands send HID requests and receive DSP replies.
 ```sh
 make USB=1
 ./build/usb/dsp408-info --usb-device /dev/hidraw6
-./build/usb/dsp408-info --dump --usb-device /dev/hidraw6 > before.json
 ./build/usb/dsp408-info --meters-json --usb-device /dev/hidraw6
 ```
 
+Use `--dump --usb-device /dev/hidraw6` for the raw configuration blocks
+on a firmware with dump support. Save the output to a file for analysis.
 The CLI verifies the selected USB interface's ID and 64-byte report
 descriptor. Identification prints the DSP's firmware string. FIR408 V0113P
 and DSP408 V0104 support USB reads for configuration dumps, channel settings,
@@ -66,6 +74,8 @@ Use `--channel-status` for the active preset and eight channel settings
 as JSON. Use `--status` to include one meter sample and the shared input
 indicators.
 Use `--mini-links` or `--mini-links-json` for the input and output link groups.
+For creating or dissolving a group from the local CLI, follow the
+[checked USB link workflow](channel-links.md#mini-and-mini-pro-over-usb).
 Use `--crossovers` or `--crossovers-json` for the high-pass and low-pass
 settings of Out1 through Out4. JSON preserves both raw fields per filter.
 Use `--peq` or `--peq-json` followed by an output ID for its seven EQ bands

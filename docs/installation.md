@@ -144,6 +144,22 @@ python3 tests/install_web_service.py \
 The installer puts the application in `/etc/dsp408`, makes `dspctl`
 available on the SSH command path, and enables `/etc/init.d/dsp408`.
 
+### Install the LAN channel link editor
+
+Use the same MIPS binary and HTTPS credential directory for the LAN
+link editor. Pass `--link-editor` as the install mode in place of
+`--sample`. This starts the meter service and enables checked LAN link
+editing in **Diagnostics → Channel links** and through `dspctl`.
+
+```sh
+credentials="$HOME/.local/share/dsp408/web-access"
+python3 tests/install_web_service.py \
+  --router archer-c50 --binary build/openwrt/dsp408-info \
+  --link-editor --credentials "$credentials"
+```
+
+See the [supported firmware and link edit workflow](channel-links.md#lan).
+
 ## Open the console on a phone or computer
 
 1. Join the C50's LAN Wi-Fi or plug into a LAN port. If the phone reports
@@ -163,10 +179,16 @@ curl -fsS -H 'X-HTTP-Method-Override: GET' "$dsp_api/capabilities"
 curl -fsS -H 'X-HTTP-Method-Override: GET' "$dsp_api/cached-status"
 ```
 
+Use the router IP first when checking phone access. If the IP works and
+`dsp408.lan` fails, check the phone's DNS settings and the local record
+below. If HTTPS reports an untrusted issuer, install the public CA
+certificate from the credential step on that client.
+
 When `dspctl connection` reports `syncing`, the service is still reading
 the DSP's configuration. If it stays `offline`, check the DSP's address,
-power and LAN connection. Use the certificate from the previous step
-if the browser reports an untrusted issuer.
+power and Ethernet link. Internet access on the phone is a separate
+check. The [Wi-Fi uplink guide](reference.md#wi-fi-uplink) covers Internet
+access through the C50.
 
 See the [SSH command reference](reference.md#control-the-configured-fir408-over-ssh),
 [API reference](reference.md#http-api-v1), and [OpenAPI](../web/openapi.json)

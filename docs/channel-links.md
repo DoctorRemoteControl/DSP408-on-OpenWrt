@@ -11,11 +11,13 @@ Dissolving a group keeps the settings currently stored in each member.
 A proposed FIR408 configuration may consume up to 4096 active taps across
 both banks.
 
-In the authenticated HTTPS console, open **Diagnostics → Channel links**.
+On a C50 with the [LAN link editor installed](installation.md#install-the-lan-channel-link-editor),
+sign in to the HTTPS console and open **Diagnostics → Channel links**.
 Read the current groups, select the operation and channels, then review and
 confirm the plan. The browser keeps the saved plan if readback is interrupted.
 
-For direct LAN CLI access, or through the configured local service:
+Replace the example target `192.0.2.10` with your DSP address for the
+direct commands. The `dspctl` commands use the target configured on the C50.
 
 ```sh
 dsp408-info --link-edit-capabilities 192.0.2.10

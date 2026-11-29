@@ -17,6 +17,7 @@ optional local console name is `dsp408.lan`. [Installation](installation.md)
 - [HTTP API](#http-api-v1)
 - [Wi-Fi uplink](#wi-fi-uplink)
 - [Direct CLI commands](#run-on-the-archer-c50)
+- [Checked channel link edits](channel-links.md)
 - [Stored test tone](#stored-test-tone)
 - [Build and test](#build-and-test)
 - [Protocol and hardware verification](protocol.md)
@@ -61,8 +62,7 @@ clips. The marker stays until a newer clip, a firmware change, or a page reload.
   On a landscape phone the editor opens full screen when supported. Swipe up
   from the plot background to the selected band's controls. Swipe down from
   the top of the controls to return, or tap **Curve** and **Band** in the header.
-  Drag a numbered point on the plot to adjust that band. Turning the phone or
-  changing pages keeps its selection and drafts. Larger landscape screens show
+  Turning the phone or changing pages keeps the selection and drafts. Larger landscape screens show
   the plot and controls side by side.
   On a landscape phone the green curve includes all enabled bands. The dashed
   curve previews the selected filter even while it is bypassed.
@@ -89,8 +89,10 @@ clips. The marker stays until a newer clip, a firmware change, or a page reload.
   the chart. **Compare outputs** on an output channel opens its row directly.
   The V0104 Channel view also shows read-only high-pass and low-pass
   settings for all four inputs.
-  DSP408 V0104 reports its output filters read-only. FIR408 V0113P supports
-  individual high-pass and low-pass writes in edit mode.
+  In this console, DSP408 V0104 provides read-only output filters.
+  FIR408 V0113P supports individual high-pass and low-pass writes in edit
+  mode. Use the [direct LAN commands](#run-on-the-archer-c50) for verified
+  independent-channel writes on DSP408 V0104.
 - **Diagnostics** shows the active preset and loads the 19 user slots
   when you open **Presets**. The preset name in the header opens the same controls.
   In edit mode you can recall `F00` or `U01` through `U19` and save the
@@ -388,6 +390,9 @@ writes and FIR import. Read the connected firmware from `/v1/meters`.
 Mini and Mini Pro V010 support `presets`, `presets-json`,
 `active-preset-slot`, `preset-name` and `preset-name-json` over USB.
 The preset directory contains 30 user slots with names and availability.
+The separate [USB shell command](usb.md#recall-a-mini-preset-from-the-shell)
+can recall a preset on either Mini. For saving and recall in a browser
+with a simulated device, use the [Mini preview](mini-usb-meters.md#try-presets-in-the-local-simulator).
 FIR-specific detail, Wi-Fi uplink, `cached-status` and `refresh-status`
 routes are outside the USB API. The stock Archer console deployment
 uses the Ethernet broker and its settings snapshot.
@@ -396,10 +401,11 @@ The optional meter daemon adds only `live-meters`. Its Unix socket and
 the CGI must use the same device, lock file and service account. A direct
 CGI read pauses the daemon and acquires the shared lock while its child
 process reads the DSP. A later live meter request can reopen the device
-and retain that session for subsequent samples. The daemon does not
-synchronize settings or lend its handle. If using the CLI separately
-while these processes run, take the same locks in order or stop the
-meter process before accessing the device.
+and retain that session for subsequent samples. The CGI is the regular
+entry point for reads while live metering is running. The Mini shell
+recall reserves the local HID device for the full transaction. Close
+continuous meter views and other controllers, then let their device
+sessions finish before running it.
 
 ### Wi-Fi uplink
 

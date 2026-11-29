@@ -217,8 +217,16 @@ The direct CLI also supports [preset recall](usb.md#recall-a-mini-preset-from-th
 
 ### Try presets in the local simulator
 
-In the Linux test environment, run `make mini-preview`. Open the printed
-address, choose Mini or Mini Pro, and open **Mini settings → Presets**.
+From the repository root on Linux, run `make mini-preview`. Open the
+printed localhost URL, choose Mini or Mini Pro, and open **Mini settings
+→ Presets**. Use Ctrl+C in the terminal to stop the preview. If port 8080
+is in use, build the runner and choose another localhost port.
+
+```sh
+make build/usb/test-dsp408-hidraw
+python3 tests/run_mini_preview.py --port 8081
+```
+
 Each simulated device starts with a working configuration named `Unsaved Live`,
 factory preset `F00` and two occupied user slots, `U01` and `U30`. The other
 user slots can receive a copy of the working configuration. Saving to an
