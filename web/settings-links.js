@@ -5,8 +5,10 @@ const savedPlanKey = "dsp408.channel-link-plan.v1";
 const planToken = /^v1-[cd]-[0-9a-f]{157}$/;
 const channelId = /^(In[A-D]|Out[1-8])$/;
 
-function validPlan(plan) {
-  return planToken.test(plan?.plan) && typeof plan.firmware === "string" && typeof plan.endpoint === "string" &&
+function validPlan(plan, hosted = false) {
+  const token = plan?.plan;
+  const validToken = hosted ? typeof token === "string" && token.length > 0 && token.length <= 16384 : planToken.test(token);
+  return validToken && typeof plan.firmware === "string" && typeof plan.endpoint === "string" &&
     Number.isInteger(plan.active_slot) && ["create", "dissolve"].includes(plan.operation) &&
     Array.isArray(plan.members) && plan.members.length >= 2 && plan.members.every((id) => channelId.test(id));
 }
@@ -51,7 +53,7 @@ export function mountLinkEdits(panel, device, settings, token) {
   const result = status(panel);
 
   let state;
-  let plan = savedPlan();
+  let plan = device.host ? undefined : savedPlan();
   let working = false;
 
   function post(action, values) {
@@ -89,6 +91,12 @@ export function mountLinkEdits(panel, device, settings, token) {
         !Array.isArray(data.inputs) || !Array.isArray(data.outputs)) {
       throw new Error(t("Invalid response from the router"));
     }
+    if (device.host) {
+      const saved = data.saved_plan;
+      if (saved && (!validPlan(saved, true) || saved.endpoint !== data.endpoint || saved.firmware !== data.firmware))
+        throw new Error(t("Invalid saved link plan"));
+      plan = saved;
+    }
     return data;
   }
 
@@ -103,7 +111,8 @@ export function mountLinkEdits(panel, device, settings, token) {
       input.name = "link-channel";
       input.value = row.channel;
       input.disabled = create && row.state !== "independent";
-      const group = row.state === "linked" && Array.isArray(row.members) ? ` · ${row.members.join(", ")}` : "";
+      const group = row.state === "linked" && Array.isArray(row.members) ? ` · ${row.members.join(", ")}` :
+        device.host && row.state !== "independent" ? ` · ${t("Unknown")}` : "";
       const label = element("label");
       label.append(input, document.createTextNode(row.channel + group));
       selection.append(label);
@@ -120,7 +129,7 @@ export function mountLinkEdits(panel, device, settings, token) {
     review.append(element("p", "", createPlan ?
       t("The leader's processing settings replace the followers' settings.") :
       t("Each channel keeps its current stored settings.")));
-    if (createPlan && plan.fir_taps !== undefined) {
+    if (createPlan && (plan.fir_taps !== undefined || plan.copies_fir === true)) {
       review.append(element("p", "", t("The DSP also copies the leader's stored FIR coefficients.")));
     }
     if (plan.fir_taps !== undefined) review.append(element("p", "", t("Planned FIR taps: {0} / 4096", plan.fir_taps)));
@@ -137,9 +146,10 @@ export function mountLinkEdits(panel, device, settings, token) {
         const data = await post("link-edit-apply", { value: saved.plan, arg1: "1" });
         if (data?.ok !== true) throw new Error(t("Invalid response from the router"));
         plan = undefined;
-        savePlan(undefined);
+        if (!device.host) savePlan(undefined);
         feedback(result, "success", t("Channel links confirmed by DSP readback."));
         try {
+          if (device.host) await device.getCapabilities();
           state = await readState();
         } catch {
           // The verified apply reply remains valid even if the next read fails.
@@ -147,11 +157,19 @@ export function mountLinkEdits(panel, device, settings, token) {
       }, (error) => t("The link plan is still saved. {0}", error.message));
     });
     forget.addEventListener("click", () => {
-      plan = undefined;
-      savePlan(undefined);
-      feedback(result, "", "");
-      render();
-      sync();
+      if (device.host) {
+        run(t("Discard saved link plan"), async () => {
+          const reply = await post("link-edit-discard", { value: plan.plan });
+          if (reply?.ok !== true) throw new Error(t("Invalid saved link plan"));
+          plan = undefined;
+        });
+      } else {
+        plan = undefined;
+        savePlan(undefined);
+        feedback(result, "", "");
+        render();
+        sync();
+      }
     });
     actions.append(apply, forget);
     review.append(actions);
@@ -181,16 +199,19 @@ export function mountLinkEdits(panel, device, settings, token) {
     const selected = Array.from(selection.querySelectorAll("input:checked"), (input) => input.value).join("+");
     run(t("Reading channel links…"), async () => {
       const data = await post("link-edit-preview", { value: operation.value, channel: selected });
-      if (!validPlan(data) || data.endpoint !== state?.endpoint || data.firmware !== state.firmware) {
+      if (!validPlan(data, Boolean(device.host)) || data.endpoint !== state?.endpoint || data.firmware !== state.firmware) {
         throw new Error(t("Invalid response from the router"));
       }
       plan = data;
-      savePlan(plan);
+      if (!device.host) savePlan(plan);
     });
   });
   selection.addEventListener("change", sync);
   for (const control of [operation, bank]) control.addEventListener("change", () => { render(); sync(); });
   render();
   sync();
+  if (device.host) Promise.allSettled(device.pendingWork).then(() => {
+    if (settings.sameView(token) && !device.busy && !state) read.click();
+  });
   return sync;
 }

@@ -50,8 +50,8 @@ function bandResponse(band, frequency, mode) {
 }
 
 export function eqResponse(bands, frequency, selected, mode = "magnitude", previewBypass = false) {
-  const values = bands.map(band => band.bypass ? 0 : bandResponse(band, frequency, mode));
-  const selectedValue = previewBypass && bands[selected].bypass
+  const values = bands.map(band => !band || band.bypass ? 0 : bandResponse(band, frequency, mode));
+  const selectedValue = previewBypass && bands[selected]?.bypass
     ? bandResponse(bands[selected], frequency, mode) : values[selected];
   return [values.reduce((sum, value) => sum + value, 0), selectedValue];
 }
@@ -59,6 +59,7 @@ export function eqResponse(bands, frequency, selected, mode = "magnitude", previ
 function sampleResponse(bands, selected, mode, previewBypass) {
   const points = Array.from({ length: 257 }, (_, index) => minFrequency * Math.exp(logSpan * index / 256));
   for (const band of bands) {
+    if (!band) continue;
     const centre = band.frequency_hz;
     const width = 1 / (2 * band.q);
     points.push(centre * Math.exp(-width), centre, centre * Math.exp(width));
@@ -213,6 +214,7 @@ export function createEqCurve(parent, { count, selectBand, editable, valuesForBa
     if (!scale || mode === "phase") return;
     for (const [index, band] of bands.entries()) {
       const handle = handles[index];
+      if (!band) continue;
       const gain = gainTypes.has(band.type) ? band.gain_db : 0;
       handle.style.left = `${scale.x(clamp(band.frequency_hz, minFrequency, maxFrequency))}px`;
       handle.style.top = `${scale.y(gain)}px`;
@@ -224,12 +226,15 @@ export function createEqCurve(parent, { count, selectBand, editable, valuesForBa
   function updatePlot() {
     if (figure.hidden || !bands.length) return;
     const phone = phoneLayout.matches;
-    rows = sampleResponse(bands, selected, mode, phone);
+    handles.forEach((handle, index) => { handle.hidden = mode === "phase" || !bands[index]; });
+    const partial = bands.some(band => !band);
+    rows = bands.some(Boolean) ? sampleResponse(bands, selected, mode, phone) : [];
+    canvas.hidden = !rows.length;
     caption.textContent = mode === "phase" ? t("Estimated PEQ phase") : t("Estimated PEQ magnitude");
-    totalLabel.textContent = phone && bands.every(band => band.bypass) ? t("All bands bypassed") : t("All active bands");
-    selectedLabel.textContent = phone && bands[selected].bypass ? t("Band {0} · Bypass preview", selected + 1)
+    totalLabel.textContent = partial ? t("Known bands only") : phone && bands.every(band => band.bypass) ? t("All bands bypassed") : t("All active bands");
+    selectedLabel.textContent = !bands[selected] ? t("Band data unavailable") : phone && bands[selected].bypass ? t("Band {0} · Bypass preview", selected + 1)
       : `Band ${selected + 1}${bands[selected].bypass ? t(" · Bypassed") : ""}`;
-    canvas.setAttribute("aria-label", t("{0} from 20 Hz to 20 kHz for all active bands and {1}", caption.textContent, selectedLabel.textContent));
+    canvas.setAttribute("aria-label", partial ? [caption.textContent, totalLabel.textContent, selectedLabel.textContent].join(" · ") : t("{0} from 20 Hz to 20 kHz for all active bands and {1}", caption.textContent, selectedLabel.textContent));
     render();
   }
 

@@ -1,0 +1,142 @@
+import { t } from "./i18n.js";
+import { button, element, option, status } from "./settings-fields.js";
+
+const transports = { tcp: "Ethernet", usb: "USB", registered: "Registered device", simulation: "Simulator" };
+let fieldId = 0;
+function field(text, input) {
+  const label = element("label", "field");
+  const caption = element("span", "", text);
+  caption.id = `host-field-${++fieldId}`;
+  input.setAttribute("aria-labelledby", caption.id);
+  label.append(caption, input);
+  return label;
+}
+
+export async function openConsoleHost() {
+  const panel = element("details", "shell host-connection");
+  panel.id = "host-connection";
+  panel.open = true;
+  const title = element("summary", "", t("Device connection"));
+  panel.append(title);
+  const main = document.querySelector("main");
+  main.before(panel);
+  main.hidden = true;
+  document.querySelector("#open-presets").disabled = true;
+  const message = status(panel);
+  try {
+    const { createHost } = await import("./console-adapter.js");
+    const adapter = await createHost();
+    const state = await adapter.describe();
+    if (!Array.isArray(state.transports) || typeof state.connected !== "boolean" ||
+        (state.connected && (!Array.isArray(state.inputs) || !Array.isArray(state.outputs) || !Array.isArray(state.reads)))) {
+      throw new Error(t("The device returned incomplete connection information."));
+    }
+    const switchDevice = state.connected && state.transports.includes("registered");
+    const leaving = () => panel.dispatchEvent(new Event("disconnecting", { cancelable: true }));
+    const form = element("form", "host-fields");
+    const transport = element("select");
+    const address = element("input"), port = element("input"), target = element("select");
+    address.required = true;
+    address.value = state.target?.address ?? "";
+    port.type = "number";
+    port.min = "1";
+    port.max = "65535";
+    port.required = true;
+    port.value = state.target?.port ?? 9761;
+    for (const id of state.transports) {
+      if ((!switchDevice || id === "registered") && Object.hasOwn(transports, id)) transport.append(option(id, t(transports[id])));
+    }
+    if (state.transports.includes(state.target?.transport)) transport.value = state.target.transport;
+    const addressField = field(t("DSP address"), address);
+    const portField = field(t("Port"), port);
+    const targetField = field(t("Device"), target);
+    const refresh = button(t("Refresh devices"));
+    const connect = button(switchDevice ? t("Select device") : t("Connect"), "submit");
+    connect.id = "host-connect";
+    form.append(field(t("Connection type"), transport), addressField, portField, targetField, refresh, connect);
+    const actions = element("div", "settings-actions");
+    const disconnect = button(t("Disconnect"));
+    disconnect.id = "host-disconnect";
+    actions.append(disconnect);
+    if (typeof adapter.manage === "function") {
+      const manage = button(t("Manage devices"));
+      manage.addEventListener("click", () => run(async () => { if (leaving()) await adapter.manage(); }));
+      actions.append(manage);
+    }
+    if (typeof adapter.quit === "function") {
+      const quit = button(t("Quit application"));
+      quit.addEventListener("click", () => run(async () => { if (!leaving()) return; await adapter.quit(); form.hidden = true; actions.hidden = true; }));
+      actions.append(quit);
+    }
+    panel.append(form, actions);
+    panel.open = !state.connected;
+    title.textContent = state.connected && state.label ? t("Device connection · {0}", state.label) : t("Device connection");
+    form.hidden = state.connected && !switchDevice;
+    disconnect.hidden = !state.connected || state.readOnly && !state.transports.length;
+    let busy = false;
+    async function run(work) {
+      if (busy) return;
+      busy = true;
+      panel.inert = true;
+      message.textContent = "";
+      try { await work(); }
+      catch (error) { message.textContent = error.message; }
+      finally { busy = false; panel.inert = false; }
+    }
+    let revision = 0;
+    async function listTargets() {
+      const key = ++revision, kind = transport.value;
+      const tcp = kind === "tcp";
+      addressField.hidden = portField.hidden = !tcp;
+      address.disabled = port.disabled = !tcp;
+      targetField.hidden = refresh.hidden = tcp;
+      target.replaceChildren();
+      message.textContent = "";
+      connect.disabled = !tcp;
+      if (!kind || tcp) return;
+      try {
+        const devices = await adapter.listTargets(kind);
+        if (key !== revision) return;
+        for (const device of devices) target.append(option(device.id, device.label));
+        if (devices.some(device => device.id === state.target?.id)) target.value = state.target.id;
+        connect.disabled = !target.options.length;
+        if (connect.disabled) message.textContent = t("No device available");
+      } catch (error) { if (key === revision) message.textContent = error.message; }
+    }
+    transport.addEventListener("change", listTargets);
+    refresh.addEventListener("click", listTargets);
+    form.addEventListener("submit", event => {
+      event.preventDefault();
+      if (connect.disabled) return;
+      const kind = transport.value;
+      const selected = kind === "tcp" ? { transport: kind, address: address.value.trim(), port: Number(port.value) }
+        : { transport: kind, id: target.value };
+      void run(async () => { if (!leaving()) return; await adapter.connect(selected); location.reload(); });
+    });
+    disconnect.addEventListener("click", () => run(async () => {
+      if (!leaving()) return;
+      await adapter.disconnect();
+      location.reload();
+    }));
+    if (!form.hidden) await listTargets();
+    main.hidden = !state.connected;
+    return { adapter, state };
+  } catch (error) {
+    message.textContent = error.message;
+    const retry = button(t("Retry"));
+    retry.addEventListener("click", () => location.reload());
+    panel.append(retry);
+    return { state: { connected: false, inputs: [], outputs: [], reads: [] } };
+  }
+}
+
+export function hostRequest(host, url, options, signal) {
+  const request = new URL(url, document.baseURI);
+  const operation = request.pathname.split("/").pop();
+  const method = options?.method?.toUpperCase() ?? "GET";
+  if (method === "GET" && !["status", "meters", "capabilities"].includes(operation) &&
+      !host.state.reads.includes(operation)) throw new Error(t("Unavailable for this device connection"));
+  if (method !== "GET" && host.state.readOnly) throw new Error(t("Read-only"));
+  const body = options?.body instanceof Blob ? options.body : Object.fromEntries(new URLSearchParams(options?.body));
+  return host.adapter.request(operation, { method, query: Object.fromEntries(request.searchParams), body, signal });
+}

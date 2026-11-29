@@ -1,5 +1,6 @@
 """Compare the console's field definitions with the API it calls."""
 
+from hashlib import sha256
 import json
 from pathlib import Path
 from struct import pack
@@ -14,6 +15,20 @@ class UIContractTest(unittest.TestCase):
     def setUpClass(cls):
         script = Path(__file__).with_name("ui_contract.mjs")
         cls.ui = json.loads(subprocess.check_output(["node", "--experimental-default-type=module", script]))
+
+    def test_pinned_shared_console_assets(self):
+        web = Path(__file__).resolve().parents[1] / "web"
+        manifest = json.loads((web / "console-ui.json").read_text())
+        self.assertRegex(manifest["revision"], r"^[a-f0-9]{40}$")
+        for name in ("index.html", "settings-host.js", "settings-eq-editor.js"):
+            self.assertIn(name, manifest["sha256"])
+        flat_assets = {entry.name for entry in web.iterdir() if entry.is_file()}
+        self.assertEqual(flat_assets, set(manifest["sha256"]) | {"openapi.json", "console-ui.json"})
+        for name, expected in manifest["sha256"].items():
+            with self.subTest(asset=name):
+                self.assertEqual(Path(name).name, name)
+                self.assertFalse((web / name).is_symlink())
+                self.assertEqual(sha256((web / name).read_bytes()).hexdigest(), expected)
 
     def assert_field_matches(self, field, schema):
         if "choices" in field:

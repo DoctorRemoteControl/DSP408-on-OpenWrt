@@ -36,13 +36,13 @@ function matrixTable(inputIds, outputIds, channels, onSelect) {
     });
   });
   function update(rows) {
-    rows.forEach(({ inputs, values }, out) => {
+    rows.forEach(({ inputs, values, unknown }, out) => {
       inputIds.forEach((input, index) => {
         const { cell, state, gain } = cells[out][index];
         const enabled = inputs.includes(input);
-        state.textContent = enabled ? t("On") : t("Off");
-        gain.textContent = displayDecimal(values[index]);
-        cell.dataset.enabled = String(enabled);
+        state.textContent = unknown.includes(input) ? t("Unknown") : enabled ? t("On") : t("Off");
+        gain.textContent = values[index] == null ? "—" : displayDecimal(values[index]);
+        cell.dataset.enabled = unknown.includes(input) ? "unknown" : String(enabled);
         cell.setAttribute("aria-label",
           t("{0} to {1}, {2}, {3} dB", channelLabel(channels, input), channelLabel(channels, outputIds[out]), state.textContent, gain.textContent));
       });
@@ -84,14 +84,15 @@ export function createRoutingView(device, settings, forms, routingControls) {
       throw new Error(t("Incomplete routing matrix response for {0}", channel));
     }
     const values = row.inputs.map((point, index) => {
-      if (point?.channel !== inputIds[index] || !Number.isFinite(point.gain_db) ||
-          typeof point.enabled !== "boolean") {
+      if (point?.channel !== inputIds[index] || (!Number.isFinite(point.gain_db) && !(device.host && point.gain_db === null)) ||
+          (typeof point.enabled !== "boolean" && !(device.host && point.enabled === null))) {
         throw new Error(t("Invalid routing matrix crosspoint for {0}", channel));
       }
-      return point.gain_db.toFixed(1);
+      return point.gain_db === null ? null : point.gain_db.toFixed(1);
     });
     const inputs = row.inputs.filter((point) => point.enabled).map((point) => point.channel);
-    return { inputs, values };
+    const unknown = row.inputs.filter(point => point.enabled === null).map(point => point.channel);
+    return { inputs, values, unknown };
   }
 
   function routeForm(panel, channel, token, { values, readBack, fromCache, getSettingsVersion }) {
@@ -168,7 +169,7 @@ export function createRoutingView(device, settings, forms, routingControls) {
       };
       record.update = renderForm({
         values: record.values, readBack, fromCache: cachedSettings,
-        getSettingsVersion: cachedSettings ? () => record.settingsVersion : undefined,
+        getSettingsVersion: (cachedSettings || device.host) ? () => record.settingsVersion : undefined,
       });
     };
     const panels = outputIds.map((channel, index) => {
@@ -178,14 +179,15 @@ export function createRoutingView(device, settings, forms, routingControls) {
       title.dataset.refreshFocus = `${channel}-title`;
       panel.dataset.channel = channel;
       panel.append(element("h4", "", t("Inputs routed to {0}", channel)));
-      bind((rows) => rows[index].inputs, (state) => routeForm(panel, channel, token, state));
+      if (initial.rows[index].unknown.length) panel.append(element("p", "", t("Unknown")));
+      else bind((rows) => rows[index].inputs, (state) => routeForm(panel, channel, token, state));
       panel.append(element("h4", "", t("Crosspoint gain")));
       const gains = inputIds.map((input, inputIndex) => {
         const gain = element("div", "routing-gain");
         panel.append(gain);
         bind((rows) => [rows[index].values[inputIndex]], (state) => valueFields(gain, {
           op: "matrix-gain", channel, token, specs: [matrixGainField(input)], prefix: [input],
-          ...state,
+          ...state, values: state.values.map(value => value ?? "—"),
         }));
         return gain;
       });
