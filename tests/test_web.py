@@ -215,6 +215,8 @@ class WebTest(unittest.TestCase):
         self.assertEqual(api["openapi"], "/openapi.json")
         self.assertIs(api["write_enabled"], True)
         self.assertNotIn("live-meters", api["read"])
+        self.assertNotIn("mini-links", api["read"])
+        self.assertNotIn("mini-links-json", api["read"])
         self.assertEqual(api["read"]["status"], {"query": [], "response": "json"})
         self.assertEqual(api["read"]["peq"], {"query": ["channel"], "response": "text"})
         for operation in ("gain", "mute", "delay", "phase", "name"):
@@ -325,6 +327,25 @@ esac
                 self.assert_response(self.request(path_info=path, query="op=capabilities"), 404)
         self.assert_response(self.request(), 400)
 
+    def test_mini_link_reads_do_not_contact_the_lan_broker(self):
+        socket_path = self.lock.with_suffix(".sock")
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as broker:
+            broker.bind(str(socket_path))
+            broker.listen()
+            with self.lock.open("wb") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                for operation in ("mini-links", "mini-links-json"):
+                    self.assert_api_response("get", operation, self.request(
+                        path_info=f"/v1/{operation}", meter_socket=socket_path), 404)
+                    self.assert_api_response("get", operation, self.request(
+                        query=f"op={operation}", meter_socket=socket_path), 404)
+                    result = subprocess.run([*RUNNER, "--control", str(self.lock), str(socket_path), "get", operation],
+                                            text=True, capture_output=True, timeout=3)
+                    self.assert_response(result, 404)
+            broker.setblocking(False)
+            with self.assertRaises(BlockingIOError):
+                broker.accept()
+
     def test_named_operations_reject_conflicting_or_misplaced_arguments(self):
         for status, request in (
             (400, {"path_info": "/v1/status", "query": "op=meters"}),
@@ -354,7 +375,7 @@ esac
         self.assertIn("get", paths[API_PATH])
         operations = {(path.removeprefix(API_PATH + "/"), method)
                       for path, methods in paths.items() if path.startswith(API_PATH + "/")
-                      for method in methods}
+                      for method, operation in methods.items() if not operation.get("x-dsp408-usb-only")}
         self.assertEqual(operations, {(op, "get") for op in index["read"]} |
                          {(op, "post") for op in index["write"]})
         for group, method in (("read", "get"), ("write", "post")):
@@ -411,8 +432,10 @@ esac
                 for key, value in query.items():
                     validate(parameters[key], value, f"{name}.{key}")
                 result = self.cgi(server, path_info="/v1" + path.removeprefix(API_PATH), query=urlencode(query))
-                # The preview fixture identifies as FIR408. Compact tone success is tested against compact frames.
-                self.assert_api_response("get", name, result, 409 if name == "test-tone" else 200)
+                # The preview fixture uses the FIR408 LAN API.
+                status = 404 if methods["get"].get("x-dsp408-usb-only") else (
+                    409 if name == "test-tone" else 200)
+                self.assert_api_response("get", name, result, status)
 
     def test_dsp_numeric_boundaries_match_openapi(self):
         server = self.start_preview_dsp()

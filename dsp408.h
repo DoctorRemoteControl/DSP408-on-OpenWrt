@@ -67,7 +67,7 @@ enum {
 
 enum mode {
     IDENTIFY, METERS, CHANNELS, MATRIX, LIMITERS, GATES, INPUT_COMPRESSORS, OUTPUT_COMPRESSORS, PEQ,
-    CROSSOVERS, LINKS, PRESETS, NAMES, DUMP,
+    CROSSOVERS, LINKS, MINI_LINKS, PRESETS, NAMES, DUMP,
     FIR, FIR_MODE, STATUS, CHANNEL_STATUS, PRESET_NAME, ACTIVE_PRESET_SLOT, RECALL_PRESET, STORE_PRESET, CLIP,
     FIR_WINDOW, FIR_WINDOWS, FIR_FILE_NAME, FIR_BACKUP, FIR_IMPORT, METERS_JSON,
     TEST_TONE, SET_TEST_TONE_SOURCE, SET_TEST_TONE_SINE,
@@ -81,7 +81,7 @@ enum { FIR_COEFFICIENTS_UNAVAILABLE = 4 };
 enum { DSP_SYSTEM_INFO_UNAVAILABLE = 5 };
 enum { CROSSOVER_SETTINGS_UNSUPPORTED = 6, CROSSOVER_CHANNEL_LINKED = 7, COMPACT_CHANNEL_LINKED = 8, COMPACT_MATRIX_UNSUPPORTED = 9 };
 enum { COMPACT_DYNAMICS_UNSUPPORTED = 10, COMPACT_TONE_SELECTOR_INVALID = 11, TEST_TONE_UNSUPPORTED = 12 };
-enum { LINK_READ_UNSUPPORTED = 13 };
+enum { LINK_READ_UNSUPPORTED = 13, MINI_LINKS_UNSUPPORTED = 14 };
 enum { TEST_TONE_SINE_SELECTOR_MAX = 30 };
 enum { MODE_IIR = 0, MODE_FIR = 1 };
 enum { CROSSOVER_HP, CROSSOVER_LP, CROSSOVER_PASS_COUNT };
@@ -243,6 +243,9 @@ uint8_t fir408_enabled_limiters(const uint8_t *config);
 void decode_name(char *name, const uint8_t *bytes, size_t size);
 void print_json_string(const char *value);
 int read_channels(struct session *session, const char *name);
+#ifdef DSP408_ENABLE_USB
+int read_mini_links(struct session *session, const char *name, bool json);
+#endif
 int read_status(struct session *session, const char *name, bool include_meters);
 int read_matrix(struct session *session, const char *name, bool json);
 int read_presets(struct session *session, const char *name, bool json);
