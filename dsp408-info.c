@@ -117,6 +117,7 @@ static int run(struct session *session, const struct dsp_loan *loan, enum mode m
     bool direct_lan = true;
     bool scalar_write = mode == SET_GAIN || mode == SET_MUTE || mode == SET_DELAY;
     bool dynamics_read = mode == GATES || mode == LIMITERS || mode == OUTPUT_COMPRESSORS;
+    bool preset_read = mode == PRESETS || mode == PRESET_NAME || mode == ACTIVE_PRESET_SLOT;
     bool v0104p = strcmp(name, dsp408_v0104p_firmware) == 0;
     bool v0104p_read = v0104p && (meter_read || mode == CROSSOVERS || dynamics_read);
     bool v0115p_meter_read = meter_read && strcasecmp(name, fir408_v0115p_firmware) == 0;
@@ -146,6 +147,19 @@ static int run(struct session *session, const struct dsp_loan *loan, enum mode m
     }
 #ifdef DSP408_ENABLE_USB
     const char *mini = session->usb ? mini_firmware_for(name) : NULL;
+    if (session->usb && preset_read) {
+        if (!mini) {
+            fputs("USB preset reads require 4x4MINI V010 or 4x4MINIPRO V010.\n", stderr);
+            return 1;
+        }
+        if (reset_deadline(session) != 0)
+            return 1;
+        if (mode == PRESETS)
+            return read_presets(session, mini, json);
+        if (mode == PRESET_NAME)
+            return read_preset_name(session, mini, target, json);
+        return read_active_preset_slot(session, mini);
+    }
     if (mini && mode == LIMITERS) {
         fputs("Mini Limit is a compressor ratio mode. Use --output-compressors.\n", stderr);
         return 1;
@@ -205,7 +219,6 @@ static int run(struct session *session, const struct dsp_loan *loan, enum mode m
         bool dynamics_write = mode == SET_GATE || mode == SET_LIMITER || mode == SET_OUTPUT_COMPRESSOR;
         bool supports_compact_lan = compact_lan && (channel_read || scalar_write || peq_operation || matrix_operation ||
                                                    dynamics_read || dynamics_write);
-        bool preset_read = mode == PRESETS || mode == PRESET_NAME || mode == ACTIVE_PRESET_SLOT;
         bool supports_v0104 = channel_read || preset_read || mode == DUMP || mode == METERS_JSON ||
                               mode == MATRIX || mode == CROSSOVERS || mode == CLIP;
         if (identity_match != 0 && !(v0104 && supports_v0104) &&
@@ -479,19 +492,21 @@ static bool parse_name(const char *text, uint8_t name[CHANNEL_NAME_SIZE])
     return true;
 }
 
-static bool parse_preset_selector(const char *text, enum mode mode, unsigned *slot)
+static bool parse_preset_selector(const char *text, enum mode mode, bool usb, unsigned *slot)
 {
     if ((mode == PRESET_NAME && strcasecmp(text, "active") == 0) ||
         (mode == RECALL_PRESET && strcasecmp(text, "F00") == 0)) {
         *slot = 0;
         return true;
     }
-    unsigned max_slot = mode == PRESET_NAME ? V0104_PRESET_COUNT : PRESET_COUNT;
+    unsigned max_read_slot = usb ? MINI_PRESET_COUNT : V0104_PRESET_COUNT;
+    unsigned max_slot = mode == PRESET_NAME ? max_read_slot : PRESET_COUNT;
     if (strlen(text) == 3 && (text[0] == 'U' || text[0] == 'u'))
         return parse_integer(text + 1, "Preset slot", 1, max_slot, slot);
-    const char *choices = mode == PRESET_NAME ? "active or U01 through U20" :
-                          mode == RECALL_PRESET ? "F00 or U01 through U19" : "U01 through U19";
-    fprintf(stderr, "Preset must be %s.\n", choices);
+    if (mode == PRESET_NAME)
+        fprintf(stderr, "Preset must be active or U01 through U%02u.\n", max_slot);
+    else
+        fprintf(stderr, "Preset must be %s.\n", mode == RECALL_PRESET ? "F00 or U01 through U19" : "U01 through U19");
     return false;
 }
 
@@ -736,9 +751,11 @@ int run_dsp_command(int argc, char **argv, const struct dsp_loan *loan, struct d
         fprintf(output, "USB: %s [--dump | --meters | --meters-json | --clip | --channels | --names | --status | "
                         "--channel-status | --matrix | --matrix-json | --crossovers | --crossovers-json | "
                         "--gates | --gates-json | --output-compressors | --output-compressors-json | "
-                        "--limiters | --limiters-json | --test-tone | --test-tone-json] "
+                        "--limiters | --limiters-json | --test-tone | --test-tone-json | "
+                        "--presets | --presets-json | --active-preset-slot] "
                         "--usb-device /dev/hidrawN\n", argv[0]);
         fprintf(output, "     %s (--peq | --peq-json) <Out1..Out4> --usb-device /dev/hidrawN\n", argv[0]);
+        fprintf(output, "     %s (--preset-name | --preset-name-json) <active|U01..U30> --usb-device /dev/hidrawN\n", argv[0]);
         fprintf(output, "     %s --cgi --usb-device /dev/hidrawN <origin> <lock-file> [meter-socket]\n"
                         "     %s --meterd --usb-device /dev/hidrawN <lock-file> <meter-socket>\n",
                 argv[0], argv[0]);
@@ -757,6 +774,7 @@ int run_dsp_command(int argc, char **argv, const struct dsp_loan *loan, struct d
         case IDENTIFY: case DUMP: case METERS: case METERS_JSON: case CLIP:
         case CHANNELS: case NAMES: case STATUS: case CHANNEL_STATUS: case MATRIX: case CROSSOVERS:
         case GATES: case LIMITERS: case OUTPUT_COMPRESSORS: case TEST_TONE: case PEQ:
+        case PRESETS: case PRESET_NAME: case ACTIVE_PRESET_SLOT:
             usb_device = argv[address_arg + 1];
             break;
         default:
@@ -793,7 +811,7 @@ int run_dsp_command(int argc, char **argv, const struct dsp_loan *loan, struct d
             return 2;
         }
     } else if (mode == PRESET_NAME || mode == RECALL_PRESET || mode == STORE_PRESET) {
-        if (!parse_preset_selector(argv[2], mode, &target) ||
+        if (!parse_preset_selector(argv[2], mode, usb_device != NULL, &target) ||
             (mode == STORE_PRESET && !parse_preset_store(&preset, argv[3], argv[4])))
             return 2;
         if (guarded_recall) {

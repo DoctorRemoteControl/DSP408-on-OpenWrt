@@ -149,3 +149,23 @@ stored sine selector. The oscillator uses it when sine is selected.
 
 The JSON fields `source_raw` and `sine_selector_raw` preserve unrecognized
 words and their decoded fields become `null`. This access is read-only.
+
+## Presets
+
+Mini and Mini Pro V010 report factory slot `F00` and user slots `U01` through
+`U30`. `--active-preset-slot` or `GET /v1/active-preset-slot` reads the current
+slot with command `0x14`. The live configuration name is a separate 14-byte
+field at offset 2 of block 0. It can diverge from the stored directory name.
+The first NUL terminates the live name. The clients trim trailing spaces
+and display other non-ASCII bytes as `?`.
+
+`--presets`, `--presets-json` and their matching API routes read the live
+name and all 30 directory entries. Command `0x22` gives one availability
+byte per slot. The editor recognizes `0xFF` as available. An empty slot
+can return the same `Default Preset` label as an available slot. Command
+`0x29` takes the zero-based directory index and echoes it with 14 name bytes.
+In directory names, internal NUL bytes display as spaces.
+
+`--preset-name-json active` or `GET /v1/preset-name-json?value=active` reads
+the current configuration name. Use an individual selector such as `U30`
+to read only that directory entry. All USB preset operations are read-only.

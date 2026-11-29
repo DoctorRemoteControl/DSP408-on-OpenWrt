@@ -48,6 +48,8 @@ static bool preset_ack(struct session *session, const uint8_t *body, uint8_t siz
 
 unsigned preset_slot_count(const char *name)
 {
+    if (mini_firmware_for(name))
+        return MINI_PRESET_COUNT;
     return strcasecmp(name, dsp408_v0104_firmware) == 0 ? V0104_PRESET_COUNT : PRESET_COUNT;
 }
 

@@ -490,7 +490,7 @@ void print_json_string(const char *value)
 
 const char *query_preset_slot(struct session *session, unsigned index, struct dsp_preset_directory *directory)
 {
-    if (index >= (directory ? PRESET_COUNT : V0104_PRESET_COUNT))
+    if (index >= (directory ? PRESET_COUNT : MINI_PRESET_COUNT))
         return "invalid preset directory index";
     uint8_t body[] = { PRESET_DIRECTORY, (uint8_t)index };
     const char *error = exchange(session, body, sizeof(body), PRESET_DIRECTORY);
@@ -501,16 +501,33 @@ const char *query_preset_slot(struct session *session, unsigned index, struct ds
     return error;
 }
 
-int read_preset_label(struct session *session, unsigned slot, char label[PRESET_NAME_SIZE + 1])
+static void decode_preset_directory_name(char *label, const uint8_t *bytes, bool mini)
+{
+    if (!mini) {
+        decode_name(label, bytes, PRESET_NAME_SIZE);
+        return;
+    }
+    uint8_t text[PRESET_NAME_SIZE];
+    // The Mini directory editor displays internal NULs as spaces.
+    for (unsigned index = 0; index < PRESET_NAME_SIZE; index++)
+        text[index] = bytes[index] == 0 ? ' ' : bytes[index];
+    decode_name(label, text, sizeof(text));
+}
+
+static int read_preset_label_for_layout(struct session *session, unsigned slot,
+                                        char label[PRESET_NAME_SIZE + 1], bool mini)
 {
     if (slot == 0) {
         uint8_t record[PRESET_NAME_SIZE];
-        const char *error = query_record(session, ACTIVE_PRESET_NAME_OFFSET, record, sizeof(record));
+        const char *error = mini ? query_mini_record(session, ACTIVE_PRESET_NAME_OFFSET, record, sizeof(record))
+                                 : query_record(session, ACTIVE_PRESET_NAME_OFFSET, record, sizeof(record));
         if (error != NULL) {
             fprintf(stderr, "Active preset name: %s\n", error);
             return 1;
         }
-        decode_name(label, record, sizeof(record));
+        const uint8_t *terminator = mini ? memchr(record, 0, sizeof(record)) : NULL;
+        size_t length = terminator ? (size_t)(terminator - record) : sizeof(record);
+        decode_name(label, record, length);
         return 0;
     }
 
@@ -520,8 +537,13 @@ int read_preset_label(struct session *session, unsigned slot, char label[PRESET_
         fprintf(stderr, "Preset U%02u: %s\n", slot, error);
         return 1;
     }
-    decode_name(label, session->response + HEADER_SIZE + 2, PRESET_NAME_SIZE);
+    decode_preset_directory_name(label, session->response + HEADER_SIZE + 2, mini);
     return 0;
+}
+
+int read_preset_label(struct session *session, unsigned slot, char label[PRESET_NAME_SIZE + 1])
+{
+    return read_preset_label_for_layout(session, slot, label, false);
 }
 
 static void write_preset_fields(FILE *out, unsigned slot, const char *label)
@@ -542,7 +564,7 @@ int read_preset_name(struct session *session, const char *name, unsigned slot, b
         return 2;
     }
     char label[PRESET_NAME_SIZE + 1];
-    if (read_preset_label(session, slot, label) != 0)
+    if (read_preset_label_for_layout(session, slot, label, mini_firmware_for(name) != NULL) != 0)
         return 1;
     if (json) {
         printf("{\"firmware\":\"%s\",", name);
@@ -557,6 +579,7 @@ int read_preset_name(struct session *session, const char *name, unsigned slot, b
 static void write_preset_list(FILE *out, const char *firmware, const char *active, const uint8_t *names,
                               unsigned count, const uint8_t *flags, bool json)
 {
+    bool mini = mini_firmware_for(firmware) != NULL;
     if (json) {
         fputs("{\"firmware\":", out);
         write_json_string(out, firmware);
@@ -568,7 +591,7 @@ static void write_preset_list(FILE *out, const char *firmware, const char *activ
     }
     for (unsigned index = 0; index < count; index++) {
         char label[PRESET_NAME_SIZE + 1];
-        decode_name(label, names + index * PRESET_NAME_SIZE, PRESET_NAME_SIZE);
+        decode_preset_directory_name(label, names + index * PRESET_NAME_SIZE, mini);
         bool available = flags == NULL || flags[index] == 0xff;
         if (json) {
             fputs(index == 0 ? "{" : ",{", out);
@@ -599,18 +622,18 @@ const char *query_preset_availability(struct session *session, unsigned count)
     return error;
 }
 
-static int read_v0104_presets(struct session *session, const char *name, bool json)
+static int read_flagged_presets(struct session *session, const char *name, unsigned count, bool json)
 {
-    const char *error = query_preset_availability(session, V0104_PRESET_COUNT);
+    const char *error = query_preset_availability(session, count);
     if (error != NULL) {
         fprintf(stderr, "DSP preset availability: %s\n", error);
         return 1;
     }
-    uint8_t flags[V0104_PRESET_COUNT];
-    memcpy(flags, session->response + HEADER_SIZE + 1, sizeof(flags));
+    uint8_t flags[MINI_PRESET_COUNT];
+    memcpy(flags, session->response + HEADER_SIZE + 1, count);
 
-    uint8_t names[V0104_PRESET_COUNT * PRESET_NAME_SIZE];
-    for (unsigned index = 0; index < V0104_PRESET_COUNT; index++) {
+    uint8_t names[MINI_PRESET_COUNT * PRESET_NAME_SIZE];
+    for (unsigned index = 0; index < count; index++) {
         error = query_preset_slot(session, index, NULL);
         if (error != NULL) {
             fprintf(stderr, "Preset U%02u: %s\n", index + 1, error);
@@ -620,16 +643,17 @@ static int read_v0104_presets(struct session *session, const char *name, bool js
     }
 
     char active[PRESET_NAME_SIZE + 1];
-    if (read_preset_label(session, 0, active) != 0)
+    if (read_preset_label_for_layout(session, 0, active, mini_firmware_for(name) != NULL) != 0)
         return 1;
-    write_preset_list(stdout, name, active, names, V0104_PRESET_COUNT, flags, json);
+    write_preset_list(stdout, name, active, names, count, flags, json);
     return 0;
 }
 
 int read_presets(struct session *session, const char *name, bool json)
 {
-    if (preset_slot_count(name) == V0104_PRESET_COUNT)
-        return read_v0104_presets(session, name, json);
+    unsigned count = preset_slot_count(name);
+    if (count != PRESET_COUNT)
+        return read_flagged_presets(session, name, count, json);
 
     char active[PRESET_NAME_SIZE + 1];
     struct dsp_preset_directory directory = {0};

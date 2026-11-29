@@ -1015,6 +1015,7 @@
         "operationId": "getPresets",
         "tags": ["Presets"],
         "summary": "Read the active preset name and all user preset slots",
+        "description": "Mini and Mini Pro V010 expose 30 user slots over USB.",
         "parameters": [{"$ref": "#/components/parameters/GetHeader"}],
         "responses": {
           "200": {
@@ -1040,33 +1041,8 @@
             "name": "value",
             "in": "query",
             "required": true,
-            "description": "Active preset or user preset slot. U20 is available on DSP408 V0104.",
-            "schema": {
-              "type": "string",
-              "enum": [
-                "active",
-                "U01",
-                "U02",
-                "U03",
-                "U04",
-                "U05",
-                "U06",
-                "U07",
-                "U08",
-                "U09",
-                "U10",
-                "U11",
-                "U12",
-                "U13",
-                "U14",
-                "U15",
-                "U16",
-                "U17",
-                "U18",
-                "U19",
-                "U20"
-              ]
-            },
+            "description": "Active preset name or a user slot up to U19 on FIR408 V0113P, U20 on DSP408 V0104 or U30 on Mini and Mini Pro V010 over USB.",
+            "schema": {"$ref": "#/components/schemas/PresetNameSelector"},
             "example": "U01"
           }
         ],
@@ -1991,6 +1967,7 @@
         "operationId": "getActivePresetSlot",
         "tags": ["Presets"],
         "summary": "Read the active preset slot",
+        "description": "Mini and Mini Pro V010 report F00 or U01 through U30 over USB.",
         "parameters": [{"$ref": "#/components/parameters/GetHeader"}],
         "responses": {
           "200": {
@@ -2010,6 +1987,7 @@
         "operationId": "getPresetDirectory",
         "tags": ["Presets"],
         "summary": "Read the active preset name and user preset directory as structured data",
+        "description": "Mini and Mini Pro V010 expose 30 user slots over USB, each with an independent availability flag.",
         "parameters": [{"$ref": "#/components/parameters/GetHeader"}],
         "responses": {
           "200": {
@@ -2035,33 +2013,8 @@
             "name": "value",
             "in": "query",
             "required": true,
-            "description": "Active preset or user preset slot. U20 is available on DSP408 V0104.",
-            "schema": {
-              "type": "string",
-              "enum": [
-                "active",
-                "U01",
-                "U02",
-                "U03",
-                "U04",
-                "U05",
-                "U06",
-                "U07",
-                "U08",
-                "U09",
-                "U10",
-                "U11",
-                "U12",
-                "U13",
-                "U14",
-                "U15",
-                "U16",
-                "U17",
-                "U18",
-                "U19",
-                "U20"
-              ]
-            },
+            "description": "Active preset name or a user slot up to U19 on FIR408 V0113P, U20 on DSP408 V0104 or U30 on Mini and Mini Pro V010 over USB.",
+            "schema": {"$ref": "#/components/schemas/PresetNameSelector"},
             "example": "U01"
           }
         ],
@@ -3263,31 +3216,34 @@
       "ActivePresetSlot": {
         "type": "object",
         "properties": {
-          "firmware": {"type": "string", "enum": ["DSP408 V0104", "FIR408 V0113P"]},
-          "slot": {"type": "string", "pattern": "^(F00|U0[1-9]|U1[0-9]|U20)$"}
+          "firmware": {"type": "string", "enum": ["DSP408 V0104", "FIR408 V0113P", "4x4MINI V010", "4x4MINIPRO V010"]},
+          "slot": {"type": "string", "pattern": "^(F00|U0[1-9]|U[12][0-9]|U30)$"}
         },
         "required": ["firmware", "slot"],
-        "if": {"properties": {"slot": {"const": "U20"}}},
-        "then": {"properties": {"firmware": {"const": "DSP408 V0104"}}},
+        "if": {"properties": {"firmware": {"const": "FIR408 V0113P"}}},
+        "then": {"properties": {"slot": {"pattern": "^(F00|U0[1-9]|U1[0-9])$"}}},
+        "else": {
+          "if": {"properties": {"firmware": {"const": "DSP408 V0104"}}},
+          "then": {"properties": {"slot": {"pattern": "^(F00|U0[1-9]|U1[0-9]|U20)$"}}}
+        },
         "additionalProperties": false
       },
       "PresetDirectory": {
         "type": "object",
         "properties": {
-          "firmware": {"type": "string", "enum": ["DSP408 V0104", "FIR408 V0113P"]},
+          "firmware": {"type": "string", "enum": ["DSP408 V0104", "FIR408 V0113P", "4x4MINI V010", "4x4MINIPRO V010"]},
           "active_name": {"type": "string", "maxLength": 14, "pattern": "^[ -~]*$"},
           "slots": {
             "type": "array",
             "items": {"$ref": "#/components/schemas/PresetSlot"},
             "minItems": 19,
-            "maxItems": 20,
-            "description": "User preset slots in order. DSP408 V0104 has 20 slots. FIR408 V0113P has 19."
+            "maxItems": 30,
+            "description": "User preset slots in order. Mini and Mini Pro V010 have 30 slots. DSP408 V0104 has 20. FIR408 V0113P has 19."
           }
         },
         "required": ["firmware", "active_name", "slots"],
-        "if": {"properties": {"firmware": {"const": "DSP408 V0104"}}},
-        "then": {"properties": {"slots": {"minItems": 20, "items": {"required": ["available"]}}}},
-        "else": {
+        "if": {"properties": {"firmware": {"const": "FIR408 V0113P"}}},
+        "then": {
           "properties": {
             "slots": {
               "maxItems": 19,
@@ -3295,28 +3251,45 @@
             }
           }
         },
+        "else": {
+          "if": {"properties": {"firmware": {"const": "DSP408 V0104"}}},
+          "then": {
+            "properties": {"slots": {"minItems": 20, "maxItems": 20, "items": {
+              "required": ["available"], "properties": {"slot": {"pattern": "^(U0[1-9]|U1[0-9]|U20)$"}}
+            }}}
+          },
+          "else": {"properties": {"slots": {"minItems": 30, "items": {"required": ["available"]}}}}
+        },
         "additionalProperties": false
       },
       "PresetSlot": {
         "type": "object",
         "properties": {
-          "slot": {"type": "string", "pattern": "^(U0[1-9]|U1[0-9]|U20)$"},
+          "slot": {"type": "string", "pattern": "^(U0[1-9]|U[12][0-9]|U30)$"},
           "name": {"type": "string", "maxLength": 14, "pattern": "^[ -~]*$"},
-          "available": {"type": "boolean", "description": "DSP408 V0104 reports a stored slot with flag FF."}
+          "available": {"type": "boolean", "description": "DSP408 V0104 and the two Mini USB profiles display a slot as available when its flag is FF."}
         },
         "required": ["slot", "name"],
         "additionalProperties": false
       },
+      "PresetNameSelector": {
+        "type": "string",
+        "pattern": "^(active|U0[1-9]|U[12][0-9]|U30)$"
+      },
       "PresetSlotName": {
         "type": "object",
         "properties": {
-          "firmware": {"type": "string", "enum": ["DSP408 V0104", "FIR408 V0113P"]},
-          "slot": {"type": "string", "pattern": "^(active|U0[1-9]|U1[0-9]|U20)$"},
+          "firmware": {"type": "string", "enum": ["DSP408 V0104", "FIR408 V0113P", "4x4MINI V010", "4x4MINIPRO V010"]},
+          "slot": {"$ref": "#/components/schemas/PresetNameSelector"},
           "name": {"type": "string", "maxLength": 14, "pattern": "^[ -~]*$"}
         },
         "required": ["firmware", "slot", "name"],
-        "if": {"properties": {"slot": {"const": "U20"}}},
-        "then": {"properties": {"firmware": {"const": "DSP408 V0104"}}},
+        "if": {"properties": {"firmware": {"const": "FIR408 V0113P"}}},
+        "then": {"properties": {"slot": {"pattern": "^(active|U0[1-9]|U1[0-9])$"}}},
+        "else": {
+          "if": {"properties": {"firmware": {"const": "DSP408 V0104"}}},
+          "then": {"properties": {"slot": {"pattern": "^(active|U0[1-9]|U1[0-9]|U20)$"}}}
+        },
         "additionalProperties": false
       }
     }

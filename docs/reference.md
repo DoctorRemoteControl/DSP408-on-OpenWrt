@@ -369,9 +369,12 @@ reports input assignments with `null` crosspoint gains in JSON.
 `capabilities` returns empty write channel lists and disables preset
 writes and FIR import. Read the connected firmware from `/v1/meters`.
 
-Preset directory, FIR-specific detail, Wi-Fi uplink, `cached-status`
-and `refresh-status` routes are outside the USB API. The stock Archer
-console deployment uses the Ethernet broker and its settings snapshot.
+Mini and Mini Pro V010 support `presets`, `presets-json`,
+`active-preset-slot`, `preset-name` and `preset-name-json` over USB.
+The preset directory contains 30 user slots with names and availability.
+FIR-specific detail, Wi-Fi uplink, `cached-status` and `refresh-status`
+routes are outside the USB API. The stock Archer console deployment
+uses the Ethernet broker and its settings snapshot.
 
 The optional meter daemon adds only `live-meters`. Its Unix socket and
 the CGI must use the same device, lock file and service account. A direct
@@ -447,7 +450,7 @@ curl -fsS -H 'X-HTTP-Method-Override: GET' "$dsp_api/live-meters"
 | `fir-window` | `channel=InA`, `value=0` through `39` | One FIR coefficient window |
 | `channels`, `names`, `matrix`, `clip`, `gates`, `input-compressors`, `output-compressors`, `limiters`, `crossovers`, `fir`, `presets` | | JSON with the device output in `text` |
 | `peq`, `fir-mode` | `channel` | JSON with the selected channel's output in `text` |
-| `preset-name` | `value=active` or `U01` through `U19` | JSON with the preset name in `text` |
+| `preset-name` | `value=active` or a user slot supported by the firmware | JSON with the preset name in `text` |
 | `peq-json` | `channel` | `bands` with frequency in Hz, Q, gain in dB, type and individual bypass, plus `global_bypass` on compact DSP LAN and Mini USB |
 | `matrix-json` | | `outputs` with the physical crosspoints, each with `enabled` and its saved `gain_db` |
 | `gates-json` | | `inputs` with threshold in dB and attack, release, and hold times in milliseconds |
@@ -456,9 +459,9 @@ curl -fsS -H 'X-HTTP-Method-Override: GET' "$dsp_api/live-meters"
 | `limiters-json` | | `outputs` with threshold and knee in dB, attack and release in milliseconds, and ratio index |
 | `crossovers-json` | | `outputs` with `hp` and `lp` frequency and mode per output, plus `inputs` on DSP204, DSP206 and DSP408 V0104 and V0104P |
 | `fir-mode-json` | `channel=Out1` through `Out8` | Channel and active FIR/IIR mode |
-| `active-preset-slot` | | Active preset slot `F00` or `U01` through `U19` |
-| `presets-json` | | `active_name` and `slots` with the 19 user slots and their names |
-| `preset-name-json` | `value=active` or `U01` through `U19` | `slot` and `name` |
+| `active-preset-slot` | | `F00` or the active user slot |
+| `presets-json` | | `active_name` and `slots` with user preset names. Slot counts are 19 for FIR408 V0113P, 20 for DSP408 V0104 and 30 for USB Mini and Mini Pro V010. V0104 and the two Mini profiles also report availability. |
+| `preset-name-json` | `value=active` or a user slot supported by the firmware | `slot` and `name` |
 
 `fir-backup` returns HTTP 409 when the DSP reports an empty first
 coefficient window for the requested channel. A transport error or an

@@ -318,8 +318,10 @@ int await_dsp_session_ready(struct session *session)
 static bool usb_read_request(const uint8_t *body, uint8_t size)
 {
     if (size == 1)
-        return body[0] == HANDSHAKE || body[0] == DEVICE_INFO || body[0] == SYSTEM_INFO || body[0] == METER_INFO;
-    return size == 2 && body[0] == READ_BLOCK && body[1] < FIR_BLOCK_COUNT;
+        return body[0] == HANDSHAKE || body[0] == DEVICE_INFO || body[0] == SYSTEM_INFO || body[0] == METER_INFO ||
+               body[0] == ACTIVE_PRESET_SLOT_CMD || body[0] == PRESET_AVAILABILITY;
+    return size == 2 && ((body[0] == READ_BLOCK && body[1] < FIR_BLOCK_COUNT) ||
+                         (body[0] == PRESET_DIRECTORY && body[1] < MINI_PRESET_COUNT));
 }
 #endif
 

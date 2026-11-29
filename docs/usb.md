@@ -69,6 +69,9 @@ Use `--gates` or `--gates-json` for the four input gates and
 compressors. The compressor's `Limit` ratio handles limiting.
 Use `--test-tone` or `--test-tone-json` to read the global source and
 stored sine selector.
+Use `--presets-json` for the 30 user preset names and availability flags,
+`--active-preset-slot` for the current slot, and `--preset-name-json`
+with `active` or `U01` through `U30` for an individual name.
 Use `--meters` or `--meters-json` to read all eight channel levels and
 `--clip` for the shared input CLIP state.
 See the [Mini USB reference](mini-usb-meters.md) for the readback fields.
@@ -111,6 +114,9 @@ the names, and `GET /v1/matrix` or `GET /v1/matrix-json` for routing.
 `GET /v1/gates-json` and `GET /v1/output-compressors-json` read the Mini
 dynamics settings. Their text forms use `/v1/gates` and `/v1/output-compressors`.
 `GET /v1/test-tone` reads the global source and stored sine frequency.
+`GET /v1/presets-json` reads the user directory and active configuration name.
+`GET /v1/active-preset-slot` reads the current slot. `GET /v1/preset-name-json?value=U30`
+reads the last user slot's name.
 `GET /v1/meters` reads a level snapshot, `GET /v1/clip` reads the shared
 input CLIP state, and `GET /v1/live-meters` reads live samples through the
 meter daemon. The Live Meters view shows the physical channels and the
