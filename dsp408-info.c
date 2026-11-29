@@ -103,11 +103,15 @@ static int run(struct session *session, const struct dsp_loan *loan, enum mode m
 {
     uint8_t handshake_frames[HANDSHAKE_FRAME_COUNT][MAX_FRAME_SIZE];
     char name[UINT8_MAX] = { 0 };
+    bool capture_handshake = mode == DUMP;
+#ifdef DSP408_ENABLE_USB
+    capture_handshake |= session->usb && mode == RECALL_PRESET;
+#endif
     if (loan || session->cached_config) {
         strcpy(name, supported_firmware);
         if (loan && mode == DUMP)
             memcpy(handshake_frames, loan->handshake, sizeof(handshake_frames));
-    } else if (read_handshake(session, name, mode == DUMP ? handshake_frames : NULL) != 0) {
+    } else if (read_handshake(session, name, capture_handshake ? handshake_frames : NULL) != 0) {
         return 1;
     }
     const struct compact_dsp_profile *compact = compact_dsp_profile_for(name);
@@ -160,6 +164,18 @@ static int run(struct session *session, const struct dsp_loan *loan, enum mode m
     }
 #ifdef DSP408_ENABLE_USB
     const char *mini = session->usb ? mini_firmware_for(name) : NULL;
+    if (session->usb && mode == RECALL_PRESET) {
+        const uint8_t *identity = handshake_frames[HANDSHAKE_DEVICE_FRAME];
+        if (!mini || identity[4] != 1 + strlen(mini) ||
+            memcmp(identity + HEADER_SIZE + 1, mini, strlen(mini)) != 0) {
+            fputs("USB preset recall requires 4x4MINI V010 or 4x4MINIPRO V010.\n", stderr);
+            return 1;
+        }
+        session->usb_mini_recall = true;
+        if (reset_deadline(session) != 0)
+            return 1;
+        return recall_mini_preset(session, target, preset->previous_name);
+    }
     if (session->usb && preset_read) {
         if (!mini) {
             fputs("USB preset reads require 4x4MINI V010 or 4x4MINIPRO V010.\n", stderr);
@@ -515,14 +531,13 @@ static bool parse_preset_selector(const char *text, enum mode mode, bool usb, un
         *slot = 0;
         return true;
     }
-    unsigned max_read_slot = usb ? MINI_PRESET_COUNT : V0104_PRESET_COUNT;
-    unsigned max_slot = mode == PRESET_NAME ? max_read_slot : PRESET_COUNT;
+    unsigned max_slot = usb ? MINI_PRESET_COUNT : mode == PRESET_NAME ? V0104_PRESET_COUNT : PRESET_COUNT;
     if (strlen(text) == 3 && (text[0] == 'U' || text[0] == 'u'))
         return parse_integer(text + 1, "Preset slot", 1, max_slot, slot);
     if (mode == PRESET_NAME)
         fprintf(stderr, "Preset must be active or U01 through U%02u.\n", max_slot);
     else
-        fprintf(stderr, "Preset must be %s.\n", mode == RECALL_PRESET ? "F00 or U01 through U19" : "U01 through U19");
+        fprintf(stderr, "Preset must be %sU01 through U%02u.\n", mode == RECALL_PRESET ? "F00 or " : "", max_slot);
     return false;
 }
 
@@ -781,6 +796,9 @@ int run_dsp_command(int argc, char **argv, const struct dsp_loan *loan, struct d
                         "--usb-device /dev/hidrawN\n", argv[0]);
         fprintf(output, "     %s (--peq | --peq-json) <Out1..Out4> --usb-device /dev/hidrawN\n", argv[0]);
         fprintf(output, "     %s (--preset-name | --preset-name-json) <active|U01..U30> --usb-device /dev/hidrawN\n", argv[0]);
+        fprintf(output, "     %s --recall-preset <F00|U01..U30> --usb-device /dev/hidrawN (Mini/Mini Pro)\n"
+                        "     %s --recall-preset-if-name <U01..U30> <Expected-Name> --usb-device /dev/hidrawN\n",
+                argv[0], argv[0]);
         fprintf(output, "     %s --cgi --usb-device /dev/hidrawN <origin> <lock-file> [meter-socket]\n"
                         "     %s --meterd --usb-device /dev/hidrawN <lock-file> <meter-socket>\n",
                 argv[0], argv[0]);
@@ -800,11 +818,11 @@ int run_dsp_command(int argc, char **argv, const struct dsp_loan *loan, struct d
         case CHANNELS: case NAMES: case STATUS: case CHANNEL_STATUS: case MATRIX: case CROSSOVERS:
         case LINKS: case MINI_LINKS:
         case GATES: case LIMITERS: case OUTPUT_COMPRESSORS: case TEST_TONE: case PEQ:
-        case PRESETS: case PRESET_NAME: case ACTIVE_PRESET_SLOT:
+        case PRESETS: case PRESET_NAME: case ACTIVE_PRESET_SLOT: case RECALL_PRESET:
             usb_device = argv[address_arg + 1];
             break;
         default:
-            fputs("USB supports identification, configuration and meter reads. See --help.\n", stderr);
+            fputs("USB supports identification, configuration and meter reads, and Mini preset recall. See --help.\n", stderr);
             return 2;
         }
 #else
@@ -944,7 +962,7 @@ int run_dsp_command(int argc, char **argv, const struct dsp_loan *loan, struct d
     struct session session = { .fd = -1, .loan = loan, .capture = capture, .cached_config = cached_config };
 #ifdef DSP408_ENABLE_USB
     if (usb_device != NULL) {
-        int status = connect_usb_session(&session, usb_device);
+        int status = connect_usb_session(&session, usb_device, mode == RECALL_PRESET);
         if (status != 0)
             return status;
     } else

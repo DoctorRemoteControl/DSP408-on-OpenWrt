@@ -136,7 +136,7 @@ static int connect_meter(struct session *session, const struct meter_target *tar
 {
 #ifdef DSP408_ENABLE_USB
     if (target->usb_device)
-        return connect_usb_session(session, target->usb_device) != 0 ||
+        return connect_usb_session(session, target->usb_device, false) != 0 ||
                reset_deadline_with_timeout(session, timeout) != 0;
 #endif
     return connect_session_with_timeout(session, &target->address, timeout);

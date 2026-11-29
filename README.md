@@ -35,7 +35,7 @@ and these addresses are covered in the [installation guide](docs/installation.md
 | DSP204 and DSP206 V0104 | Identification, meters, raw dumps, channel status, routing, crossovers, link group reads, parametric EQ and dynamics. Checked routing and crosspoint gain writes. Gain, mute, delay, crossover, EQ band and dynamics writes require independent channels. | Identification, meters, raw dumps, crossovers and link groups. |
 | DSP204 and DSP206 V0104P | Identification, meters, raw dumps, channel status, routing, crossovers, link group reads, parametric EQ and dynamics. Checked routing and crosspoint gain writes. Gain, mute, delay, crossover, EQ band and dynamics writes require independent channels. | Identification, meters, crossovers and link groups. |
 | DSP408 V0104P | Identification, native editor levels, CLIP, panel LIMIT, crossovers, link group reads, input gates, output compressors, output limiters and stored test tone. | The same read-only operations. |
-| `4x4MINI V010` and `4x4MINIPRO V010` | — | Identification, meters, raw dumps, channel names and link groups, four-by-four routing, gain, polarity, mute, output delay, output crossovers, seven EQ bands per output, input gates, output compressors, stored test tone and preset reads. |
+| `4x4MINI V010` and `4x4MINIPRO V010` | — | Identification, meters, raw dumps, channel names and link groups, four-by-four routing, gain, polarity, mute, output delay, output crossovers, seven EQ bands per output, input gates, output compressors, stored test tone, preset reads and [direct CLI preset recall](docs/usb.md#recall-a-mini-preset-from-the-shell). |
 
 The persistent C50 console and `dspctl` are designed for FIR408 V0113P.
 Use the [operation reference](docs/reference.md) and the `capabilities`

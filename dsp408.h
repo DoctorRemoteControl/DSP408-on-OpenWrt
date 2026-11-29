@@ -11,7 +11,7 @@ struct dsp_loan;
 
 enum {
     DLE = 0x10, STX = 0x02, ETX = 0x03,
-    HANDSHAKE = 0x10, DEVICE_INFO = 0x13, SYSTEM_INFO = 0x2c, METER_INFO = 0x40,
+    HANDSHAKE = 0x10, SESSION_CONFIRM = 0x12, DEVICE_INFO = 0x13, SYSTEM_INFO = 0x2c, METER_INFO = 0x40,
     FIR_SYSTEM_INFO_SIZE = 8,
     READ_BLOCK = 0x27, BLOCK_DATA = 0x24, BLOCK_DATA_SIZE = 50, READ_FIR_WINDOW = 0x56,
     FIR_BLOCK_COUNT = 32, FIR_LAST_BLOCK_SIZE = 6,
@@ -75,7 +75,7 @@ enum mode {
     SET_GATE, SET_INPUT_COMPRESSOR, SET_OUTPUT_COMPRESSOR, SET_NAME, SET_FIR_GENERATOR, SET_FIR_MODE
 };
 
-enum { HANDSHAKE_FRAME_COUNT = 3 };
+enum { HANDSHAKE_INIT_FRAME, HANDSHAKE_DEVICE_FRAME, HANDSHAKE_SYSTEM_FRAME, HANDSHAKE_FRAME_COUNT };
 enum { PRESET_SLOT_CHANGED = 3 };
 enum { FIR_COEFFICIENTS_UNAVAILABLE = 4 };
 enum { DSP_SYSTEM_INFO_UNAVAILABLE = 5 };
@@ -111,6 +111,7 @@ struct session {
     int fd;
 #ifdef DSP408_ENABLE_USB
     bool usb;
+    bool usb_mini_recall;
 #endif
     int64_t deadline;
     uint8_t response[MAX_FRAME_SIZE];
@@ -201,7 +202,7 @@ int connect_session(struct session *session, const struct sockaddr_in *address);
 int connect_session_with_timeout(struct session *session, const struct sockaddr_in *address, unsigned timeout_ms);
 #ifdef DSP408_ENABLE_USB
 bool usb_device_path(const char *device);
-int connect_usb_session(struct session *session, const char *device);
+int connect_usb_session(struct session *session, const char *device, bool exclusive);
 #endif
 int reset_deadline(struct session *session);
 int reset_deadline_with_timeout(struct session *session, unsigned timeout_ms);
@@ -254,7 +255,7 @@ const char *query_preset_slot(struct session *session, unsigned index, struct ds
 void write_preset_directory(FILE *out, const char *firmware, const char *active,
                             const struct dsp_preset_directory *directory, bool json);
 int read_preset_name(struct session *session, const char *name, unsigned slot, bool json);
-int read_preset_label(struct session *session, unsigned slot, char label[PRESET_NAME_SIZE + 1]);
+int read_preset_label(struct session *session, unsigned slot, char label[PRESET_NAME_SIZE + 1], bool mini);
 int read_names(struct session *session, const char *name);
 int read_fir_mode(struct session *session, const char *name, unsigned channel, bool json);
 int write_name(struct session *session, unsigned channel, const uint8_t target[CHANNEL_NAME_SIZE], bool json);
@@ -270,6 +271,9 @@ int read_active_preset_slot(struct session *session, const char *name);
 bool parse_preset_store(struct preset_store *store, const char *name, const char *previous_name);
 bool preset_name_valid(const char *name);
 int recall_preset(struct session *session, unsigned slot, const char *previous_name);
+#ifdef DSP408_ENABLE_USB
+int recall_mini_preset(struct session *session, unsigned slot, const char *previous_name);
+#endif
 int store_preset(struct session *session, unsigned slot, const struct preset_store *store);
 
 // Filters
