@@ -21,7 +21,7 @@ from run_web_preview import API_PATH, DNS_LABEL, PROJECT, WEB_ASSETS, cleanup, s
 LIVE_DIR = re.compile(r"/tmp/dsp408-(?:live|web)\.[A-Za-z0-9]{8}")
 METER_SAMPLE = "initial-meters.json"
 STATUS_SAMPLE = "initial-status.json"
-LIVE_ASSETS = ("live.js", "mini-settings.js", "i18n.js", "messages-console.js", "messages-settings.js", "messages-wlan.js",
+LIVE_ASSETS = ("live.js", "mini-settings.js", "workspace-fullscreen.js", "i18n.js", "messages-console.js", "messages-settings.js", "messages-wlan.js",
                "level-leds.js", "meter-indicators.js", "test-tone.js", "settings-fields.js", "style.css", "control-icons.css", METER_SAMPLE)
 CONSOLE_ASSETS = (*WEB_ASSETS, STATUS_SAMPLE)
 CONSOLE_MARKER = b'data-live-console="true"'
@@ -56,7 +56,7 @@ def valid_host(value: str) -> bool:
 
 
 def live_archive(binary: bytes, directory: str, address: str, port: int,
-                 hosts: tuple[str, ...], sample: bytes, *, console: bool = False) -> bytes:
+                 hosts: tuple[str, ...], sample: bytes, *, console: bool = False, usb_device: str | None = None) -> bytes:
     marker = live_instance_marker(directory)
     target = IPv4Address(address)
     if target.is_unspecified or target.is_multicast or target == IPv4Address("255.255.255.255"):
@@ -77,15 +77,21 @@ def live_archive(binary: bytes, directory: str, address: str, port: int,
         raise ValueError(f"The live page {page} has no body element.")
 
     allowed = "|".join(map(shlex.quote, hosts))
-    command = shlex.join([f"{directory}/dsp408-info", "--cgi", str(target), str(port), "", LIVE_LOCK])
+    if usb_device is not None and (console or not re.fullmatch(r"/dev/hidraw[0-9]+", usb_device)):
+        raise ValueError("Choose a local /dev/hidrawN device for the Live Meters page.")
+    transport = ["--usb-device", usb_device] if usb_device is not None else [str(target), str(port)]
+    command = shlex.join([f"{directory}/dsp408-info", "--cgi", *transport, "", LIVE_LOCK])
     operation_check = "" if console else '''case "${PATH_INFO-}:${QUERY_STRING-}" in
     :op=meters|/v1:op=meters|/v1/meters:) ;;
     /v1/crossovers-json:|/v1/links-json:|/v1/gates-json:|/v1/output-compressors-json:|/v1/limiters-json:|/v1/test-tone:) ;;
-    /v1/channels:|/v1/names:|/v1/matrix-json:|/v1/mini-links-json:|/v1/active-preset-slot:|/v1/presets-json:) ;;
-    /v1/peq-json:channel=Out[1-4]) ;;
     *) reject '404 Not Found' ;;
 esac
 '''
+    if usb_device:
+        mini_reads = """    /v1/channels:|/v1/names:|/v1/matrix-json:|/v1/mini-links-json:|/v1/active-preset-slot:|/v1/presets-json:) ;;
+    /v1/peq-json:channel=Out[1-4]) ;;
+"""
+        operation_check = operation_check.replace("    *)", mini_reads + "    *)")
     error = "Only read requests are allowed." if console else "Only manual meter and settings readings are allowed."
     wrapper = rf'''#!/bin/sh
 reject() {{
@@ -191,7 +197,7 @@ def ready_live(listen: str, port: int, hosts: tuple[str, ...], directory: str,
 
 
 def install(router, binary, sample, *, listen="192.168.0.2", http_port=8080,
-            address="192.168.0.166", dsp_port=9761, console=False):
+            address="192.168.0.166", dsp_port=9761, console=False, usb_device=None):
     names = (listen, "archer-c50.lan", "dsp408.lan")
     hosts = names if http_port == 80 else tuple(f"{name}:{http_port}" for name in names)
     with TemporaryDirectory(prefix="dsp408-live-ssh-") as temporary:
@@ -204,7 +210,7 @@ def install(router, binary, sample, *, listen="192.168.0.2", http_port=8080,
                                stdout=subprocess.PIPE, text=True, timeout=8).stdout.strip()
             live_instance_marker(candidate)
             directory = candidate
-            payload = live_archive(binary, directory, address, dsp_port, hosts, sample, console=console)
+            payload = live_archive(binary, directory, address, dsp_port, hosts, sample, console=console, usb_device=usb_device)
             assets = CONSOLE_ASSETS if console else LIVE_ASSETS
             start_preview(control, router, directory, listen, http_port, payload, assets=assets)
             ready_live(listen, http_port, hosts, directory, console=console)
@@ -219,14 +225,17 @@ def install(router, binary, sample, *, listen="192.168.0.2", http_port=8080,
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--router", default="archer-c50", help="OpenSSH host or alias")
-    parser.add_argument("--binary", type=Path, default=PROJECT / "build/openwrt/dsp408-info")
+    parser.add_argument("--binary", type=Path, help="router binary (defaults to the matching LAN or USB build)")
+    parser.add_argument("--usb-device", help="read from a local HID device on a USB-capable OpenWrt host")
     parser.add_argument("--console", action="store_true", help="serve the full read-only DSP console")
     parser.add_argument("--sample", type=Path, required=True,
                         help="saved --meters-json, or --status for --console, with recorded_at")
     args = parser.parse_args()
     label = "Live console" if args.console else "Live meter page"
     try:
-        directory = install(args.router, args.binary.read_bytes(), args.sample.read_bytes(), console=args.console)
+        binary = args.binary or PROJECT / "build/openwrt" / ("usb" if args.usb_device else "") / "dsp408-info"
+        directory = install(args.router, binary.read_bytes(), args.sample.read_bytes(),
+                            console=args.console, usb_device=args.usb_device)
         print(f"{label} installed in {directory}. Open http://dsp408.lan/.")
         return 0
     except (OSError, ValueError, HTTPException, subprocess.SubprocessError) as exc:

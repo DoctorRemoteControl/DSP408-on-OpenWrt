@@ -1404,6 +1404,22 @@ printf '{"operation":"%s"}\n' "$PATH_INFO"
         self.assert_response(invoke(REQUEST_METHOD="POST", PATH_INFO="/v1/test-tone-source"), 405)
         self.assert_response(invoke(PATH_INFO="/v1/test-tone-sine"), 404)
 
+    def test_live_mini_workspace_packages_usb_transport_and_physical_output_peq(self):
+        directory = "/tmp/dsp408-live.miniTEST"
+        host = "dsp408.lan:8080"
+        def wrapper_for(device):
+            payload = live_archive(b"test", directory, HOST, 9761, (host,), b'{"channels":[{}]}', usb_device=device)
+            with tarfile.open(fileobj=BytesIO(payload)) as bundle:
+                self.assertIn("www/mini-settings.js", bundle.getnames())
+                self.assertIn("www/workspace-fullscreen.js", bundle.getnames())
+                return bundle.extractfile("www/cgi-bin/dsp").read().decode()
+        wrapper = wrapper_for("/dev/hidraw6")
+        self.assertIn("--cgi --usb-device /dev/hidraw6", wrapper)
+        self.assertIn("channel=Out[1-4]", wrapper)
+        self.assertNotIn("mini-links-json", wrapper_for(None))
+        with self.assertRaises(ValueError):
+            wrapper_for("hidraw6")
+
     def test_compact_http_test_tone_pauses_meters_and_uses_the_direct_settings_lock(self):
         profile = COMPACT_TONE_PROFILES[0]
         setup = list(zip(REQUESTS, compact_v0104_handshake(profile[0]), strict=True))

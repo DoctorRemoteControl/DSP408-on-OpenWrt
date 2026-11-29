@@ -35,6 +35,7 @@
     <noscript><p lang="en">Enable JavaScript to view the meters.</p><p lang="de">Für die Pegelanzeige bitte JavaScript aktivieren.</p></noscript>
     <div class="manual-level-bar"><div id="level-leds" class="level-leds" role="group" data-i18n-aria aria-label="Channel levels"></div></div>
     <div class="channel-picker">
+      <button id="mini-open" type="button" data-icon="channel" aria-haspopup="dialog" aria-controls="mini-settings" hidden data-i18n>Mini settings</button>
       <button id="read-meters" data-icon="refresh" type="button" disabled data-i18n>Read levels once</button>
     </div>
     <p id="input-indicators" hidden>
@@ -52,8 +53,12 @@
         <div class="channels" id="outputs"></div>
       </section>
     </div>
-    <section id="mini-settings" hidden aria-labelledby="mini-title">
-      <h2 id="mini-title" data-i18n>Mini settings</h2>
+    <dialog id="mini-settings" class="workspace-dialog mini-workspace" aria-labelledby="mini-title">
+      <header>
+        <h2 id="mini-title" data-i18n>Mini settings</h2>
+        <button id="mini-close" type="button" class="icon-only" data-icon="close" data-i18n-title data-i18n-aria
+          title="Close" aria-label="Close" data-i18n>Close</button>
+      </header>
       <div class="channel-picker">
         <label><span data-i18n>View</span>
           <select id="mini-topic">
@@ -74,7 +79,7 @@
       </div>
       <p id="mini-feedback" role="status"></p>
       <div id="mini-values"></div>
-    </section>
+    </dialog>
     <section id="compact-crossovers" aria-labelledby="compact-crossovers-title" hidden>
       <h2 id="compact-crossovers-title" data-i18n>Crossovers</h2>
       <button id="read-crossovers" data-icon="refresh" type="button" data-i18n>Read crossovers</button>

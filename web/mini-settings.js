@@ -1,3 +1,4 @@
+import { showWorkspaceDialog } from "./workspace-fullscreen.js";
 import { locale, t } from "./i18n.js";
 import { element } from "./settings-fields.js";
 import { checkedTestTone, testToneValues } from "./test-tone.js";
@@ -129,10 +130,12 @@ export async function miniSettings(topic, output, firmware, read) {
 
 export function createMiniSettings(read) {
   const panel = document.querySelector("#mini-settings");
+  const open = document.querySelector("#mini-open"), close = document.querySelector("#mini-close");
   const topic = document.querySelector("#mini-topic"), output = document.querySelector("#mini-output");
   const picker = document.querySelector("#mini-output-picker"), refresh = document.querySelector("#read-mini-settings");
   const result = document.querySelector("#mini-feedback"), details = document.querySelector("#mini-values");
   let identity, revision = 0;
+  let previousRead = Promise.resolve();
   async function reload() {
     if (!identity) return;
     const token = ++revision;
@@ -141,10 +144,14 @@ export function createMiniSettings(read) {
     details.replaceChildren();
     result.textContent = t("Reading from the DSP…");
     try {
-      const view = await miniSettings(topic.value, output.value, identity, (op) => {
+      const selectedTopic = topic.value, selectedOutput = output.value, selectedFirmware = identity;
+      const currentRead = previousRead.then(() => miniSettings(selectedTopic, selectedOutput, selectedFirmware, (op) => {
         if (token !== revision) throw invalid();
         return read(op);
-      });
+      }));
+      // Finish the outstanding USB transfer before starting the newly selected view.
+      previousRead = currentRead.catch(() => {});
+      const view = await currentRead;
       if (token !== revision) return;
       details.append(view);
       result.textContent = "";
@@ -154,6 +161,18 @@ export function createMiniSettings(read) {
       if (token === revision) refresh.disabled = false;
     }
   }
+  open.addEventListener("click", () => {
+    if (!identity) return;
+    showWorkspaceDialog(panel, { fullscreen: true });
+    void reload();
+  });
+  close.addEventListener("click", () => panel.close());
+  panel.addEventListener("close", () => {
+    if (panel.open) return;
+    revision++;
+    refresh.disabled = false;
+    if (identity) open.focus();
+  });
   refresh.addEventListener("click", reload);
   topic.addEventListener("change", reload);
   output.addEventListener("change", reload);
@@ -161,7 +180,8 @@ export function createMiniSettings(read) {
     if (identity === next) return;
     revision++;
     identity = next;
-    panel.hidden = !identity;
+    open.hidden = !identity;
+    if (panel.open) panel.close();
     details.replaceChildren();
     result.textContent = "";
     refresh.disabled = !identity;

@@ -23,6 +23,7 @@ function channelLink(rows, id) {
     return { state: "independent", label: t("Independent") };
   if (link?.state === "linked" && Array.isArray(link.members) && link.members.length > 1 &&
       link.members[0] === link.owner && link.members.includes(id)) {
+    if (link.members.length === 2) return { state: "linked", label: t("{0} leads · {1} follows", link.owner, link.members[1]) };
     return { state: "linked", label: t("Leader {0} · Followers {1}", link.owner, link.members.slice(1).join(", ")) };
   }
   return { state: "unknown", label: t("Channel link unknown") };
@@ -39,9 +40,9 @@ function cutoffRow(list, channel, label, select) {
   row.dataset.refreshFocus = channel;
   row.setAttribute("aria-controls", "crossover-editor-" + channel);
   const name = element("span", "crossover-name", channel);
-  if (label !== channel) name.append(element("small", "", label.slice(channel.length + 3)));
-  const linkBadge = element("small", "channel-link-badge");
+  const linkBadge = element("span", "channel-link-badge");
   name.append(linkBadge);
+  if (label !== channel) name.append(element("small", "", label.slice(channel.length + 3)));
   const track = element("span", "crossover-track");
   track.setAttribute("aria-hidden", "true");
   track.append(element("i", "crossover-band"));
@@ -68,7 +69,8 @@ function cutoffRow(list, channel, label, select) {
     },
     update(filters, link) {
       linkBadge.hidden = link.state === "independent";
-      linkBadge.textContent = link.state === "linked" ? "⛓" : "?";
+      linkBadge.dataset.state = link.state;
+      linkBadge.textContent = link.state === "unknown" ? "?" : "";
       linkBadge.title = link.label;
       const high = filters.hp.mode !== "bypass";
       const low = filters.lp.mode !== "bypass";

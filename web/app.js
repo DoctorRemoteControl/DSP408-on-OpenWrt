@@ -942,7 +942,7 @@ async function postSetting(operation, channel, [value, ...args], settingsVersion
   args.forEach((arg, index) => body.set(`arg${index + 1}`, arg));
   if (settingsVersion) body.set("settings_version", settingsVersion);
   const key = liveConsole && readbackKeys.get(operation);
-  const crossoverReadback = liveMetering && operation === "crossover";
+  const crossoverReadback = operation === "crossover";
   if (key || crossoverReadback) body.set("readback", "1");
   const data = await request(operationUrl(operation), {
     method: "POST",

@@ -903,7 +903,8 @@ int write_crossover(struct session *session, unsigned channel, unsigned pass, co
     unsigned count = input ? OUT_1 : OUTPUT_COUNT;
     uint16_t links[OUTPUT_COUNT];
     const char *error;
-    if (classic_v0104) {
+    bool check_links = classic_v0104 || session->loan || json;
+    if (check_links) {
         error = query_link_bank(session, classic_v0104, first, count, links);
         if (error != NULL) {
             fprintf(stderr, "%s Crossover: could not verify channel links (%s).\n", channels[channel], error);
@@ -942,18 +943,17 @@ int write_crossover(struct session *session, unsigned channel, unsigned pass, co
         return 1;
 
     struct crossover actual[CROSSOVER_PASS_COUNT];
-    if (classic_v0104) {
+    if (check_links) {
         uint16_t actual_links[OUTPUT_COUNT];
         error = query_link_bank(session, classic_v0104, first, count, actual_links);
         if (error == NULL && memcmp(links, actual_links, count * sizeof(links[0])) != 0) {
             fprintf(stderr, "%s Crossover: DSP ACK received. Channel links changed during readback.\n", channels[channel]);
             return 1;
         }
-        if (error == NULL)
-            error = query_v0104_crossover(session, channel, NULL, actual);
-    } else {
-        error = query_crossover(session, channel, actual);
     }
+    if (error == NULL)
+        error = classic_v0104 ? query_v0104_crossover(session, channel, NULL, actual)
+                              : query_crossover(session, channel, actual);
     if (error != NULL) {
         fprintf(stderr, "%s %s: DSP ACK received. The readback failed (%s).\n",
                 channels[channel], crossover_passes[pass], error);

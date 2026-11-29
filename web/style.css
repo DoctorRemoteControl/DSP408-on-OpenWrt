@@ -2243,7 +2243,14 @@ html:lang(de) #view-overview[data-meters-stale] .level::before { content: "Zulet
 #dynamics-tables caption { text-align: left; font-weight: 600; }
 #test-tone-values { max-width: 24rem; }
 
-.crossover-name .channel-link-badge { display: inline; margin-inline-start: .35em; color: var(--accent, #9eeaac); }
+.crossover-name .channel-link-badge { display: inline-block; margin-inline-start: .22em; color: var(--accent, #9eeaac); }
+.channel-link-badge[data-state="linked"] {
+  width: .95em; height: .95em; vertical-align: -.1em; background: currentColor;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='m10 13 4-4m-5 7-1 1a4 4 0 0 1-6-6l4-4a4 4 0 0 1 6-1m0 11a4 4 0 0 0 6-1l4-4a4 4 0 0 0-6-6l-1 1' fill='none' stroke='black' stroke-width='2.5' stroke-linecap='round'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+.mini-workspace { max-width: min(100%, 62rem); }
+.mini-workspace #mini-values { min-width: 0; }
+.mini-workspace .channel-picker { margin-block: .4rem; }
 .crossover-name .channel-link-badge[hidden] { display: none; }
 .crossover-link-note { margin: .45rem 0; font-size: .88rem; }
 

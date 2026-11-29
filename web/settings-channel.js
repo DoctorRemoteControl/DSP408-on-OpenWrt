@@ -313,7 +313,7 @@ export function createChannelView(device, settings, forms, channelSelect, channe
     const specs = [
       selectField(t("Filter type"), [["bypass", "Bypass"], ["lowpass", t("Low-pass")],
         ["highpass", t("High-pass")], ["bandpass", t("Band-pass")]]),
-      selectField(t("Window function"), [["rect", t("Rectangular")], ["0x01", "Bartlett"], ["0x02", "Hann"],
+      selectField(t("Window function"), [["rect", t("Rectangular")], ["0x01", "Bartlett"], ["0x02", "Hanning"],
         ["hamming", "Hamming"], ["blackman", "Blackman"], ["sine", t("Sine")], ["sinc", "Sinc"],
         ["nuttall", "Nuttall"], ["kaiser", "Kaiser"], ["blackman-nuttall", "Blackman-Nuttall"],
         ["blackman-harris", "Blackman-Harris"]]),
@@ -329,7 +329,7 @@ export function createChannelView(device, settings, forms, channelSelect, channe
       const row = data.outputs?.find((item) => item.channel === channel);
       if (!row || (row.type !== "external" && !specs[0].choices.some(([type]) => type === row.type)))
         throw new Error(t("Missing {0} settings for {1}", t("FIR generator"), channel));
-      if (cachedSettings && !settingsVersionPattern.test(data.settings_version ?? ""))
+      if (cachedSettings && (typeof data.settings_version !== "string" || !settingsVersionPattern.test(data.settings_version)))
         throw new Error(t("The DSP settings snapshot is unavailable"));
       version = data.settings_version;
       const external = row.type === "external";

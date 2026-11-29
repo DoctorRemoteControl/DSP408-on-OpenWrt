@@ -10,6 +10,13 @@ Use `dsp408-info --meters --usb-device /dev/hidrawN` for text output,
 The USB CGI and meter-only daemon expose the same readings for the Live
 Meters view.
 
+On a USB-capable OpenWrt host, the manual Live Meters launcher accepts
+`--usb-device /dev/hidrawN` and uses the USB binary. Open **Mini settings**
+beside **Read levels once** to view channels, links, routing, output crossovers,
+seven PEQ bands per output, dynamics, saved test tone and presets in English
+or German. Opening the workspace or choosing a view requests just its data.
+Use **Read settings** to refresh it.
+
 The `0x40` reply contains eight unsigned Q27 amplitude slots. Three
 bytes `a b c` form the little-endian word `00 c a b`. The exact slot
 `FF FF FF` represents zero. Both JSON level fields follow the editor

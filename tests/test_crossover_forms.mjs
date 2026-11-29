@@ -173,7 +173,7 @@ test("a cached owner, follower or unknown link keeps the crossover visible and r
     panel.replaceChildren();
     const data = snapshot("1", 80, "lr24");
     data.output_links = link ? [link] : [];
-    const device = { inputIds: [], outputIds: ["Out1"], cachedSettings: true };
+    const device = { inputIds: [], outputIds: ["Out1"], channels: new Map(), cachedSettings: true };
     const settings = { readStructured: async () => data, sameView: () => true };
     await populateCrossovers(panel, device, settings, {}, 1, { selection: { channel: "Out1" } });
     assert.equal(panel.querySelectorAll("form").length, 0);

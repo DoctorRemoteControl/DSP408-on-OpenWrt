@@ -122,6 +122,9 @@ class TracedDSP(PreviewDSP):
         return reply
 
 
+FIR_OUTPUT_LINK_READS = [bytes([0x27, (674 + 108 * index) // 50]) for index in range(8)]
+
+
 class DspCacheTest(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -467,6 +470,21 @@ class DspCacheTest(unittest.TestCase):
                       "arg2": "lr24", "settings_version": snapshot["settings_version"]}, expected=409)
         self.assertEqual(self.dsp.commands, STARTUP_COMPLETE)
 
+    def test_crossover_rechecks_live_membership_and_publishes_new_links_on_conflict(self):
+        self.start_worker()
+        self.ready()
+        state = self.call("crossovers-json")
+        self.assertEqual(state["output_links"][1]["state"], "independent")
+        for index, mask in ((1, 0x82), (7, 0)):
+            self.dsp.write_record(674 + 108 * index, mask.to_bytes(2, "little"))
+        before = len(self.dsp.commands)
+        self.call("crossover", "POST", form={"channel": "Out2", "value": "hp", "arg1": "1000", "arg2": "lr24",
+                  "settings_version": state["settings_version"]}, expected=409)
+        self.assertEqual(self.dsp.commands[before:], FIR_OUTPUT_LINK_READS)
+        refreshed = self.call("crossovers-json")
+        self.assertEqual(refreshed["output_links"][7]["owner"], "Out2")
+        self.assertNotEqual(refreshed["settings_version"], state["settings_version"])
+
     def test_fir_generator_returns_versioned_settings_and_rejects_stale_edits(self):
         self.start_worker()
         self.ready()
@@ -510,7 +528,8 @@ class DspCacheTest(unittest.TestCase):
                 self.assertEqual(state["outputs"][output], expected)
                 reads = [bytes([0x27, index]) for index in blocks[output]]
                 self.assertEqual(self.dsp.commands[before:],
-                                 [*reads, bytes([opcode, 4 + output, 171, 0, raw_mode, raw_q]), *reads])
+                                 [*FIR_OUTPUT_LINK_READS, *reads, bytes([opcode, 4 + output, 171, 0, raw_mode, raw_q]),
+                                  *FIR_OUTPUT_LINK_READS, *reads])
         self.assertEqual(self.dsp.connections, 1)
 
     def test_rejected_crossover_q_does_not_reopen_the_dsp_session(self):
@@ -524,7 +543,7 @@ class DspCacheTest(unittest.TestCase):
         })
         self.assertIn("editor range", result["error"])
         self.assertEqual(self.call("cached-status"), snapshot)
-        self.assertEqual(self.dsp.commands[before:], [b"\x27\x1a", b"\x27\x1b"])
+        self.assertEqual(self.dsp.commands[before:], [*FIR_OUTPUT_LINK_READS, b"\x27\x1a", b"\x27\x1b"])
         self.assertEqual(self.dsp.connections, 1)
 
     def test_versioned_routing_writes_preserve_a_newer_preset_matrix(self):

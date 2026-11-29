@@ -1023,6 +1023,14 @@ writes the window, both frequencies, and the tap count. For `Out3`
 through `Out7`, use `--fir` to read the settings. Enabling writes on
 these outputs requires direct verification.
 
+The C50 channel view exposes the same generator under **FIR**. The versioned
+`GET /v1/fir-json` response reports all eight outputs, including tap count and
+filename for external filters. Applying a generator change checks the settings
+version and reads back the stored record. On the crossover page, the snapshot
+includes output group ownership. A linked or unknown output remains readable.
+Before a browser crossover write, the controller checks the live link bank and
+compares it again after the acknowledgement.
+
 The C50 command accepts `rect`, `0x01`, `0x02`, `hamming`, `blackman`,
 `sine`, `sinc`, `nuttall`, `kaiser`, `blackman-nuttall`, and
 `blackman-harris`. The original v1.12 editor labels `0x01` Bartlett and
