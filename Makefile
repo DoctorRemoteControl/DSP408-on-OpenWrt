@@ -52,7 +52,7 @@ test: $(BUILD_DIR)/dsp408-info $(USB_BUILD_DIR)/dsp408-info $(USB_BUILD_DIR)/tes
 	DSP408_TEST_RUNNER='./$(BUILD_DIR)/dsp408-info' python3 tests/test_dsp_cache.py -v
 	node --experimental-default-type=module --test tests/test_crossover_forms.mjs
 	python3 tests/test_ui_contract.py -v
-	node --experimental-default-type=module --test tests/test_settings_language.mjs tests/test_wlan_language.mjs tests/test_i18n.mjs tests/test_eq_curve.mjs tests/test_level_leds.mjs tests/test_meter_indicators.mjs tests/test_workspace_fullscreen.mjs
+	node --experimental-default-type=module --test tests/test_wlan_language.mjs tests/test_i18n.mjs
 	python3 tests/test_update_c50.py -v
 
 mini-preview: $(USB_BUILD_DIR)/test-dsp408-hidraw

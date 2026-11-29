@@ -1,0 +1,4 @@
+web/*.js text eol=lf
+web/*.css text eol=lf
+web/*.html text eol=lf
+web/console-ui.json text eol=lf

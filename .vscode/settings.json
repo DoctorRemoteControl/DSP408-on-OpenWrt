@@ -1,0 +1,9 @@
+{
+  "files.readonlyInclude": {
+    "web/*": true
+  },
+  "files.readonlyExclude": {
+    "web/openapi.json": true,
+    "web/wlan/**": true
+  }
+}

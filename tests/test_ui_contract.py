@@ -22,9 +22,12 @@ class UIContractTest(unittest.TestCase):
         self.assertRegex(manifest["revision"], r"^[a-f0-9]{40}$")
         for name in ("index.html", "settings-host.js", "settings-eq-editor.js"):
             self.assertIn(name, manifest["sha256"])
+        flat_assets = {entry.name for entry in web.iterdir() if entry.is_file()}
+        self.assertEqual(flat_assets, set(manifest["sha256"]) | {"openapi.json", "console-ui.json"})
         for name, expected in manifest["sha256"].items():
             with self.subTest(asset=name):
                 self.assertEqual(Path(name).name, name)
+                self.assertFalse((web / name).is_symlink())
                 self.assertEqual(sha256((web / name).read_bytes()).hexdigest(), expected)
 
     def assert_field_matches(self, field, schema):
