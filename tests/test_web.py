@@ -433,7 +433,8 @@ esac
                     validate(parameters[key], value, f"{name}.{key}")
                 result = self.cgi(server, path_info="/v1" + path.removeprefix(API_PATH), query=urlencode(query))
                 # The preview fixture uses the FIR408 LAN API.
-                status = 404 if methods["get"].get("x-dsp408-usb-only") else (409 if name == "test-tone" else 200)
+                status = 404 if methods["get"].get("x-dsp408-usb-only") else (
+                    409 if name == "test-tone" else 200)
                 self.assert_api_response("get", name, result, status)
 
     def test_dsp_numeric_boundaries_match_openapi(self):
