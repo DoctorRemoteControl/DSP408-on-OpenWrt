@@ -459,7 +459,7 @@
         "operationId": "getCompactTestTone",
         "tags": ["System"],
         "summary": "Read the stored DSP test-tone source and sine selector",
-        "description": "Supported on direct LAN with DSP204 or DSP206 V0104 or V0104P and on direct LAN or USB with DSP408 V0104 or V0104P. Unknown words retain their raw values.",
+        "description": "Supported on direct LAN with DSP204 or DSP206 V0104 or V0104P, on direct LAN or USB with DSP408 V0104 or V0104P, and on USB with Mini or Mini Pro V010. The stored sine selection is reported for every source. Unknown words retain their raw values.",
         "parameters": [{"$ref": "#/components/parameters/GetHeader"}],
         "responses": {
           "200": {
@@ -2210,7 +2210,7 @@
         "type": "object",
         "required": ["firmware", "source", "source_raw", "sine_selector_raw", "sine_frequency_hz"],
         "properties": {
-          "firmware": {"enum": ["DSP204 V0104", "DSP204 V0104P", "DSP206 V0104", "DSP206 V0104P", "DSP408 V0104", "DSP408 V0104P"]},
+          "firmware": {"enum": ["DSP204 V0104", "DSP204 V0104P", "DSP206 V0104", "DSP206 V0104P", "DSP408 V0104", "DSP408 V0104P", "4x4MINI V010", "4x4MINIPRO V010"]},
           "source": {"enum": ["analog", "pink", "white", "sine", null]},
           "source_raw": {"type": "integer", "minimum": 0, "maximum": 65535},
           "sine_selector_raw": {"type": "integer", "minimum": 0, "maximum": 65535},

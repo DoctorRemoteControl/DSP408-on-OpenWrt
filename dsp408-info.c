@@ -128,11 +128,12 @@ static int run(struct session *session, const struct dsp_loan *loan, enum mode m
     bool compact_lan = compact && direct_lan;
     if (mode == TEST_TONE || mode == SET_TEST_TONE_SOURCE || mode == SET_TEST_TONE_SINE) {
         bool v0104 = strcmp(name, dsp408_v0104_firmware) == 0;
-        bool supported = compact_lan || (mode == TEST_TONE ? (v0104 || v0104p) : (v0104 && direct_lan));
+        bool mini_read = mode == TEST_TONE && !direct_lan && mini_firmware_for(name) != NULL;
+        bool supported = compact_lan || mini_read || (mode == TEST_TONE ? (v0104 || v0104p) : (v0104 && direct_lan));
         if (!supported || loan || session->cached_config) {
             fputs(mode == TEST_TONE ?
                   "Test-tone reads require DSP204 or DSP206 V0104 or V0104P on direct LAN, "
-                  "or DSP408 V0104 or V0104P on direct LAN or USB.\n" :
+                  "DSP408 V0104 or V0104P on direct LAN or USB, or Mini or Mini Pro V010 on USB.\n" :
                   "Test-tone writes require DSP204 or DSP206 V0104 or V0104P, "
                   "or DSP408 V0104, on direct LAN.\n", stderr);
             return TEST_TONE_UNSUPPORTED;

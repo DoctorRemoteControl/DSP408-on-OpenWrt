@@ -791,7 +791,7 @@ class InfoTest(unittest.TestCase):
 
     def test_mini_identification_does_not_enable_ethernet_reads(self):
         for name in ("4x4MINI V010", "4x4MINIPRO V010"):
-            for option in ("--meters", "--meters-json", "--clip", "--dump", "--channels"):
+            for option in ("--meters", "--meters-json", "--clip", "--dump", "--channels", "--test-tone-json"):
                 with self.subTest(firmware=name, option=option):
                     result = self.exchange(compact_v0104_handshake(name), options=(option,), shutdown_reply=False)
                     self.assertNotEqual(result.returncode, 0)

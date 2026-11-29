@@ -993,7 +993,7 @@ static int run_service_request(const char *binary, const char *address, const ch
                               "Test-tone writes require DSP204 or DSP206 V0104 or V0104P, "
                               "or DSP408 V0104, on direct LAN." :
                               "Test-tone reads require DSP204 or DSP206 V0104 or V0104P on direct LAN, "
-                              "or DSP408 V0104 or V0104P on direct LAN or USB.");
+                              "DSP408 V0104 or V0104P on direct LAN or USB, or Mini or Mini Pro V010 on USB.");
     if (tone && status == COMPACT_TONE_SELECTOR_INVALID)
         return response_error("409 Conflict", "Stored test-tone sine selector is outside the supported range.");
     if (tone && write && status == 1)

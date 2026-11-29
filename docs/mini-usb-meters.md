@@ -137,3 +137,15 @@ with a limiting slope. The panel LIMIT indicator reflects compressor
 activity, which is distinct from the saved ratio. Out-of-range codes
 retain their raw values. Unknown decoded numbers and bypass states are
 `null` in JSON.
+
+## Stored test tone
+
+`--test-tone`, `--test-tone-json` and `GET /v1/test-tone` read the global
+input source and saved sine selector in USB block 8. The two little-endian
+U16 words are at offsets 420 and 422 in the full configuration. Source
+codes 0–3 select analog input, pink noise, white noise and sine respectively.
+The 31 sine selectors cover 20 Hz through 20 kHz. Every source retains a
+stored sine selector. The oscillator uses it when sine is selected.
+
+The JSON fields `source_raw` and `sine_selector_raw` preserve unrecognized
+words and their decoded fields become `null`. This access is read-only.

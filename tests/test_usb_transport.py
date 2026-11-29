@@ -539,6 +539,37 @@ class UsbTransportTests(unittest.TestCase):
                 self.assertEqual(status, 2)
                 self.assertEqual(output, "")
 
+    def test_mini_usb_reads_the_stored_test_tone_words_in_block_eight(self):
+        for firmware in ("4x4MINI V010", "4x4MINIPRO V010"):
+            startup = handshake(mini_handshake(firmware))
+            for source_word, selector, source, frequency in (
+                    (0, 17, "analog", 1000.0), (1, 2, "pink", 31.5), (2, 30, "white", 20000.0),
+                    (3, 0, "sine", 20.0), (0x0103, 0x0111, None, None)):
+                with self.subTest(firmware=firmware, source=source_word, selector=selector):
+                    data = bytearray(50)
+                    pack_into("<HH", data, 20, source_word, selector)
+                    frame = configuration_frame(8, data)
+                    exchanges = startup + [(block_request(8), [configuration_frame(9, data), frame])]
+                    status, output, error = self.run_usb(("--test-tone-json",), exchanges)
+                    self.assertEqual(status, 0, error)
+                    expected = {"firmware": firmware, "source": source, "source_raw": source_word,
+                                "sine_selector_raw": selector, "sine_frequency_hz": frequency}
+                    self.assertEqual(json.loads(output), expected)
+                    response = self.cgi("/v1/test-tone", exchanges=exchanges)
+                    self.assertEqual(response, expected)
+                    validate_response("get", "test-tone", 200, response)
+
+    def test_mini_usb_test_tone_rejects_short_blocks_and_unverified_models(self):
+        replies = handshake(mini_handshake("4x4MINIPRO V010"))
+        replies.append((block_request(8), [configuration_frame(8, bytes(49))]))
+        status, output, error = self.run_usb(("--test-tone",), replies)
+        self.assertEqual((status, output), (1, ""))
+        self.assertIn("unexpected block reply length", error)
+        self.cgi("/v1/test-tone", 502, replies)
+        for firmware in ("4x4MINI V0100", "4x4MINIPRO V011"):
+            with self.subTest(firmware=firmware):
+                self.cgi("/v1/test-tone", 409, handshake(mini_handshake(firmware)))
+
     def test_mini_usb_reads_input_gates_and_output_compressors_with_bypass(self):
         config = bytearray(480)
         for offset, fields in ((26, (0, 9, 0, 0)), (50, (12, 80, 40, 40)),

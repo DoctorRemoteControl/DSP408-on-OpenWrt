@@ -30,15 +30,18 @@ bool parse_test_tone_source(const char *value, unsigned *source)
     return false;
 }
 
-static const char *read_tone(struct session *session, const struct compact_dsp_profile *compact,
+static const char *read_tone(struct session *session, const char *firmware, const struct compact_dsp_profile *compact,
                              struct test_tone *tone)
 {
-    enum { DSP408_TEST_TONE_OFFSET = 36 };
+    enum { DSP408_TEST_TONE_OFFSET = 36, MINI_TEST_TONE_ADDRESS = 420 };
+    bool mini = mini_firmware_for(firmware) != NULL;
     const char *error = compact ? query_compact_block(session, (uint8_t)(compact->block_count - 1), compact)
+                         : mini ? query_mini_block(session, MINI_TEST_TONE_ADDRESS / BLOCK_DATA_SIZE)
                                 : query_v0104_block(session, V0104_BLOCK_COUNT - 1);
     if (error != NULL)
         return error;
-    unsigned offset = compact ? compact->test_tone_offset : DSP408_TEST_TONE_OFFSET;
+    unsigned offset = compact ? compact->test_tone_offset
+                        : mini ? MINI_TEST_TONE_ADDRESS % BLOCK_DATA_SIZE : DSP408_TEST_TONE_OFFSET;
     const uint8_t *data = session->response + HEADER_SIZE + 2 + offset;
     *tone = (struct test_tone) { .source = read_u16(data), .selector = read_u16(data + 2) };
     return NULL;
@@ -79,7 +82,7 @@ int run_test_tone(struct session *session, const char *firmware, const struct co
     if (mode != SET_TEST_TONE_SINE) {
         const char *error = mode == SET_TEST_TONE_SOURCE ? discard_pending_responses(session) : NULL;
         if (error == NULL)
-            error = read_tone(session, compact, &actual);
+            error = read_tone(session, firmware, compact, &actual);
         if (error) {
             fprintf(stderr, "Test-tone read: %s.\n", error);
             return 1;
@@ -115,7 +118,7 @@ int run_test_tone(struct session *session, const char *firmware, const struct co
     }
     error = discard_pending_responses(session);
     if (error == NULL)
-        error = read_tone(session, compact, &actual);
+        error = read_tone(session, firmware, compact, &actual);
     if (error) {
         fprintf(stderr, "Test-tone readback failed (%s). The setting may have changed.\n", error);
         return 1;
