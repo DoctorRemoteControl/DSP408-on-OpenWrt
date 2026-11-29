@@ -763,14 +763,24 @@ int write_compact_crossover(struct session *session, const struct compact_dsp_pr
     return print_crossover_write(channel, pass, actual, json);
 }
 
-static const char *query_v0104_link_bank(struct session *session, unsigned first, unsigned count, uint16_t *links)
+const char link_read_firmware_error[] = "Channel link reads require DSP408 V0104, FIR408 V0113P or FIR408 V0115P.";
+
+static const char *query_link_bank(struct session *session, bool classic_v0104,
+                                  unsigned first, unsigned count, uint16_t *links)
 {
-    bool input = first < OUT_1;
-    unsigned first_address = input ? 154 : 678;
-    unsigned stride = input ? CLASSIC_INPUT_RECORD_STRIDE : V0104_OUTPUT_RECORD_STRIDE;
+    unsigned first_address, stride;
+    if (first < OUT_1) {
+        first_address = classic_v0104 ? 154 : 152;
+        stride = classic_v0104 ? CLASSIC_INPUT_RECORD_STRIDE : INPUT_RECORD_STRIDE;
+    } else {
+        first_address = classic_v0104 ? 678 : 674;
+        stride = classic_v0104 ? V0104_OUTPUT_RECORD_STRIDE : FIR_OUTPUT_RECORD_STRIDE;
+    }
     for (unsigned index = 0; index < count; index++) {
+        unsigned address = first_address + index * stride;
         uint8_t raw[2];
-        const char *error = query_v0104_record(session, first_address + index * stride, raw, sizeof(raw));
+        const char *error = classic_v0104 ? query_v0104_record(session, address, raw, sizeof(raw))
+                                         : query_record(session, address, raw, sizeof(raw));
         if (error != NULL)
             return error;
         links[index] = read_u16(raw);
@@ -807,17 +817,26 @@ static void print_link_bank(unsigned first, unsigned count, const uint16_t *link
     }
 }
 
-int read_v0104_links(struct session *session)
+int read_channel_links(struct session *session, const char *firmware)
 {
+    bool classic_v0104 = strcmp(firmware, dsp408_v0104_firmware) == 0;
+    if (!classic_v0104 && strcmp(firmware, supported_firmware) != 0 &&
+        strcmp(firmware, fir408_v0115p_firmware) != 0) {
+        fprintf(stderr, "%s\n", link_read_firmware_error);
+        return LINK_READ_UNSUPPORTED;
+    }
+    if (reset_deadline(session) != 0)
+        return 1;
+
     uint16_t inputs[OUT_1], outputs[OUTPUT_COUNT];
-    const char *error = query_v0104_link_bank(session, IN_A, OUT_1, inputs);
+    const char *error = query_link_bank(session, classic_v0104, IN_A, OUT_1, inputs);
     if (error == NULL)
-        error = query_v0104_link_bank(session, OUT_1, OUTPUT_COUNT, outputs);
+        error = query_link_bank(session, classic_v0104, OUT_1, OUTPUT_COUNT, outputs);
     if (error != NULL) {
         fprintf(stderr, "Channel links: %s\n", error);
         return 1;
     }
-    printf("{\"firmware\":\"%s\",\"inputs\":[", dsp408_v0104_firmware);
+    printf("{\"firmware\":\"%s\",\"inputs\":[", firmware);
     print_link_bank(IN_A, OUT_1, inputs);
     fputs("],\"outputs\":[", stdout);
     print_link_bank(OUT_1, OUTPUT_COUNT, outputs);
@@ -834,7 +853,7 @@ int write_crossover(struct session *session, unsigned channel, unsigned pass, co
     uint16_t links[OUTPUT_COUNT];
     const char *error;
     if (classic_v0104) {
-        error = query_v0104_link_bank(session, first, count, links);
+        error = query_link_bank(session, classic_v0104, first, count, links);
         if (error != NULL) {
             fprintf(stderr, "%s Crossover: could not verify channel links (%s).\n", channels[channel], error);
             return 1;
@@ -874,7 +893,7 @@ int write_crossover(struct session *session, unsigned channel, unsigned pass, co
     struct crossover actual[CROSSOVER_PASS_COUNT];
     if (classic_v0104) {
         uint16_t actual_links[OUTPUT_COUNT];
-        error = query_v0104_link_bank(session, first, count, actual_links);
+        error = query_link_bank(session, classic_v0104, first, count, actual_links);
         if (error == NULL && memcmp(links, actual_links, count * sizeof(links[0])) != 0) {
             fprintf(stderr, "%s Crossover: DSP ACK received. Channel links changed during readback.\n", channels[channel]);
             return 1;

@@ -241,6 +241,9 @@ CROSSOVER_MODE_LABELS = (
 
 V0104_CROSSOVER_POSITIONS = (142, 282, 422, 562, 594, 698, 802, 906, 1010, 1114, 1218, 1322)
 V0104_LINK_POSITIONS = (154, 294, 434, 574, 678, 782, 886, 990, 1094, 1198, 1302, 1406)
+FIR408_LINK_POSITIONS = (152, 290, 428, 566, 674, 782, 890, 998, 1106, 1214, 1322, 1430)
+LINK_WORDS = (9, 2, 4, 0, 1, 130, 4, 8, 16, 32, 64, 0)
+FIR408_LINK_HANDSHAKES = {"FIR408 V0113P": RESPONSES, "FIR408 V0115P": V0115P_RESPONSES}
 
 
 def v0104_crossover_data():
@@ -259,16 +262,24 @@ def v0104_crossover_blocks():
             for index in V0104_CROSSOVER_INDICES}
 
 
-def v0104_link_exchanges(words=(9, 2, 4, 0, 1, 130, 4, 8, 16, 32, 64, 0), *, short_final=False):
-    data = v0104_crossover_data()
-    for address, word in zip(V0104_LINK_POSITIONS, words, strict=True):
+def link_exchanges(handshake, data, positions, words):
+    for address, word in zip(positions, words, strict=True):
         struct.pack_into("<H", data, address, word)
-    if short_final:
-        del data[-1]
-    indices = [address // 50 for address in V0104_LINK_POSITIONS]
-    return [*zip(REQUESTS, V0104_RESPONSES, strict=True),
+    indices = [address // 50 for address in positions]
+    return [*zip(REQUESTS, handshake, strict=True),
             *((block_request(index), configuration_frame(index, data[index * 50:(index + 1) * 50]))
               for index in indices)]
+
+
+def v0104_link_exchanges(words=LINK_WORDS, *, short_final=False):
+    data = v0104_crossover_data()
+    if short_final:
+        del data[-1]
+    return link_exchanges(V0104_RESPONSES, data, V0104_LINK_POSITIONS, words)
+
+
+def fir408_link_exchanges(firmware, words=LINK_WORDS):
+    return link_exchanges(FIR408_LINK_HANDSHAKES[firmware], configuration_bytes(), FIR408_LINK_POSITIONS, words)
 
 
 def v0104_crossover_edit_exchange(channel, pass_index, frequency, mode, failure=None):
@@ -2232,19 +2243,22 @@ class InfoTest(unittest.TestCase):
                     self.assertEqual(row[pass_name]["mode"], CROSSOVER_MODE_LABELS[(2 * channel + pass_index) % 21])
                     self.assertAlmostEqual(row[pass_name]["frequency_hz"], 1000 * 2 ** ((raw - 170) / 30), delta=0.005)
 
-    def test_v0104_link_groups_include_the_owner_and_followers_in_both_banks(self):
-        requests, replies = zip(*v0104_link_exchanges(), strict=True)
-        result = self.exchange(replies, options=("--links-json",), requests=requests)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        groups = json.loads(result.stdout)
-        self.assertEqual(groups["firmware"], "DSP408 V0104")
-        for bank, ids, members in (("inputs", ["InA", "InB", "InC", "InD"], ["InA", "InD"]),
-                                   ("outputs", [f"Out{i}" for i in range(1, 9)], ["Out2", "Out8"])):
-            self.assertEqual(groups[bank], [
-                {"channel": channel, "state": "linked", "owner": members[0], "members": members}
-                if channel in members else {"channel": channel, "state": "independent", "owner": None, "members": []}
-                for channel in ids
-            ])
+    def test_link_groups_include_the_owner_and_followers_in_both_banks(self):
+        for firmware in ("DSP408 V0104", *FIR408_LINK_HANDSHAKES):
+            with self.subTest(firmware=firmware):
+                exchanges = v0104_link_exchanges() if firmware == "DSP408 V0104" else fir408_link_exchanges(firmware)
+                requests, replies = zip(*exchanges, strict=True)
+                result = self.exchange(replies, options=("--links-json",), requests=requests)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                groups = json.loads(result.stdout)
+                self.assertEqual(groups["firmware"], firmware)
+                for bank, ids, members in (("inputs", ["InA", "InB", "InC", "InD"], ["InA", "InD"]),
+                                           ("outputs", [f"Out{i}" for i in range(1, 9)], ["Out2", "Out8"])):
+                    self.assertEqual(groups[bank], [
+                        {"channel": channel, "state": "linked", "owner": members[0], "members": members}
+                        if channel in members else {"channel": channel, "state": "independent", "owner": None, "members": []}
+                        for channel in ids
+                    ])
 
     def test_v0104_invalid_link_bank_does_not_hide_the_valid_bank(self):
         inputs, outputs = (9, 2, 4, 0), (1, 130, 4, 8, 16, 32, 64, 0)
@@ -2272,8 +2286,29 @@ class InfoTest(unittest.TestCase):
         self.assertEqual(result.stdout, "")
         self.assertIn("unexpected block reply length", result.stderr)
 
+    def test_fir408_invalid_link_bank_preserves_independent_channels_in_the_other_bank(self):
+        words = (9, 2, 4, 8, 1, 2, 4, 8, 16, 32, 64, 128)
+        requests, replies = zip(*fir408_link_exchanges("FIR408 V0113P", words), strict=True)
+        result = self.exchange(replies, options=("--links-json",), requests=requests)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        groups = json.loads(result.stdout)
+        self.assertEqual({row["state"] for row in groups["inputs"]}, {"unknown"})
+        self.assertEqual({row["state"] for row in groups["outputs"]}, {"independent"})
+
+    def test_fir408_link_groups_reject_incomplete_or_malformed_blocks(self):
+        for firmware in FIR408_LINK_HANDSHAKES:
+            exchanges = fir408_link_exchanges(firmware)
+            for reply in (b"", v0104_block_response(0x1C, 48), v0104_block_response(0x1D, 50)):
+                with self.subTest(firmware=firmware, reply=reply.hex()):
+                    requests, replies = zip(*exchanges[:-1], (exchanges[-1][0], reply), strict=True)
+                    result = self.exchange(replies, options=("--links-json",), requests=requests)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertEqual(result.stdout, "")
+                    self.assertIn("Channel links:", result.stderr)
+
     def test_link_groups_reject_other_firmware_before_reading_settings(self):
-        for firmware in ("DSP408 V0104P", "DSP408 V0104X", "dsp408 v0104", "DSP206 V0104", "FIR408 V0113P"):
+        for firmware in ("DSP408 V0104P", "DSP408 V0104X", "dsp408 v0104", "DSP206 V0104",
+                         "FIR408 V0114P", "FIR408 V0115", "FIR408 V0115PX", "fir408 v0113p"):
             with self.subTest(firmware=firmware):
                 result = self.exchange(compact_v0104_handshake(firmware), options=("--links-json",))
                 self.assertNotEqual(result.returncode, 0)

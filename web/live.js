@@ -8,6 +8,7 @@ initLanguage();
 const inputIds = ["InA", "InB", "InC", "InD"];
 const outputIds = ["Out1", "Out2", "Out3", "Out4", "Out5", "Out6", "Out7", "Out8"];
 const miniFirmware = new Set(["4x4MINI V010", "4x4MINIPRO V010"]);
+const channelLinkFirmware = new Set([dsp408V0104, "FIR408 V0113P", "FIR408 V0115P"]);
 const compactOutputCounts = new Map([
   ["DSP204 V0104", 4], ["DSP204 V0104P", 4],
   ["DSP206 V0104", 6], ["DSP206 V0104P", 6],
@@ -165,7 +166,8 @@ function renderSample(sample, recordedAt) {
     inputSignal.textContent = formatIndicator(sample.input_signal);
     inputClip.textContent = formatIndicator(sample.input_clip);
   }
-  const identity = compactOutputs || dsp408ToneFirmware(sample.firmware) ? sample.firmware : undefined;
+  const identity = compactOutputs || dsp408ToneFirmware(sample.firmware) || channelLinkFirmware.has(sample.firmware)
+    ? sample.firmware : undefined;
   if (identity !== settingsFirmware) {
     settingsRevision++;
     crossoverTable.hidden = true;
@@ -179,7 +181,7 @@ function renderSample(sample, recordedAt) {
     settingsFirmware = identity;
   }
   crossoverPanel.hidden = !compactOutputs && identity !== dsp408V0104 && identity !== dsp408V0104P;
-  linksPanel.hidden = identity !== dsp408V0104;
+  linksPanel.hidden = !channelLinkFirmware.has(identity);
   dynamicsPanel.hidden = identity !== dsp408V0104P;
   testTonePanel.hidden = !dsp408ToneFirmware(identity);
   firmware.textContent = `Firmware ${sample.firmware}`;
@@ -293,7 +295,8 @@ function linkBankRows(bank, ids) {
 }
 
 linksButton.addEventListener("click", async () => {
-  if (settingsFirmware !== dsp408V0104 || linksButton.disabled) return;
+  const identity = settingsFirmware;
+  if (!channelLinkFirmware.has(identity) || linksButton.disabled) return;
   const revision = settingsRevision;
   linksButton.disabled = true;
   linksTable.hidden = true;
@@ -301,7 +304,7 @@ linksButton.addEventListener("click", async () => {
   try {
     const data = await readSettings("links-json");
     if (revision !== settingsRevision) return;
-    checkSettingsFirmware(data, dsp408V0104);
+    checkSettingsFirmware(data, identity);
     linksTable.tBodies[0].replaceChildren(...linkBankRows(data.inputs, inputIds), ...linkBankRows(data.outputs, outputIds));
     linksTable.hidden = false;
     linksFeedback.textContent = "";

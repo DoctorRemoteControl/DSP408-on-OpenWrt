@@ -129,15 +129,8 @@ static int run(struct session *session, const struct dsp_loan *loan, enum mode m
     bool compact_lan = compact && direct_lan;
     bool v0104_crossover_write = mode == SET_CROSSOVER && direct_lan && !loan && !session->cached_config &&
                                   strcmp(name, dsp408_v0104_firmware) == 0;
-    if (mode == LINKS) {
-        if (strcmp(name, dsp408_v0104_firmware) != 0) {
-            fputs("Channel link reads require DSP408 V0104.\n", stderr);
-            return LINK_READ_UNSUPPORTED;
-        }
-        if (reset_deadline(session) != 0)
-            return 1;
-        return read_v0104_links(session);
-    }
+    if (mode == LINKS)
+        return read_channel_links(session, name);
     if (mode == TEST_TONE || mode == SET_TEST_TONE_SOURCE || mode == SET_TEST_TONE_SINE) {
         bool v0104 = strcmp(name, dsp408_v0104_firmware) == 0;
         bool mini_read = mode == TEST_TONE && !direct_lan && mini_firmware_for(name) != NULL;

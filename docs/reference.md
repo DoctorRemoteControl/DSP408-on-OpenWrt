@@ -288,7 +288,8 @@ standalone **Live Meters** preview uses its directly addressed read-only CGI
 and works independently of the persistent FIR408 V0113P configuration broker.
 After identifying the firmware from a meter reading, this view offers
 **Read crossovers** for DSP204, DSP206 and DSP408 with V0104 or V0104P.
-DSP408 V0104 also offers **Read channel links**. DSP408 V0104P offers **Read dynamics**.
+DSP408 V0104, FIR408 V0113P and FIR408 V0115P offer **Read channel links**.
+DSP408 V0104P offers **Read dynamics**.
 
 ## HTTP API v1
 
@@ -458,7 +459,7 @@ curl -fsS -H 'X-HTTP-Method-Override: GET' "$dsp_api/live-meters"
 | `output-compressors-json` | | `outputs` with threshold and knee in dB, attack and release in milliseconds, and ratio index on DSP204/DSP206 direct LAN and DSP408 V0104P LAN or USB |
 | `limiters-json` | | `outputs` with threshold and knee in dB, attack and release in milliseconds, and ratio index |
 | `crossovers-json` | | `outputs` with `hp` and `lp` frequency and mode per output, plus `inputs` on DSP204, DSP206 and DSP408 V0104 and V0104P |
-| `links-json` | | DSP408 V0104 `inputs` and `outputs` with each channel's link state, group owner and members |
+| `links-json` | | DSP408 V0104, FIR408 V0113P and FIR408 V0115P `inputs` and `outputs` with each channel's link state, group owner and members |
 | `fir-mode-json` | `channel=Out1` through `Out8` | Channel and active FIR/IIR mode |
 | `active-preset-slot` | | `F00` or the active user slot |
 | `presets-json` | | `active_name` and `slots` with user preset names. Slot counts are 19 for FIR408 V0113P, 20 for DSP408 V0104 and 30 for USB Mini and Mini Pro V010. V0104 and the two Mini profiles also report availability. |
@@ -761,7 +762,10 @@ The [standalone Live Meters preview](#standalone-metering) offers a
 separate **Read crossovers** button for DSP204, DSP206 and DSP408 V0104 and V0104P.
 
 `--links-json <IPv4> [Port]`, `--links-json --usb-device /dev/hidrawN`, and
-`GET /cgi-bin/dsp/v1/links-json` read the current link groups on DSP408 V0104.
+`GET /cgi-bin/dsp/v1/links-json` read the current link groups on DSP408 V0104,
+FIR408 V0113P and FIR408 V0115P. The device supplies the group data over direct
+LAN or USB. The FIR408 profiles use their own link offsets in the 1556-byte
+configuration.
 Each linked channel reports its group owner and all members, including the
 channel itself. A confirmed independent channel has state `independent`.
 An invalid bank has state `unknown` for every channel in that bank. Both states

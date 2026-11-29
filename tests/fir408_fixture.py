@@ -34,6 +34,7 @@ def configuration_bytes():
 
         data[start:start + 8] = name.encode("ascii").ljust(8, b"\x00")
         struct.pack_into("<3H", data, gain_offset, gain, 0, 0)
+        struct.pack_into("<H", data, gain_offset + 6, 1 << (channel if channel < 4 else channel - 4))
         frequencies = tuple(12 + 30 * index for index in range(bands))
         if channel == 0:
             frequencies = (11, 48, 90, 131, 170, 209, 248, 290)

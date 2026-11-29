@@ -993,7 +993,7 @@ static int run_service_request(const char *binary, const char *address, const ch
     if (write && status == COMPACT_MATRIX_UNSUPPORTED)
         return response_error("409 Conflict", "The DSP reports matrix settings outside the supported range.");
     if (links && status == LINK_READ_UNSUPPORTED)
-        return response_error("409 Conflict", "Channel link reads require DSP408 V0104.");
+        return response_error("409 Conflict", link_read_firmware_error);
     if (tone && status == TEST_TONE_UNSUPPORTED)
         return response_error("409 Conflict", write ?
                               "Test-tone writes require DSP204 or DSP206 V0104 or V0104P, "

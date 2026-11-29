@@ -32,7 +32,7 @@ from test_info import (ACK, COMPACT_TONE_PROFILES, compact_tone_frame, compact_t
                        compact_matrix_data, compact_matrix_request, compact_peq_data, compact_peq_request,
                        compact_status_indices, compact_v0104_handshake,
                        preset_write_request, v0104_crossover_blocks, v0104_crossover_edit_exchange,
-                       v0104_link_exchanges,
+                       FIR408_LINK_HANDSHAKES, configuration_frame, fir408_link_exchanges, v0104_link_exchanges,
                        v0104_matrix_blocks, v0104_preset_catalog, v0104_preset_requests,
                        v0104_status_blocks, v0104p_settings_exchanges, V0104P_SETTINGS_INDICES,
                        DSP408_TONE_BLOCK, V0104_TONE_READING, V0104P_TONE_HANDSHAKE, V0104P_TONE_READING,
@@ -412,7 +412,7 @@ esac
                     validate(parameters[key], value, f"{name}.{key}")
                 result = self.cgi(server, path_info="/v1" + path.removeprefix(API_PATH), query=urlencode(query))
                 # The preview fixture identifies as FIR408. Compact tone success is tested against compact frames.
-                self.assert_api_response("get", name, result, 409 if name in ("test-tone", "links-json") else 200)
+                self.assert_api_response("get", name, result, 409 if name == "test-tone" else 200)
 
     def test_dsp_numeric_boundaries_match_openapi(self):
         server = self.start_preview_dsp()
@@ -1118,6 +1118,19 @@ esac
         self.assert_api_response("get", "links-json", result, 502)
         other = list(zip(REQUESTS, compact_v0104_handshake("DSP408 V0104P"), strict=True))
         self.assert_api_response("get", "links-json", self.request(other, path_info=path), 409)
+
+    def test_fir408_link_group_http_schema_and_statuses(self):
+        path = "/v1/links-json"
+        for firmware in FIR408_LINK_HANDSHAKES:
+            with self.subTest(firmware=firmware):
+                frames = fir408_link_exchanges(firmware)
+                result = self.request(frames, path_info=path)
+                reply = self.assert_api_response("get", "links-json", result, 200)
+                self.assertEqual(reply["firmware"], firmware)
+                self.assertEqual(reply["inputs"][-1]["members"], ["InA", "InD"])
+                self.assertEqual(reply["outputs"][-1]["members"], ["Out2", "Out8"])
+                invalid = [*frames[:-1], (frames[-1][0], configuration_frame(0x1C, bytes(48)))]
+                self.assert_api_response("get", "links-json", self.request(invalid, path_info=path), 502)
 
     def test_v0104p_http_settings_return_the_exact_profile_and_channel_banks(self):
         groups = {"crossovers": ["inputs", "outputs"], "gates": ["inputs"],

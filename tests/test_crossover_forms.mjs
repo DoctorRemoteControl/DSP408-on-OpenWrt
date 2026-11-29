@@ -319,7 +319,7 @@ test("the V0104 channel card reads an input pair even when write controls are av
   assert.equal(panel.querySelectorAll("form").length, 0);
 });
 
-test("standalone live meters read crossover settings and channel link banks for DSP408 V0104", async (t) => {
+test("standalone live meters read crossover settings and recognize supported channel link firmware", async (t) => {
   setupDocument(t);
   const elements = new Map();
   function element(id) {
@@ -425,6 +425,26 @@ test("standalone live meters read crossover settings and channel link banks for 
   await pending;
   assert.equal(element("live-links").hidden, true);
   assert.equal(linkTable.hidden, true);
+
+  linkReply = () => Response.json(links);
+  for (const firFirmware of ["FIR408 V0113P", "FIR408 V0115P"]) {
+    meterIdentity = firFirmware;
+    await element("read-meters").fire("click");
+    assert.equal(element("live-links").hidden, false);
+    assert.equal(element("compact-crossovers").hidden, true);
+    assert.equal(element("live-test-tone").hidden, true);
+    assert.equal(linkTable.hidden, true);
+    await element("read-links").fire("click");
+    assert.equal(linkTable.hidden, true);
+    assert.equal(element("links-feedback").textContent,
+      translate("DSP firmware does not match the last device status reading"));
+    links = { firmware: firFirmware, inputs: linkedRows(inputs, ["InA", "InD"]),
+      outputs: linkedRows(outputs, ["Out2", "Out8"]) };
+    await element("read-links").fire("click");
+    assert.equal(linkTable.hidden, false);
+    assert.deepEqual(linkTexts("InD"), [translate("Linked"), "InA", "InA, InD"]);
+    assert.deepEqual(linkTexts("Out8"), [translate("Linked"), "Out2", "Out2, Out8"]);
+  }
 });
 
 test("an offline settings workspace explains the wait and recovers with the same snapshot", async (ctx) => {
