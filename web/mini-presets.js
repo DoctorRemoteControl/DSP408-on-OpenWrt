@@ -97,8 +97,7 @@ export async function miniPresets(read, change, table) {
           return next;
         });
         const target = next.slots.find((item) => item.slot === slot);
-        // OpenWrt renders non-ASCII name bytes as question marks on readback.
-        const expectedName = store ? newName.replace(/[^\x20-\x7E]/g, "?").replace(/ +$/, "") :
+        const expectedName = store ? newName.replace(/ +$/, "") :
           row ? row.name : "Default Preset";
         if (next.activeSlot !== slot || next.simulation_revision !== state.simulation_revision + 1 ||
             next.active_name !== expectedName || (target && (!target.available || target.name !== expectedName))) {

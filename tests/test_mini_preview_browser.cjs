@@ -64,14 +64,23 @@ for (const lang of ["en", "de"]) {
       await slot.selectOption("U02");
       await name.fill("漢");
       assert.ok(await save.isDisabled());
-      await name.fill("Öther");
+      await name.fill("Bühne");
       await save.click();
       await success.filter({ hasText: "U02" }).waitFor();
-      assert.match(await summary.innerText(), /U02.*\?ther/);
+      assert.match(await summary.innerText(), /U02.*Bühne/);
+      await page.locator("#mini-close").click();
+      await page.locator("#mini-open").click();
+      await slot.waitFor();
+      assert.equal(await name.inputValue(), "Bühne");
+      assert.match(await slot.locator("option:checked").textContent(), /U02.*Bühne/);
+      await name.fill("Bühne 2");
+      await clickConfirm(save, /U02.*[“„]Bühne[”“].*Bühne 2/);
+      await success.filter({ hasText: "U02" }).waitFor();
+      assert.match(await summary.innerText(), /U02.*Bühne 2/);
       await slot.selectOption("U01");
       await name.fill("Changed");
       await clickConfirm(save, /U01.*Syn U01 recall.*Changed/, false);
-      assert.match(await summary.innerText(), /U02.*\?ther/);
+      assert.match(await summary.innerText(), /U02.*Bühne 2/);
       await clickConfirm(save, /U01.*Syn U01 recall.*Changed/);
       await success.filter({ hasText: "U01" }).waitFor();
       const row = page.locator("#mini-values tbody tr").first();
@@ -90,7 +99,7 @@ for (const lang of ["en", "de"]) {
       await topic.selectOption("channels");
       await page.locator("#mini-values td").filter({ hasText: "InA U30" }).waitFor();
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-      assert.deepEqual(writes, ["recall", "store", "store", "recall", "recall"].map((op) => "/" + model + "/simulation/" + op));
+      assert.deepEqual(writes, ["recall", "store", "store", "store", "recall", "recall"].map((op) => "/" + model + "/simulation/" + op));
 
       await topic.selectOption("presets");
       await slot.selectOption("U02");

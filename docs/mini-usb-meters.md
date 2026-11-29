@@ -222,7 +222,9 @@ Each simulated device starts with a working configuration named `Unsaved Live`,
 factory preset `F00` and two occupied user slots, `U01` and `U30`. The other
 user slots can receive a copy of the working configuration. Saving to an
 occupied slot shows its current directory name before confirmation. Names
-can be blank and use up to 14 Windows-1252 bytes.
+can be blank and use up to 14 Windows-1252 bytes. The simulator reads these
+bytes from its own preset records to display names such as `Bühne` in the
+directory, active configuration and overwrite dialog.
 
 The localhost preview keeps each model's preset records in process memory
 until the server stops. It uses the bundled hidraw test socket and the

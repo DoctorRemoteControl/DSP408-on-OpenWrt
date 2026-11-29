@@ -116,6 +116,17 @@ class MiniDevice:
                     raise OSError(error.decode().strip() or 'Mini simulation read failed')
                 output.seek(0)
                 data = json.load(output)
+        # The hardware reader substitutes '?' for extended bytes. The simulator
+        # owns the original records, so it can display the editor's Windows names.
+        if operation in ('channel-status', 'presets-json'):
+            active_name = self.live[2:16].partition(b'\0')[0].rstrip(b' ').decode('cp1252')
+            if operation == 'channel-status':
+                data['preset_name'] = active_name
+            else:
+                data['active_name'] = active_name
+                for row in data['slots']:
+                    record = self.slots.get(row['slot'], self.factory)
+                    row['name'] = record[2:16].replace(b'\0', b' ').rstrip(b' ').decode('cp1252')
         if operation in ('presets-json', 'active-preset-slot'):
             data['simulation_revision'] = self.revision
         return data
