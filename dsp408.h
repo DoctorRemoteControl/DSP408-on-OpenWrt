@@ -308,9 +308,8 @@ int write_compact_dynamics(struct session *session, const struct compact_dsp_pro
 
 // Stored test tone
 bool parse_test_tone_source(const char *value, unsigned *source);
-int read_v0104p_test_tone(struct session *session, bool json);
-int run_compact_test_tone(struct session *session, const struct compact_dsp_profile *compact,
-                          enum mode mode, unsigned value, bool json);
+int run_test_tone(struct session *session, const char *firmware, const struct compact_dsp_profile *compact,
+                  enum mode mode, unsigned value, bool json);
 
 // Shared argument and wire field helpers
 unsigned find_channel(const char *name, size_t length);

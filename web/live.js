@@ -1,7 +1,7 @@
 import { initLanguage, locale, t } from "./i18n.js";
 import { createMeterIndicators } from "./meter-indicators.js";
 import { createLevelLeds, displayedMeterLevel } from "./level-leds.js";
-import { checkedTestTone, dsp408V0104P, testToneValues } from "./test-tone.js";
+import { checkedTestTone, dsp408ToneFirmware, dsp408V0104P, testToneValues } from "./test-tone.js";
 
 initLanguage();
 
@@ -161,7 +161,7 @@ function renderSample(sample, recordedAt) {
     inputSignal.textContent = formatIndicator(sample.input_signal);
     inputClip.textContent = formatIndicator(sample.input_clip);
   }
-  const identity = compactOutputs || sample.firmware === dsp408V0104P ? sample.firmware : undefined;
+  const identity = compactOutputs || dsp408ToneFirmware(sample.firmware) ? sample.firmware : undefined;
   if (identity !== settingsFirmware) {
     settingsRevision++;
     crossoverTable.hidden = true;
@@ -172,9 +172,9 @@ function renderSample(sample, recordedAt) {
     testToneFeedback.textContent = "";
     settingsFirmware = identity;
   }
-  crossoverPanel.hidden = !settingsFirmware;
+  crossoverPanel.hidden = !compactOutputs && identity !== dsp408V0104P;
   dynamicsPanel.hidden = identity !== dsp408V0104P;
-  testTonePanel.hidden = identity !== dsp408V0104P;
+  testTonePanel.hidden = !dsp408ToneFirmware(identity);
   firmware.textContent = `Firmware ${sample.firmware}`;
   lastReading.dateTime = recordedAt;
   lastReading.textContent = timeFormat.format(date);
@@ -250,7 +250,7 @@ function crossoverRows(data, identity) {
 
 crossoverButton.addEventListener("click", async () => {
   const identity = settingsFirmware;
-  if (!identity || crossoverButton.disabled) return;
+  if (crossoverPanel.hidden || crossoverButton.disabled) return;
   const revision = settingsRevision;
   crossoverButton.disabled = true;
   crossoverFeedback.textContent = t("Reading crossovers…");
@@ -327,7 +327,8 @@ dynamicsButton.addEventListener("click", async () => {
 });
 
 testToneButton.addEventListener("click", async () => {
-  if (settingsFirmware !== dsp408V0104P || testToneButton.disabled) return;
+  const identity = settingsFirmware;
+  if (!dsp408ToneFirmware(identity) || testToneButton.disabled) return;
   const revision = settingsRevision;
   testToneButton.disabled = true;
   testToneReadings.hidden = true;
@@ -335,7 +336,7 @@ testToneButton.addEventListener("click", async () => {
   try {
     const data = await readSettings("test-tone");
     if (revision !== settingsRevision) return;
-    checkSettingsFirmware(data, dsp408V0104P);
+    checkSettingsFirmware(data, identity);
     const [source, sine] = testToneValues(checkedTestTone(data));
     testToneSource.textContent = source;
     testToneSine.textContent = sine;

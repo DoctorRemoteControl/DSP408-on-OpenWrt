@@ -250,21 +250,17 @@ and API endpoints, see the operation reference.
   104 bands[^all-band-bypass-script], and Java tests for input decoding[^java-input-peq-test], output
   decoding[^java-output-peq-test], frequency and Q reference values[^java-peq-reference-test], and the bypass
   write format.[^java-peq-bypass-test]
-- On DSP408 V0104, `--dump` includes the global test-tone source and the
-  stored sine selector in block `0x1C`. These are two little-endian
-  16-bit words at data offsets 36 and 38 (payload offsets 41 and 43).
-  The source values 0–3 are Analog Input, Pink Noise, White Noise, and
-  Sine. Analog Input disables the generator by restoring the analog
-  source. The v1.05 editor writes both values with
-  `00 <device_id> 03 39 <source> <sine_selector>`, including on a
-  source-only change. The v1.05 field library lists all 31 sine
-  selectors from 20 Hz through 20 kHz.[^dsp408-test-tone]
-- On DSP408 V0104P, `--test-tone` and the direct CGI read block `0x1C`
+- On DSP408 V0104 and V0104P, `--test-tone` and the direct CGI read block `0x1C`
   with addressed command `0x27` over LAN or USB. The reply has opcode `0x24`,
   echoes block `0x1C` and carries 48 data bytes. The source and sine selector
-  are little-endian words at data offsets 36 and 38. The original firmware
-  replay confirmed all four sources and 31 selectors. These operations are
-  read-only.
+  are little-endian words at data offsets 36 and 38 (payload offsets 41 and 43).
+  Sources 0–3 are Analog Input, Pink Noise, White Noise, and Sine.
+  The 31 sine selectors run from 20 Hz through 20 kHz.[^dsp408-test-tone]
+- DSP408 V0104 uses `00 01 03 39 <source> <sine_selector>` for checked writes
+  over direct LAN. The original firmware replay confirmed all 124 pairs
+  using the native `01 00 01 01` ACK and the subsequent block reply. The CLI
+  and CGI send each write once, verify the exact ACK, and check both words
+  on fresh readback. DSP408 V0104P test-tone access is read-only.
 - DSP204 and DSP206 V0104 and V0104P return the source and sine selector
   as two little-endian words in their respective final blocks. The
   data offsets are 12 and 14 in DSP204 block `0x0E` and 16 and 18 in

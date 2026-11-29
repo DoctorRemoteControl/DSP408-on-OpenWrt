@@ -31,7 +31,7 @@ and these addresses are covered in the [installation guide](docs/installation.md
 | --- | --- | --- |
 | FIR408 V0113P | Persistent configuration sync, live levels, and verified writes on the supported channels. External FIR files can be backed up and imported on `InA`, `InB` and `Out8`. | Read-only configuration and meter access. |
 | FIR408 V0115P | Read-only meter access with editor-scale levels and CLIP. Verified with firmware emulation and simulated replies. | Read-only meter access. |
-| DSP408 V0104 | Read-only channel settings, routing, crossovers, presets, configuration dumps and meters. | Read-only channel settings, routing, crossovers, configuration dumps and meters. |
+| DSP408 V0104 | Channel settings, routing, crossovers, presets, configuration dumps and meters. Stored test tone with checked writes. | Read-only channel settings, routing, crossovers, configuration dumps, meters and stored test tone. |
 | DSP204 and DSP206 V0104 | Identification, meters, raw dumps, channel status, routing, crossovers, parametric EQ and dynamics. Checked routing and crosspoint gain writes. Gain, mute, delay, crossover, EQ band and dynamics writes require independent channels. | Identification, meters, raw dumps and crossover reads. |
 | DSP204 and DSP206 V0104P | Identification, meters, raw dumps, channel status, routing, crossovers, parametric EQ and dynamics. Checked routing and crosspoint gain writes. Gain, mute, delay, crossover, EQ band and dynamics writes require independent channels. | Identification, meters and crossover reads. |
 | DSP408 V0104P | Identification, native editor levels, CLIP, panel LIMIT, crossovers, input gates, output compressors, output limiters and stored test tone. | The same read-only operations. |
@@ -46,7 +46,8 @@ covers the direct commands for the compact DSP204 and DSP206.
 
 The standalone **Live Meters** page shows crossover values on demand for
 DSP204, DSP206 and DSP408 V0104P. On DSP408 V0104P it also reads input gates,
-output compressors, output limiters and the stored test tone. Read both crossover
+output compressors and output limiters. It reads the stored test tone on
+DSP408 V0104 and V0104P. Read both crossover
 passes with `--crossovers-json`
 or the directly addressed CGI. On DSP204 and DSP206, use `--set-crossover`
 or the write-enabled direct LAN CGI to

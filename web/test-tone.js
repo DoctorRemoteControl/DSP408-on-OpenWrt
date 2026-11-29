@@ -1,10 +1,12 @@
 import { t } from "./i18n.js";
 import { displayDecimal } from "./settings-fields.js";
 
+export const dsp408V0104 = "DSP408 V0104";
 export const dsp408V0104P = "DSP408 V0104P";
 
-const compactToneModels = new Set(["DSP204 V0104", "DSP204 V0104P", "DSP206 V0104", "DSP206 V0104P"]);
-export const compactToneFirmware = (firmware) => compactToneModels.has(firmware);
+const testToneWriteModels = new Set([dsp408V0104, "DSP204 V0104", "DSP204 V0104P", "DSP206 V0104", "DSP206 V0104P"]);
+export const writableTestToneFirmware = (firmware) => testToneWriteModels.has(firmware);
+export const dsp408ToneFirmware = (firmware) => firmware === dsp408V0104 || firmware === dsp408V0104P;
 
 export const testToneSources = [
   ["analog", t("Analog input")], ["pink", t("Pink noise")], ["white", t("White noise")], ["sine", t("Sine")],
@@ -20,7 +22,7 @@ const rawWord = (value) => Number.isInteger(value) && value >= 0 && value <= 655
 
 export function checkedTestTone(data) {
   const firmware = data?.firmware;
-  if ((!compactToneFirmware(firmware) && firmware !== dsp408V0104P) ||
+  if ((!writableTestToneFirmware(firmware) && firmware !== dsp408V0104P) ||
       !rawWord(data.source_raw) || !rawWord(data.sine_selector_raw) ||
       data.source !== (testToneSources[data.source_raw]?.[0] ?? null) ||
       data.sine_frequency_hz !== (sineFrequencies[data.sine_selector_raw] ?? null)) {

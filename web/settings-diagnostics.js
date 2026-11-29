@@ -2,7 +2,7 @@ import { t } from "./i18n.js";
 import { appendButton, button, controlCard, element, feedback, firTapCount,
   makeField, numberField, readOnlyValues, selectField, status } from "./settings-fields.js";
 import { mountPresetControls } from "./settings-presets.js";
-import { checkedTestTone, compactToneFirmware, testToneSineChoices, testToneSources, testToneValues } from "./test-tone.js";
+import { checkedTestTone, testToneSineChoices, testToneSources, testToneValues, writableTestToneFirmware } from "./test-tone.js";
 
 export const firWindowField = numberField(t("Window number"), 0, 39, 1);
 
@@ -56,7 +56,7 @@ function mountTestTone(grid, device, settings, run) {
     form.addEventListener("submit", (event) => {
       event.preventDefault();
       const value = field.value;
-      if (field.disabled || !compactToneFirmware(current?.firmware) || !field.reportValidity()) return;
+      if (field.disabled || !canWrite() || !field.reportValidity()) return;
       const firmware = current.firmware;
       run(result, t("Sending change…"), async () => {
         setCurrent(undefined);
@@ -91,9 +91,13 @@ function mountTestTone(grid, device, settings, run) {
     sync();
   }
 
+  function canWrite() {
+    return writableTestToneFirmware(current?.firmware) && (device.liveWrites || !device.liveConsole);
+  }
+
   function sync() {
     const known = Boolean(current);
-    const writingEnabled = compactToneFirmware(current?.firmware) && (device.liveWrites || !device.liveConsole);
+    const writingEnabled = canWrite();
     readings.hidden = !known;
     read.disabled = device.busy;
     for (const { form, field, submit } of [source, sine]) {

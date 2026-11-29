@@ -990,13 +990,14 @@ static int run_service_request(const char *binary, const char *address, const ch
         return response_error("409 Conflict", "The DSP reports matrix settings outside the supported range.");
     if (tone && status == TEST_TONE_UNSUPPORTED)
         return response_error("409 Conflict", write ?
-                              "Test tone requires DSP204 or DSP206 V0104 or V0104P on direct LAN." :
+                              "Test-tone writes require DSP204 or DSP206 V0104 or V0104P, "
+                              "or DSP408 V0104, on direct LAN." :
                               "Test-tone reads require DSP204 or DSP206 V0104 or V0104P on direct LAN, "
-                              "or DSP408 V0104P on direct LAN or USB.");
+                              "or DSP408 V0104 or V0104P on direct LAN or USB.");
     if (tone && status == COMPACT_TONE_SELECTOR_INVALID)
         return response_error("409 Conflict", "Stored test-tone sine selector is outside the supported range.");
     if (tone && write && status == 1)
-        return response_error("502 Bad Gateway", "Could not verify the test-tone change. Read the current test tone.");
+        return response_error("502 Bad Gateway", "The test-tone setting may have changed. Read the current test tone.");
     if (write && status == COMPACT_DYNAMICS_UNSUPPORTED)
         return response_error("409 Conflict", "The DSP reports dynamics settings outside the supported range.");
     if (write && status == COMPACT_CHANNEL_LINKED)

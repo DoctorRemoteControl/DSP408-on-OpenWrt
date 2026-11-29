@@ -304,15 +304,16 @@ Calls using `op` still work at `/cgi-bin/dsp` and `/cgi-bin/dsp/v1`.
 ### Stored test tone
 
 DSP204 and DSP206 V0104 and V0104P expose the test-tone source and stored sine
-frequency on direct LAN. DSP408 V0104P supports read-only test-tone access on
-direct LAN or USB. In the console, open **Diagnostics → Test tone** and choose
-**Read test tone**. The standalone **Live Meters** page also offers this read
-for DSP408 V0104P.
+frequency on direct LAN. DSP408 V0104 and V0104P support test-tone reads
+on direct LAN or USB. In the console, open **Diagnostics → Test tone** and
+choose **Read test tone**. The standalone **Live Meters** page also offers
+this read for both DSP408 profiles.
 
-On DSP204 and DSP206 with a write-enabled direct LAN connection, use **Apply
-source** to select analog input, pink noise, white noise or sine. **Start sine**
-uses the selected frequency. Choose **Analog input** and **Apply source** to
-return to the analog signal.
+On DSP204, DSP206, and DSP408 V0104 with a write-enabled direct LAN
+connection, use **Apply source** to select analog input, pink noise, white
+noise or sine. **Start sine** uses the selected frequency. Choose **Analog
+input** and **Apply source** to return to the analog signal. DSP408 V0104P
+and USB test-tone access are read-only.
 
 | HTTP operation | Request | Successful response |
 | --- | --- | --- |
@@ -1062,7 +1063,7 @@ input fields against the documented limits.
 - `dsp408-fir-import.c` validates the text file, uploads external FIR
   coefficients, and compares the readback data.
 - `dsp408-dynamics.c` handles gates, limiters, and input and output compressors.
-- `dsp408-test-tone.c` reads stored test-tone settings and verifies compact DSP writes.
+- `dsp408-test-tone.c` reads stored test-tone settings and verifies supported direct LAN writes.
 - `dsp408-web.c` dispatches HTTP and `dspctl` requests through the shared
   DSP service.
 - `dsp408-meterd.c` starts the local daemon and implements meter reads.

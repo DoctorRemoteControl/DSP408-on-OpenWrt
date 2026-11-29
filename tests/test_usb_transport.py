@@ -18,7 +18,7 @@ from test_info import (
     V0104_BLOCKS, V0104_CROSSOVER_INDICES, V0104_METER_RESPONSE, V0104_RESPONSES, block_request,
     compact_crossover_data, compact_crossover_frames, compact_v0104_handshake,
     configuration_frame, v0104_crossover_blocks, v0104p_settings_exchanges, V0104P_SETTINGS_INDICES,
-    V0104P_TONE_BLOCK, V0104P_TONE_HANDSHAKE, V0104P_TONE_READING, with_checksum,
+    DSP408_TONE_BLOCK, V0104_TONE_READING, V0104P_TONE_HANDSHAKE, V0104P_TONE_READING, with_checksum,
 )
 
 
@@ -382,22 +382,24 @@ class UsbTransportTests(unittest.TestCase):
                     self.assertEqual(output, "")
         self.cgi("/v1/input-compressors-json", 404)
 
-    def test_usb_test_tone_reads_only_the_exact_v0104p_profile(self):
-        setup = handshake(V0104P_TONE_HANDSHAKE)
-        data = V0104P_TONE_BLOCK[7:-3]
+    def test_usb_test_tone_reads_only_the_exact_dsp408_profiles(self):
+        data = DSP408_TONE_BLOCK[7:-3]
         wrong_address = configuration_frame(0x1B, data)
-        wrong_checksum = V0104P_TONE_BLOCK[:-1] + bytes([V0104P_TONE_BLOCK[-1] ^ 1])
-        exchanges = [*setup, (block_request(0x1C), [wrong_address, wrong_checksum, V0104P_TONE_BLOCK])]
-        status, output, error = self.run_usb(("--test-tone-json",), exchanges)
-        self.assertEqual(status, 0, error)
-        self.assertEqual(json.loads(output), V0104P_TONE_READING)
-        reply = self.cgi("/v1/test-tone", exchanges=exchanges)
-        self.assertEqual(reply, V0104P_TONE_READING)
-        validate_response("get", "test-tone", 200, reply)
-
+        wrong_checksum = DSP408_TONE_BLOCK[:-1] + bytes([DSP408_TONE_BLOCK[-1] ^ 1])
         short_reply = configuration_frame(0x1C, data[:-1])
-        self.cgi("/v1/test-tone", 502, [*setup, (block_request(0x1C), [short_reply])])
-        for firmware in ("DSP408 V0104", "DSP408 V0104PX", "DSP206 V0104P", "FIR408 V0113P"):
+        for replies, expected in ((V0104_RESPONSES, V0104_TONE_READING),
+                                  (V0104P_TONE_HANDSHAKE, V0104P_TONE_READING)):
+            with self.subTest(firmware=expected["firmware"]):
+                setup = handshake(replies)
+                exchanges = [*setup, (block_request(0x1C), [wrong_address, wrong_checksum, DSP408_TONE_BLOCK])]
+                status, output, error = self.run_usb(("--test-tone-json",), exchanges)
+                self.assertEqual(status, 0, error)
+                self.assertEqual(json.loads(output), expected)
+                reply = self.cgi("/v1/test-tone", exchanges=exchanges)
+                self.assertEqual(reply, expected)
+                validate_response("get", "test-tone", 200, reply)
+                self.cgi("/v1/test-tone", 502, [*setup, (block_request(0x1C), [short_reply])])
+        for firmware in ("DSP408 V0104X", "dsp408 V0104", "DSP408 V0104PX", "DSP206 V0104P", "FIR408 V0113P"):
             with self.subTest(firmware=firmware):
                 self.cgi("/v1/test-tone", 409, handshake(compact_v0104_handshake(firmware)))
 

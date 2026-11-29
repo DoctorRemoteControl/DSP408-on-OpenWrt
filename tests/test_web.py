@@ -33,7 +33,8 @@ from test_info import (ACK, COMPACT_TONE_PROFILES, compact_tone_frame, compact_t
                        compact_status_indices, compact_v0104_handshake,
                        preset_write_request, v0104_crossover_blocks, v0104_matrix_blocks, v0104_preset_catalog, v0104_preset_requests,
                        v0104_status_blocks, v0104p_settings_exchanges, V0104P_SETTINGS_INDICES,
-                       V0104P_TONE_BLOCK, V0104P_TONE_HANDSHAKE, V0104P_TONE_READING, with_checksum)
+                       DSP408_TONE_BLOCK, V0104_TONE_READING, V0104P_TONE_HANDSHAKE, V0104P_TONE_READING,
+                       dsp408_tone_frame, with_checksum)
 from web_mock import make_server
 
 
@@ -1270,9 +1271,32 @@ esac
             result = self.request(method="POST", body="value=analog", path_info="/v1/test-tone-source")
             self.assert_response(result, 503)
 
+    def test_v0104_http_test_tone_read_and_checked_writes(self):
+        setup = list(zip(REQUESTS, V0104_RESPONSES, strict=True))
+        read = block_request(0x1C)
+        result = self.request([*setup, (read, DSP408_TONE_BLOCK)], path_info="/v1/test-tone")
+        self.assertEqual(self.assert_api_response("get", "test-tone", result, 200), V0104_TONE_READING)
+
+        before, after = dsp408_tone_frame(3, 30), dsp408_tone_frame(2, 30)
+        result = self.request([*setup, (read, before), (compact_tone_request(2, 30), ACK), (read, after)],
+                              method="POST", body="value=white", path_info="/v1/test-tone-source")
+        self.assertEqual(self.assert_api_response("post", "test-tone-source", result, 200)["readback"],
+                         V0104_TONE_READING | {"source": "white", "source_raw": 2,
+                                              "sine_selector_raw": 30, "sine_frequency_hz": 20000})
+
+        write = compact_tone_request(3, 17)
+        result = self.request([*setup, (write, ACK), (read, DSP408_TONE_BLOCK)],
+                              method="POST", body="value=17", path_info="/v1/test-tone-sine")
+        self.assertEqual(self.assert_api_response("post", "test-tone-sine", result, 200)["readback"],
+                         V0104_TONE_READING)
+
+        result = self.request([*setup, (write, ACK), (read, before)],
+                              method="POST", body="value=17", path_info="/v1/test-tone-sine")
+        self.assertIn("may have changed", self.assert_response(result, 502)["error"])
+
     def test_v0104p_http_test_tone_is_read_only(self):
         setup = list(zip(REQUESTS, V0104P_TONE_HANDSHAKE, strict=True))
-        result = self.request([*setup, (block_request(0x1C), V0104P_TONE_BLOCK)], path_info="/v1/test-tone")
+        result = self.request([*setup, (block_request(0x1C), DSP408_TONE_BLOCK)], path_info="/v1/test-tone")
         self.assertEqual(self.assert_api_response("get", "test-tone", result, 200), V0104P_TONE_READING)
 
         for operation, body in (("test-tone-source", "value=analog"), ("test-tone-source", "value=white"),

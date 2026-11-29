@@ -39,7 +39,8 @@ make USB=1
 The CLI verifies the selected USB interface's ID and 64-byte report
 descriptor. Identification prints the DSP's firmware string. FIR408 V0113P
 and DSP408 V0104 support USB reads for configuration dumps, channel settings,
-routing, crossovers and meters. A configuration dump reads 32 blocks on
+routing, crossovers and meters. DSP408 V0104 also supports stored test-tone
+reads. A configuration dump reads 32 blocks on
 FIR408 V0113P and 29 on DSP408 V0104.
 
 DSP204 and DSP206 with V0104 support USB identification, configuration
@@ -50,8 +51,8 @@ crossovers, input gates, output compressors, output limiters and stored
 test-tone reads. Use
 `--crossovers` or `--crossovers-json` to read both filter passes. For dynamics
 on DSP408 V0104P, use `--gates`, `--output-compressors`, `--limiters`, or their
-`-json` forms. Use `--test-tone` or `--test-tone-json` to read its source and
-stored sine selector.
+`-json` forms. Use `--test-tone` or `--test-tone-json` to read the source
+and stored sine selector on DSP408 V0104 or V0104P.
 
 The exact Mini firmware identities `4x4MINI V010` and
 `4x4MINIPRO V010` support identification, metering and configuration reads.

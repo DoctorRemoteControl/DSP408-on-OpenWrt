@@ -170,13 +170,14 @@ def compact_v0104_handshake(name):
     return (V0104_RESPONSES[0], identity, V0104_RESPONSES[2])
 
 
-# Original DSP408 V0104P firmware replay with source 3 and selector 17.
+# Both original DSP408 V0104 and V0104P firmware images returned these
+# block bytes with source 3 and selector 17.
 V0104P_TONE_HANDSHAKE = (
     V0104_RESPONSES[0],
     with_checksum(bytes.fromhex("10 02 01 00 0E 13 44 53 50 34 30 38 20 56 30 31 30 34 50 10 03")),
     V0104_RESPONSES[2],
 )
-V0104P_TONE_BLOCK = with_checksum(bytes.fromhex(
+DSP408_TONE_BLOCK = with_checksum(bytes.fromhex(
     "10 02 01 00 32 24 1C 18 01 00 00 00 00 80 00 00 00 00 00 00 00 00 00 00 00 "
     "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 03 00 11 00 00 00 00 "
     "00 00 00 00 00 10 03"
@@ -185,6 +186,13 @@ V0104P_TONE_READING = {
     "firmware": "DSP408 V0104P", "source_raw": 3, "source": "sine",
     "sine_selector_raw": 17, "sine_frequency_hz": 1000,
 }
+V0104_TONE_READING = V0104P_TONE_READING | {"firmware": "DSP408 V0104"}
+
+
+def dsp408_tone_frame(source, selector):
+    data = bytearray(DSP408_TONE_BLOCK[7:-3])
+    struct.pack_into("<HH", data, 36, source, selector)
+    return configuration_frame(0x1C, data)
 
 
 V0104_BLOCKS = tuple(v0104_block_response(index, 48 if index == 0x1C else 50) for index in range(29))
@@ -1325,18 +1333,21 @@ class InfoTest(unittest.TestCase):
                     "sine_selector_raw": 2, "sine_frequency_hz": 31.5,
                 })
 
-    def test_v0104p_test_tone_reads_the_native_final_block(self):
-        replies = (*V0104P_TONE_HANDSHAKE, V0104P_TONE_BLOCK)
+    def test_dsp408_test_tone_reads_the_native_final_block(self):
         requests = (*REQUESTS, block_request(0x1C))
-        result = self.exchange(replies, options=("--test-tone-json",), requests=requests)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(json.loads(result.stdout), V0104P_TONE_READING)
-        result = self.exchange(replies, options=("--test-tone",), requests=requests)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("source sine (3), sine selector 17 (1000.0 Hz)", result.stdout)
+        for handshake, expected in ((V0104_RESPONSES, V0104_TONE_READING),
+                                    (V0104P_TONE_HANDSHAKE, V0104P_TONE_READING)):
+            with self.subTest(firmware=expected["firmware"]):
+                replies = (*handshake, DSP408_TONE_BLOCK)
+                result = self.exchange(replies, options=("--test-tone-json",), requests=requests)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(json.loads(result.stdout), expected)
+                result = self.exchange(replies, options=("--test-tone",), requests=requests)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("source sine (3), sine selector 17 (1000.0 Hz)", result.stdout)
 
     def test_v0104p_test_tone_reads_unknown_words_without_truncation(self):
-        data = bytearray(V0104P_TONE_BLOCK[7:-3])
+        data = bytearray(DSP408_TONE_BLOCK[7:-3])
         struct.pack_into("<HH", data, 36, 259, 273)
         result = self.exchange((*V0104P_TONE_HANDSHAKE, configuration_frame(0x1C, data)),
                                options=("--test-tone-json",), requests=(*REQUESTS, block_request(0x1C)))
@@ -1347,10 +1358,10 @@ class InfoTest(unittest.TestCase):
         })
 
     def test_v0104p_test_tone_rejects_wrong_address_length_and_checksum(self):
-        data = V0104P_TONE_BLOCK[7:-3]
+        data = DSP408_TONE_BLOCK[7:-3]
         for reply in (configuration_frame(0x1B, data), configuration_frame(0x1C, data[:-1]),
                       configuration_frame(0x1C, data + bytes(2)),
-                      V0104P_TONE_BLOCK[:-1] + bytes([V0104P_TONE_BLOCK[-1] ^ 1])):
+                      DSP408_TONE_BLOCK[:-1] + bytes([DSP408_TONE_BLOCK[-1] ^ 1])):
             with self.subTest(reply=reply.hex()):
                 result = self.exchange((*V0104P_TONE_HANDSHAKE, reply), options=("--test-tone-json",),
                                        requests=(*REQUESTS, block_request(0x1C)))
@@ -1364,11 +1375,64 @@ class InfoTest(unittest.TestCase):
                 result = self.exchange(V0104P_TONE_HANDSHAKE, options=options)
                 self.assertEqual(result.returncode, 12, result.stderr)
                 self.assertEqual(result.stdout, "")
-        for firmware in ("DSP408 V0104", "DSP408 V0104PX", "dsp408 V0104P", "FIR408 V0113P"):
+        for firmware in ("DSP408 V0104X", "dsp408 V0104", "DSP408 V0104PX", "dsp408 V0104P", "FIR408 V0113P"):
             with self.subTest(firmware=firmware):
                 result = self.exchange(compact_v0104_handshake(firmware), options=("--test-tone-json",))
                 self.assertEqual(result.returncode, 12, result.stderr)
                 self.assertEqual(result.stdout, "")
+
+    def test_v0104_test_tone_uses_a_fresh_selector_for_source_changes(self):
+        read = block_request(0x1C)
+        stale = dsp408_tone_frame(3, 2)
+        setup = (*V0104_RESPONSES[:-1], V0104_RESPONSES[-1] + stale)
+        for value, source, before, selector, frequency in (
+            ("pink", 1, DSP408_TONE_BLOCK, 17, 1000),
+            ("sine", 3, dsp408_tone_frame(2, 30), 30, 20000),
+            ("analog", 0, dsp408_tone_frame(3, 273), 0, 20),
+        ):
+            with self.subTest(value=value):
+                result = self.exchange(
+                    (*setup, before, ACK, dsp408_tone_frame(source, selector)),
+                    options=("--set-test-tone-source-json", value),
+                    requests=(*REQUESTS, read, compact_tone_request(source, selector), read))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                output = json.loads(result.stdout)
+                self.assertTrue(output["ok"])
+                self.assertEqual(output["readback"], V0104_TONE_READING | {
+                    "source": value, "source_raw": source, "sine_selector_raw": selector, "sine_frequency_hz": frequency,
+                })
+
+        result = self.exchange((*V0104_RESPONSES, dsp408_tone_frame(3, 273)),
+                               options=("--set-test-tone-source-json", "white"),
+                               requests=(*REQUESTS, read), shutdown_reply=False)
+        self.assertEqual(result.returncode, 11, result.stderr)
+        self.assertEqual(result.stdout, "")
+
+    def test_v0104_test_tone_explicit_sine_requires_exact_ack_and_readback(self):
+        read = block_request(0x1C)
+        request = compact_tone_request(3, 17)
+        options = ("--set-test-tone-sine-json", "17")
+        result = self.exchange((*V0104_RESPONSES, ACK, DSP408_TONE_BLOCK), options=options,
+                               requests=(*REQUESTS, request, read))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout), {"ok": True, "readback": V0104_TONE_READING})
+
+        for ack, readback in (
+            (with_checksum(bytes.fromhex("10 02 01 00 02 01 FF 10 03")), ()),
+            (with_checksum(bytes.fromhex("10 02 02 00 01 01 10 03")), ()),
+            (b"", ()),
+            (ACK, (dsp408_tone_frame(0x103, 17),)),
+            (ACK, (dsp408_tone_frame(3, 0x111),)),
+            (ACK, (configuration_frame(0x1C, DSP408_TONE_BLOCK[7:-4]),)),
+            (ACK, (configuration_frame(0x1B, DSP408_TONE_BLOCK[7:-3]),)),
+            (ACK, (b"",)),
+        ):
+            with self.subTest(ack=ack.hex(), readback=readback):
+                result = self.exchange((*V0104_RESPONSES, ack, *readback), options=options,
+                                       requests=(*REQUESTS, request, *((read,) if readback else ())))
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertEqual(result.stdout, "")
+                self.assertIn("The setting may have changed.", result.stderr)
 
     def test_compact_test_tone_reads_corrupt_words_without_truncation(self):
         profile = COMPACT_TONE_PROFILES[0]
@@ -1436,7 +1500,8 @@ class InfoTest(unittest.TestCase):
                 self.assertFalse(result.stdout)
 
     def test_compact_test_tone_rejects_unverified_firmware_before_writing(self):
-        for handshake in (RESPONSES, V0104_RESPONSES, compact_v0104_handshake("DSP206 V0104X")):
+        for handshake in (RESPONSES, compact_v0104_handshake("DSP408 V0104X"),
+                          compact_v0104_handshake("dsp408 V0104"), compact_v0104_handshake("DSP206 V0104X")):
             with self.subTest(identity=handshake[1]):
                 result = self.exchange(handshake, options=("--set-test-tone-sine", "0"), shutdown_reply=False)
                 self.assertIn("require DSP204 or DSP206", result.stderr)

@@ -456,7 +456,7 @@
         "operationId": "getCompactTestTone",
         "tags": ["System"],
         "summary": "Read the stored DSP test-tone source and sine selector",
-        "description": "Supported on direct LAN with DSP204 or DSP206 V0104 or V0104P and on direct LAN or USB with DSP408 V0104P. Unknown words retain their raw values.",
+        "description": "Supported on direct LAN with DSP204 or DSP206 V0104 or V0104P and on direct LAN or USB with DSP408 V0104 or V0104P. Unknown words retain their raw values.",
         "parameters": [{"$ref": "#/components/parameters/GetHeader"}],
         "responses": {
           "200": {
@@ -477,8 +477,8 @@
       "post": {
         "operationId": "setCompactTestToneSource",
         "tags": ["System"],
-        "summary": "Select the compact DSP test-tone source",
-        "description": "Supported on direct LAN with DSP204 or DSP206 V0104 or V0104P. The write retains the DSP’s current valid sine selector. Switching to analog with an invalid selector resets it to zero.",
+        "summary": "Select the DSP test-tone source",
+        "description": "Supported on direct LAN with DSP204 or DSP206 V0104 or V0104P or DSP408 V0104. The write retains the DSP’s current valid sine selector. Switching to analog with an invalid selector resets it to zero.",
         "servers": [{"url": "https://192.0.2.1:8443"}],
         "security": [{"BasicAuth": []}],
         "parameters": [{"$ref": "#/components/parameters/PostHeader"}, {"$ref": "#/components/parameters/Origin"}],
@@ -514,8 +514,8 @@
       "post": {
         "operationId": "setCompactTestToneSine",
         "tags": ["System"],
-        "summary": "Select a compact DSP sine frequency and start the generator",
-        "description": "Supported on direct LAN with DSP204 or DSP206 V0104 or V0104P. The write activates sine with the exact selector. Use test-tone-source with analog to restore the analog input.",
+        "summary": "Select a DSP sine frequency and start the generator",
+        "description": "Supported on direct LAN with DSP204 or DSP206 V0104 or V0104P or DSP408 V0104. The write activates sine with the exact selector. Use test-tone-source with analog to restore the analog input.",
         "servers": [{"url": "https://192.0.2.1:8443"}],
         "security": [{"BasicAuth": []}],
         "parameters": [{"$ref": "#/components/parameters/PostHeader"}, {"$ref": "#/components/parameters/Origin"}],
@@ -2196,7 +2196,7 @@
         "type": "object",
         "required": ["firmware", "source", "source_raw", "sine_selector_raw", "sine_frequency_hz"],
         "properties": {
-          "firmware": {"enum": ["DSP204 V0104", "DSP204 V0104P", "DSP206 V0104", "DSP206 V0104P", "DSP408 V0104P"]},
+          "firmware": {"enum": ["DSP204 V0104", "DSP204 V0104P", "DSP206 V0104", "DSP206 V0104P", "DSP408 V0104", "DSP408 V0104P"]},
           "source": {"enum": ["analog", "pink", "white", "sine", null]},
           "source_raw": {"type": "integer", "minimum": 0, "maximum": 65535},
           "sine_selector_raw": {"type": "integer", "minimum": 0, "maximum": 65535},
@@ -2207,7 +2207,7 @@
       "CompactTestTone": {
         "$ref": "#/components/schemas/StoredTestTone",
         "properties": {
-          "firmware": {"enum": ["DSP204 V0104", "DSP204 V0104P", "DSP206 V0104", "DSP206 V0104P"]}
+          "firmware": {"enum": ["DSP204 V0104", "DSP204 V0104P", "DSP206 V0104", "DSP206 V0104P", "DSP408 V0104"]}
         }
       },
       "CompactTestToneWrite": {

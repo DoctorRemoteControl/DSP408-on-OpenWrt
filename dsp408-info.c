@@ -114,31 +114,32 @@ static int run(struct session *session, const struct dsp_loan *loan, enum mode m
     bool meter_read = mode == METERS || mode == METERS_JSON || mode == CLIP;
     bool compact_read = compact && (meter_read || mode == CROSSOVERS || mode == DUMP);
     bool compact_crossover_write = compact && mode == SET_CROSSOVER;
-    bool compact_lan = compact != NULL;
+    bool direct_lan = true;
     bool scalar_write = mode == SET_GAIN || mode == SET_MUTE || mode == SET_DELAY;
     bool dynamics_read = mode == GATES || mode == LIMITERS || mode == OUTPUT_COMPRESSORS;
     bool v0104p = strcmp(name, dsp408_v0104p_firmware) == 0;
     bool v0104p_read = v0104p && (meter_read || mode == CROSSOVERS || dynamics_read);
     bool v0115p_meter_read = meter_read && strcasecmp(name, fir408_v0115p_firmware) == 0;
 #ifdef DSP408_ENABLE_USB
-    compact_lan = compact_lan && !session->usb;
+    direct_lan = !session->usb;
     if (session->usb && compact && mode == DUMP && !compact->supports_usb_dump)
         compact_read = false;
 #endif
+    bool compact_lan = compact && direct_lan;
     if (mode == TEST_TONE || mode == SET_TEST_TONE_SOURCE || mode == SET_TEST_TONE_SINE) {
-        bool classic_tone_read = mode == TEST_TONE && v0104p;
-        if ((!compact_lan && !classic_tone_read) || loan || session->cached_config) {
+        bool v0104 = strcmp(name, dsp408_v0104_firmware) == 0;
+        bool supported = compact_lan || (mode == TEST_TONE ? (v0104 || v0104p) : (v0104 && direct_lan));
+        if (!supported || loan || session->cached_config) {
             fputs(mode == TEST_TONE ?
                   "Test-tone reads require DSP204 or DSP206 V0104 or V0104P on direct LAN, "
-                  "or DSP408 V0104P on direct LAN or USB.\n" :
-                  "Test-tone writes require DSP204 or DSP206 V0104 or V0104P on direct LAN.\n", stderr);
+                  "or DSP408 V0104 or V0104P on direct LAN or USB.\n" :
+                  "Test-tone writes require DSP204 or DSP206 V0104 or V0104P, "
+                  "or DSP408 V0104, on direct LAN.\n", stderr);
             return TEST_TONE_UNSUPPORTED;
         }
         if (reset_deadline(session) != 0)
             return 1;
-        if (classic_tone_read)
-            return read_v0104p_test_tone(session, json);
-        return run_compact_test_tone(session, compact, mode, target, json);
+        return run_test_tone(session, name, compact, mode, target, json);
     }
 #ifdef DSP408_ENABLE_USB
     const char *mini = session->usb ? mini_firmware_for(name) : NULL;
