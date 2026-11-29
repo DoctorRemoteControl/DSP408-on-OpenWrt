@@ -6,6 +6,13 @@ export function mountSettings(device) {
     operationUrl, refreshStatus, getCapabilities, showReadError, writableStatus } = device;
   const navigation = document.querySelector(".view-nav");
   const views = Array.from(navigation.querySelectorAll("button[data-view]"));
+  if (device.host) {
+    document.querySelector("#nav-routing").hidden = !device.canRead("matrix-json");
+    document.querySelector("#nav-crossover").hidden = !device.canRead("crossovers-json");
+    document.querySelector(".diagnostic-links").hidden = true;
+    document.querySelector("#open-presets").disabled = !device.canRead("active-preset-slot") && !device.canRead("presets-json") &&
+      !device.canWriteOp("preset-store") && !device.canWriteOp("preset-recall");
+  }
   const channelSelect = document.querySelector("#channel-select");
   const channelControls = document.querySelector("#channel-controls");
   const routingControls = document.querySelector("#routing-controls");
@@ -232,7 +239,7 @@ export function mountSettings(device) {
   }
   sync.hasDrafts = () => {
     const view = viewRoots[device.activeView];
-    return Boolean(view && (forms?.hasDrafts(view) || view.querySelector("[data-preset-draft]")?.value));
+    return Boolean(document.querySelector("dialog[open] .eq-band-list .draft, dialog[open] .eq-point.draft") || view && (forms?.hasDrafts(view) || view.querySelector("[data-preset-draft]")?.value));
   };
   return sync;
 }

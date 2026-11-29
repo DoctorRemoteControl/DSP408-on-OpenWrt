@@ -141,14 +141,14 @@ export function createChannelView(device, settings, forms, channelSelect, channe
       const update = (item, freshRead) => {
         if (!freshRead && item === previous) return;
         if (op === "mute") panel.classList.toggle("channel-muted", item?.[key] === true);
-        const known = op !== "mute" || typeof item?.[key] === "boolean";
+        const known = op === "mute" ? typeof item?.[key] === "boolean" : item?.[key] != null;
         if (previous === undefined || (op === "mute" && known !== (typeof previous[key] === "boolean"))) {
           panel.replaceChildren();
           try {
             if (known) {
               updateField = valueFields(panel, { op, channel, token, specs: [field],
                 values: [reportedValue(item)], readBack, fromCache: cachedSettings,
-                getSettingsVersion: cachedSettings ? () => device.cachedSettingsVersion : undefined });
+                getSettingsVersion: (cachedSettings || device.host) ? () => device.cachedSettingsVersion : undefined });
             } else {
               updateField = undefined;
               readOnlyValues(panel, [field], [t("Unknown")]);
@@ -214,7 +214,8 @@ export function createChannelView(device, settings, forms, channelSelect, channe
   }
 
   function peqControl(navigation, channel, token) {
-    const count = peqBands(inputIds.includes(channel)).length;
+    const count = device.host?.bandCounts?.[channel] ??
+      (device.host && /^4x4MINI/i.test(device.firmware) ? 7 : peqBands(inputIds.includes(channel)).length);
     const readBands = async () => {
       const data = await readStructured("peq-json", { channel });
       if (data.channel !== channel || !Array.isArray(data.bands) || data.bands.length !== count) {
@@ -224,14 +225,17 @@ export function createChannelView(device, settings, forms, channelSelect, channe
           !settingsVersionPattern.test(data.settings_version))) {
         throw new Error(t("The current EQ settings version is unavailable"));
       }
-      data.bands.forEach((band, index) => {
+      const bands = data.bands.map((band, index) => {
+        if (device.host && (band == null || (band.band === index + 1 &&
+            (band.frequency_hz == null || band.q == null || band.gain_db == null || band.type === "unknown" || band.bypass == null)))) return null;
         if (band?.band !== index + 1 || !Number.isFinite(band.frequency_hz) || !Number.isFinite(band.q) ||
             !Number.isFinite(band.gain_db) || !filterFields[3].choices.includes(band.type) ||
             typeof band.bypass !== "boolean") {
           throw new Error(t("Invalid EQ band {0} for {1}", index + 1, channel));
         }
+        return band;
       });
-      return { bands: data.bands, settingsVersion: data.settings_version };
+      return { bands, settingsVersion: data.settings_version };
     };
     const open = button(t("Open EQ editor"));
     open.dataset.icon = "eq";
@@ -253,8 +257,7 @@ export function createChannelView(device, settings, forms, channelSelect, channe
       const data = await readStructured(config.api);
       const isInput = inputIds.includes(channel);
       const rows = isInput ? data.inputs : data.outputs;
-      const channelIds = isInput ? inputIds : outputIds;
-      const row = Array.isArray(rows) && rows[channelIds.indexOf(channel)];
+      const row = Array.isArray(rows) && rows.find(item => item?.channel === channel);
       if (row?.channel !== channel) throw new Error(t("Missing {0} settings for {1}", config.title.toLowerCase(), channel));
       const values = config.keys.map((key, index) => {
         const value = row[key];
@@ -284,7 +287,7 @@ export function createChannelView(device, settings, forms, channelSelect, channe
       return;
     }
     valueFields(panel, { op: config.op, channel, token, specs: config.fields, values, readBack,
-      fromCache: cachedSettings, getSettingsVersion: cachedSettings ? () => settingsVersion : undefined });
+      fromCache: cachedSettings, getSettingsVersion: (cachedSettings || device.host) ? () => settingsVersion : undefined });
   }
 
   async function populateFirMode(panel, channel, token) {
@@ -305,7 +308,7 @@ export function createChannelView(device, settings, forms, channelSelect, channe
     const values = await readBack();
     if (sameView(token)) valueFields(panel, {
       op: firMode.op, channel, token, specs: firMode.fields, values, readBack, fromCache: cachedSettings,
-      getSettingsVersion: cachedSettings ? () => settingsVersion : undefined,
+      getSettingsVersion: (cachedSettings || device.host) ? () => settingsVersion : undefined,
     });
   }
 
@@ -344,7 +347,7 @@ export function createChannelView(device, settings, forms, channelSelect, channe
     if (!sameView(token)) return;
     panel.append(info);
     valueFields(panel, { op: "fir-generator", channel, token, specs, values, readBack: read,
-      fromCache: cachedSettings, getSettingsVersion: cachedSettings ? () => version : undefined,
+      fromCache: cachedSettings, getSettingsVersion: (cachedSettings || device.host) ? () => version : undefined,
       requireDraft: true, action: t("Apply FIR generator") });
   }
 
@@ -511,7 +514,7 @@ export function createChannelView(device, settings, forms, channelSelect, channe
     channelControls.replaceChildren();
     const navigation = element("nav", "channel-tools");
     navigation.setAttribute("aria-label", t("Channel processing"));
-    peqControl(navigation, channel, token);
+    if (device.canRead("peq-json", channel)) peqControl(navigation, channel, token);
     const basic = element("div");
     const workspace = element("div", "channel-workspace");
     workspace.append(basic);
@@ -555,15 +558,29 @@ export function createChannelView(device, settings, forms, channelSelect, channe
       }
     }
 
-    const { panel: dynamics } = processingGroup("dynamics", t("Dynamics"));
+    const { panel: dynamics, jump: dynamicsJump } = processingGroup("dynamics", t("Dynamics"));
     const isInput = inputIds.includes(channel);
-    for (const [config, label] of isInput ? [[gate, t("Read gate")], [compressor, t("Read compressor")]] : [[limiter, t("Read limiter")]]) {
-      settingCard(dynamics, config.title, label,
+    const fixedLimiter = device.host && !/^FIR408/i.test(device.firmware)
+      ? { ...limiter, keys: dynamicsKeys.filter(key => key !== "ratio"), fields: dynamicsFields.filter((_, index) => index !== 1) }
+      : limiter;
+    const outputCompressor = { title: t("Output compressor"), api: "output-compressors-json",
+      op: "output-compressor", keys: dynamicsKeys, fields: dynamicsFields };
+    const configs = isInput ? [[gate, t("Read gate")], [compressor, t("Read compressor")]] : [[fixedLimiter, t("Read limiter")]];
+    if (!isInput && device.host) {
+      if (!device.canRead(outputCompressor.api) && device.canRead("compressors-json")) {
+        outputCompressor.api = "compressors-json";
+        outputCompressor.op = "compressor";
+      }
+      configs.push([outputCompressor, t("Read compressor")]);
+    }
+    for (const [config, label] of configs) {
+      if (device.canRead(config.api, channel)) settingCard(dynamics, config.title, label,
         (panel) => populateDynamics(panel, config, channel, token));
     }
+    dynamics.hidden = dynamicsJump.hidden = !dynamics.childElementCount;
     const { panel: crossovers, jump: crossoverJump } = processingGroup("crossover", t("IIR Crossover"));
     function syncCrossoverScope() {
-      crossovers.hidden = isInput && device.firmware !== "DSP408 V0104";
+      crossovers.hidden = device.host ? !device.canRead("crossovers-json", channel) : isInput && device.firmware !== "DSP408 V0104";
       crossoverJump.hidden = crossovers.hidden;
     }
     syncCrossoverScope();
@@ -578,9 +595,9 @@ export function createChannelView(device, settings, forms, channelSelect, channe
     }
     const { panel: firGroup, jump: firJump } = processingGroup("fir", "FIR");
     if (!isInput) {
-      if (cachedSettings || device.firmware === "FIR408 V0113P" || previewMode)
+      if (device.host ? device.canRead("fir-json", channel) : cachedSettings || device.firmware === "FIR408 V0113P" || previewMode)
         settingCard(firGroup, t("FIR generator"), t("Read FIR generator"), (panel) => populateFirGenerator(panel, channel, token));
-      settingCard(firGroup, firMode.title, t("Read FIR/IIR mode"), (panel) => populateFirMode(panel, channel, token));
+      if (device.canRead("fir-mode-json", channel)) settingCard(firGroup, firMode.title, t("Read FIR/IIR mode"), (panel) => populateFirMode(panel, channel, token));
     }
     const fir = element("div", "channel-fir-file");
     firGroup.append(fir);
@@ -616,7 +633,7 @@ export function createChannelView(device, settings, forms, channelSelect, channe
           if (!sameView(token)) return;
           enableForms(workspace);
           if (firImportSupported(channel) && !fir.firstChild) firImportControls(fir, channel, token);
-          firGroup.hidden = isInput && !fir.firstChild;
+          firGroup.hidden = !fir.firstChild && firGroup.childElementCount === 1;
           firJump.hidden = firGroup.hidden;
           feedback(result, "", "");
         } catch (error) {

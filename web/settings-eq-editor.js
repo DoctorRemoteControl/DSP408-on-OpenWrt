@@ -3,7 +3,7 @@ import { button, channelLabel, displayDecimal, element, feedback, makeField, sta
 import { createEqCurve } from "./settings-eq-curve.js";
 import { showWorkspaceDialog } from "./workspace-fullscreen.js";
 
-const bandValues = (band) => [band.frequency_hz.toFixed(2), band.q.toFixed(3), band.gain_db.toFixed(1),
+const bandValues = (band) => !band ? ["", "", "", "", ""] : [band.frequency_hz.toFixed(2), band.q.toFixed(3), band.gain_db.toFixed(1),
   band.type, band.bypass ? "on" : "off"];
 
 function configurePhonePages(dialog, editor, plot, controls, fullscreen, mode) {
@@ -107,7 +107,7 @@ function createBandTable(count, selectBand) {
         control.classList.toggle("draft", Boolean(draft));
         control.disabled = saving;
         const [frequency, q, gain, type, bypass] = valuesForBand(index);
-        const values = [displayDecimal(frequency), displayDecimal(q), displayDecimal(gain), t(type), bypass === "on" ? t("On") : t("Off")];
+        const values = [displayDecimal(frequency), displayDecimal(q), displayDecimal(gain), t(type), bypass === "" ? "—" : bypass === "on" ? t("On") : t("Off")];
         cells.forEach((cell, field) => { cell.textContent = values[field] || "—"; });
       });
     },
@@ -189,7 +189,7 @@ export function openEqEditor(device, { channel, count, specs, readBands, onStatu
   let view = "magnitude";
   let saving = false;
   let needsRead = false;
-  const editable = () => dialog.open && isCurrent() && !saving && !needsRead && canEdit();
+  const editable = () => Boolean(bands[selected]) && dialog.open && isCurrent() && !saving && !needsRead && canEdit();
   const curve = createEqCurve(plot, {
     count, selectBand, editable, valuesForBand, phoneLayout: pages.landscape,
     dragBand(frequency, gain) {
@@ -245,6 +245,7 @@ export function openEqEditor(device, { channel, count, specs, readBands, onStatu
     fields.disabled = !enabled;
     apply.disabled = !enabled || !drafts.get(selected)?.valid;
     readOnly.hidden = enabled || saving || needsRead;
+    readOnly.textContent = !bands[selected] ? t("Band data unavailable") : t("Read only · Editing requires current channel status and write access");
   }
 
   function selectBand(index) {
@@ -262,7 +263,7 @@ export function openEqEditor(device, { channel, count, specs, readBands, onStatu
         (index < 3 && value !== "" && Number(value) === Number(original[index])))) {
       drafts.delete(selected);
     } else {
-      drafts.set(selected, { values, valid: controls.every(({ field }) => field.validity.valid) });
+      drafts.set(selected, { values, version: drafts.get(selected)?.version ?? settingsVersion, valid: controls.every(({ field }) => field.validity.valid) });
     }
     feedback(result, "", "");
     render();
@@ -276,6 +277,7 @@ export function openEqEditor(device, { channel, count, specs, readBands, onStatu
       }
     }
     bands = current;
+    if (!bands[selected]) selected = Math.max(0, bands.findIndex(Boolean));
     settingsVersion = version;
   }
 
@@ -328,9 +330,9 @@ export function openEqEditor(device, { channel, count, specs, readBands, onStatu
           feedback(result, "error", t("Read the current channel status in Overview first"));
           return;
         }
-        let writeError;
+        let writeError, response;
         try {
-          await device.postSetting("peq", channel, [String(index + 1), ...draft.values], settingsVersion);
+          response = await device.postSetting("peq", channel, [String(index + 1), ...draft.values], device.host ? draft.version : settingsVersion);
         } catch (error) {
           writeError = error;
           device.handleWriteError(error);
@@ -339,7 +341,8 @@ export function openEqEditor(device, { channel, count, specs, readBands, onStatu
         try {
           loadBands(await readBands());
           if (writeError?.httpStatus !== 409) drafts.delete(index);
-          feedback(result, writeError ? "error" : "success", writeError ? message : t("Change confirmed"));
+          else if (device.host && drafts.has(index)) drafts.get(index).version = settingsVersion;
+          feedback(result, writeError ? "error" : response?.acknowledgedOnly ? "" : "success", writeError ? message : response?.acknowledgedOnly ? t("Command accepted · Readback pending") : t("Change confirmed"));
         } catch (error) {
           needsRead = true;
           if (!writeError) drafts.delete(index);

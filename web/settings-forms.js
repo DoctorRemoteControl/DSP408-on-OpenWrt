@@ -47,6 +47,7 @@ export function createSettingForms(device, { onStatusUpdate, sameView, settingSu
     const result = status(form);
     panel.append(form);
     let sending = false;
+    let draftVersion;
     let needsRead = false;
     const controls = Array.from(fields.querySelectorAll("input, select"));
     const valuesOnScreen = () => controls.map(fieldValue);
@@ -59,7 +60,7 @@ export function createSettingForms(device, { onStatusUpdate, sameView, settingSu
     const needsReview = () => reviewCompanionFields && conflicts.size > 0 && hasDraft();
 
     function snapshot() {
-      return { confirmedFields, values: valuesOnScreen(), conflicts, writeFeedback };
+      return { confirmedFields, draftVersion, values: valuesOnScreen(), conflicts, writeFeedback };
     }
 
     function renderFeedback() {
@@ -113,6 +114,7 @@ export function createSettingForms(device, { onStatusUpdate, sameView, settingSu
         setFieldValue(field, draft);
       });
       conflicts = reviewCompanionFields && !hasDraft() ? new Set() : nextConflicts;
+      draftVersion = hasDraft() ? previous.draftVersion : undefined;
       writeFeedback = previous.writeFeedback;
       if (reviewCompanionFields && confirmedValuesChanged && writeFeedback.state === "success") {
         writeFeedback = { state: "", message: t("DSP settings changed · Showing current values") };
@@ -127,6 +129,7 @@ export function createSettingForms(device, { onStatusUpdate, sameView, settingSu
         restoreDraft(previous);
       } else {
         conflicts = new Set();
+        draftVersion = undefined;
         controls.forEach((field, index) => setFieldValue(field, confirmedFields[index]));
       }
     }
@@ -144,6 +147,7 @@ export function createSettingForms(device, { onStatusUpdate, sameView, settingSu
     if (cachedSettings) enable();
     fields.addEventListener("input", (event) => {
       const index = controls.indexOf(event.target);
+      if (device.host) draftVersion = hasDraft() ? draftVersion ?? getSettingsVersion?.() : undefined;
       if (reviewCompanionFields) {
         if (!hasDraft()) conflicts.clear();
       } else if (index >= 0 && !isDraft(index)) {
@@ -157,10 +161,11 @@ export function createSettingForms(device, { onStatusUpdate, sameView, settingSu
     form.addEventListener("submit", (event) => {
       event.preventDefault();
       if (!sameView(token) || !canEdit() || device.busy || sending || needsRead || !writableStatus() || !settingSupported(op, channel)) return;
-      const version = getSettingsVersion?.();
+      const version = draftVersion ?? getSettingsVersion?.();
       if ((getSettingsVersion && !version) || (requireDraft && !hasDraft())) return;
       if (needsReview()) {
         conflicts = new Set();
+        draftVersion = getSettingsVersion?.();
         report("", t("Draft reviewed · Apply to send the displayed values"));
         return;
       }
@@ -188,12 +193,13 @@ export function createSettingForms(device, { onStatusUpdate, sameView, settingSu
           }
 
           if (liveWrites || sameView(token)) {
-            const actual = await readBack(confirmed);
+            const actual = await readBack(confirmed?.acknowledgedOnly ? undefined : confirmed);
             if (sameView(token)) {
-              renderConfirmed(actual, cachedSettings && Boolean(writeError));
-              report(writeError ? "error" : "success", writeError
+              renderConfirmed(actual, (cachedSettings || device.host) && Boolean(writeError));
+              if (device.host && writeError?.httpStatus === 409) draftVersion = getSettingsVersion?.();
+              report(writeError ? "error" : confirmed?.acknowledgedOnly ? "" : "success", writeError
                 ? t("Change could not be confirmed · {0}", writeError.message)
-                : successMessage?.(confirmed, actual) ?? t("Change confirmed"));
+                : confirmed?.acknowledgedOnly ? t("Command accepted · Readback pending") : successMessage?.(confirmed, actual) ?? t("Change confirmed"));
             }
           }
         } catch (error) {

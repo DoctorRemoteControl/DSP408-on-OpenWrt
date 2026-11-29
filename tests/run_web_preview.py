@@ -30,7 +30,8 @@ API_PATH = "/cgi-bin/dsp/v1"
 def web_assets(project=PROJECT):
     modules = sorted(path.name for path in (project / "web").glob("*.js") if path.name != "live.js")
     styles = sorted(path.name for path in (project / "web").glob("*.css"))
-    return (*styles, "openapi.json", *modules)
+    manifest = ("console-ui.json",) if (project / "web" / "console-ui.json").is_file() else ()
+    return (*styles, "openapi.json", *manifest, *modules)
 
 
 WEB_ASSETS = web_assets()

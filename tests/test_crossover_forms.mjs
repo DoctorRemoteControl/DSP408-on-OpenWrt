@@ -102,6 +102,7 @@ async function crossoverView(t) {
   const pending = [];
   const updates = [];
   const device = {
+    canRead: () => true,
     inputIds: ["InA"], outputIds: ["Out1"], liveConsole: true, liveWrites: true, cachedSettings: true,
     get cachedReady() { return ready; }, get cachedRecordedAt() { return polledVersion; },
     firmware, capabilities: { firmware }, activeView: "channel", channels: new Map(),

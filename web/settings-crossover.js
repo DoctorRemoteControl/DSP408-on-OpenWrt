@@ -115,7 +115,7 @@ function createBank(panel) {
 export async function populateCrossovers(panel, device, settings, forms, token, { channel, selection, invalidateRead }) {
   const ids = selection ? device.outputIds : [channel];
   const crossoverRow = (data, id) => {
-    const group = data.firmware === "DSP408 V0104" && device.inputIds?.includes(id) ? data.inputs : data.outputs;
+    const group = (device.host || data.firmware === "DSP408 V0104") && device.inputIds?.includes(id) ? data.inputs : data.outputs;
     return Array.isArray(group) ? group.find((item) => item?.channel === id) : undefined;
   };
   const read = async () => {
@@ -134,7 +134,7 @@ export async function populateCrossovers(panel, device, settings, forms, token, 
         }
       }
     }
-    if (!device.cachedSettings && (data.firmware === "DSP408 V0104" || data.firmware === "FIR408 V0113P")) {
+    if ((!device.host || device.canRead("links-json")) && !device.cachedSettings && (data.firmware === "DSP408 V0104" || data.firmware === "FIR408 V0113P")) {
       try {
         const links = await settings.readStructured("links-json");
         if (links.firmware === data.firmware) {
@@ -250,7 +250,7 @@ export async function populateCrossovers(panel, device, settings, forms, token, 
       for (const [pass, title] of crossoverPasses) {
         const section = element("section", "crossover-pass");
         section.append(element("h4", "", title));
-        if (initial.firmware === "DSP408 V0104" || record.link.state !== "independent") {
+        if ((!device.host && initial.firmware === "DSP408 V0104") || record.link.state !== "independent") {
           record.updates.set(pass, readOnlyValues(section, crossoverFields, filterValues(output[pass])));
           passes.append(section);
           continue;
@@ -258,7 +258,7 @@ export async function populateCrossovers(panel, device, settings, forms, token, 
         const update = forms.valueFields(section, {
           op: "crossover", channel: id, token, specs: crossoverFields, values: filterValues(output[pass]),
           readBack: () => readBack(id, pass), prefix: [pass], fromCache: device.cachedSettings,
-          getSettingsVersion: device.cachedSettings ? () => version : undefined,
+          getSettingsVersion: (device.cachedSettings || device.host) ? () => version : undefined,
           requireDraft: Boolean(bank),
           canEdit: () => record.link.state === "independent",
           action: bank ? (pass === "hp" ? t("Apply high-pass") : t("Apply low-pass")) : undefined,

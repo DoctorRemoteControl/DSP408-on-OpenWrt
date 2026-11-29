@@ -6,6 +6,11 @@ shares its synchronized settings with the web console, `dspctl` and the API.
 The 4x4 Mini and 4x4 Mini Pro with V010 firmware use USB HID on a Linux or
 OpenWrt host with a USB host port and hidraw support.
 
+The DSP screens come from the standalone `dsp408-console-ui` repository. To update
+the offline copy, run `python3 tools/export_console.py /path/to/DSP408-on-OpenWrt/web --ref COMMIT`
+from that repository. The pinned revision and asset hashes are in `web/console-ui.json`.
+The C50 serves these assets locally and provides its own DSP HTTP API and Wi-Fi settings tool.
+
 ## Get started
 
 | Your setup | Start here |

@@ -2,6 +2,7 @@ import { t } from "./i18n.js";
 import { appendButton, button, controlCard, element, feedback, firTapCount,
   makeField, numberField, readOnlyValues, selectField, status } from "./settings-fields.js";
 import { mountLinkEdits } from "./settings-links.js";
+import { mountHostPresets, mountHostLinks, mountMiniReports } from "./settings-host.js";
 import { mountPresetControls } from "./settings-presets.js";
 import { checkedTestTone, testToneSineChoices, testToneSources, testToneValues, writableTestToneFirmware } from "./test-tone.js";
 
@@ -59,12 +60,13 @@ function mountTestTone(grid, device, settings, run) {
       const value = field.value;
       if (field.disabled || !canWrite() || !field.reportValidity()) return;
       const firmware = current.firmware;
+      const version = current.settings_version;
       run(result, t("Sending change…"), async () => {
         setCurrent(undefined);
         const reply = await device.request(device.operationUrl(operation), {
           method: "POST",
           headers: { "Content-Type": "application/x-www-form-urlencoded" },
-          body: new URLSearchParams({ value }),
+          body: new URLSearchParams(version ? { value, settings_version: version } : { value }),
         });
         const actual = checkedTestTone(reply?.readback);
         const matches = operation === "test-tone-source" ? actual.source === value
@@ -75,7 +77,7 @@ function mountTestTone(grid, device, settings, run) {
         feedback(result, "success", t("Change confirmed"));
       });
     });
-    return { form, field, submit };
+    return { form, field, submit, operation };
   }
 
   const source = addControl("test-tone-source", testToneSourceField, t("Apply source"));
@@ -101,9 +103,9 @@ function mountTestTone(grid, device, settings, run) {
     const writingEnabled = canWrite();
     readings.hidden = !known;
     read.disabled = device.busy;
-    for (const { form, field, submit } of [source, sine]) {
-      form.hidden = !known || !writingEnabled;
-      field.disabled = submit.disabled = !known || !writingEnabled || device.busy;
+    for (const { form, field, submit, operation } of [source, sine]) {
+      form.hidden = !known || !writingEnabled || (device.host && !device.canWriteOp(operation));
+      field.disabled = submit.disabled = form.hidden || device.busy;
     }
     for (const option of source.field.options) {
       option.disabled = option.value === "" || (current?.sine_frequency_hz === null && option.value !== "analog");
@@ -137,11 +139,13 @@ export function createDiagnosticsView(device, settings, diagnosticControls) {
       presetsPanel.append(element("summary", "", "Presets"));
       grid.append(presetsPanel);
     }
-    const reportsPanel = cachedSettings ? null : controlCard(grid, t("Device status"));
+    const reportsPanel = cachedSettings || device.host ? null : controlCard(grid, t("Device status"));
     const firPanel = controlCard(grid, t("FIR coefficients"));
     const dumpPanel = controlCard(grid, t("Configuration"));
-    const syncTestTone = mountTestTone(grid, device, settings, run);
-    const syncLinks = device.liveWrites ?
+    const syncTestTone = (!device.host || device.canRead("test-tone")) && mountTestTone(grid, device, settings, run);
+    const editLinks = device.liveWrites || (device.host && device.canRead("link-edit-capabilities") &&
+      device.canWriteOp("link-edit-preview") && device.canWriteOp("link-edit-apply"));
+    const syncLinks = editLinks ?
       mountLinkEdits(controlCard(grid, t("Channel links")), device, settings, token) : undefined;
     diagnosticControls.append(grid);
 
@@ -152,7 +156,7 @@ export function createDiagnosticsView(device, settings, diagnosticControls) {
         for (const control of panel?.querySelectorAll("button") ?? []) control.disabled = busy;
       }
       renderPresets(busy);
-      syncTestTone();
+      if (syncTestTone) syncTestTone();
       syncLinks?.();
     }
 
@@ -172,7 +176,10 @@ export function createDiagnosticsView(device, settings, diagnosticControls) {
       void task.then(syncControls, syncControls);
     }
 
-    const renderPresets = mountPresetControls(presetsPanel, token, run, device, settings);
+    const renderPresets = device.host ? mountHostPresets(presetsPanel, run, device, settings) :
+      mountPresetControls(presetsPanel, token, run, device, settings);
+    if (device.host && !editLinks && device.canRead("links-json")) mountHostLinks(grid, run, settings);
+    if (device.host && device.canRead("mini-links-json")) mountMiniReports(grid, run, device, settings);
 
     function outputFor(panel, includeFirDownload = false) {
       const output = element("pre", "diagnostic-output");
@@ -233,24 +240,46 @@ export function createDiagnosticsView(device, settings, diagnosticControls) {
 
     const { label: windowLabel, field: windowField } = makeField(firWindowField);
     windowField.value = "0";
+    windowLabel.hidden = device.host && !device.canRead("fir-window", "InA");
     firPanel.append(windowLabel);
     const firActions = element("div", "settings-actions");
     const firOutput = outputFor(firPanel, true);
-    appendButton(firActions, cachedSettings ? t("Inspect InA window") : t("InA · Read window"), () => {
+    if (!windowLabel.hidden) appendButton(firActions, cachedSettings ? t("Inspect InA window") : t("InA · Read window"), () => {
       if (windowField.reportValidity()) {
         firOutput("fir-window", { channel: "InA", value: windowField.value }, `dsp408-ina-window-${windowField.value}.json`);
       }
     });
-    for (const channel of ["InA", "InB", "Out8"]) {
+    for (const channel of device.host ? [...device.inputIds, ...device.outputIds] : ["InA", "InB", "Out8"]) {
+      if (device.host && !device.canRead("fir-backup", channel)) continue;
       appendButton(firActions, `${channel} · ${cachedSettings ? t("Prepare FIR backup") : t("Read FIR backup")}`, () =>
         firOutput("fir-backup", { channel }, `dsp408-${channel.toLowerCase()}-fir-coefficients.json`));
     }
+    if (device.host && device.canWriteOp("fir-export")) {
+      const targets = device.host.readChannels?.["fir-export"] ?? [];
+      const note = status(firPanel);
+      for (const channel of targets) appendButton(firActions, t("Save FIR file for {0}", channel), () => run(note, t("Reading from the DSP…"), async () => {
+        const operation = await device.request(device.operationUrl("fir-export"), {
+          method: "POST", body: new URLSearchParams({channel, language: document.documentElement.lang}),
+        });
+        if (operation.status === "saved") feedback(note, "success", t("File saved"));
+        else if (operation.status !== "cancelled") throw new Error(t("File export failed"));
+      }));
+    }
+    firPanel.hidden = !firActions.childElementCount;
     firPanel.insertBefore(firActions, firPanel.querySelector(".control-feedback"));
 
     const dumpActions = element("div", "settings-actions");
     const dumpOutput = outputFor(dumpPanel);
-    appendButton(dumpActions, cachedSettings ? t("Prepare configuration export") : t("Read configuration"),
+    if (!device.host || device.canRead("dump")) appendButton(dumpActions, cachedSettings ? t("Prepare configuration export") : t("Read configuration"),
       () => dumpOutput("dump", undefined, "dsp408-configuration.json"));
+    if (device.host && device.canWriteOp("refresh-settings")) {
+      const note = status(dumpPanel);
+      appendButton(dumpActions, t("Refresh settings"), () => run(note, t("Reading from the DSP…"), async () => {
+        await device.request(device.operationUrl("refresh-settings"), {method:"POST"});
+        await device.refreshStatus();
+      }));
+    }
+    dumpPanel.hidden = !dumpActions.childElementCount;
     dumpPanel.insertBefore(dumpActions, dumpPanel.querySelector(".control-feedback"));
     syncControls();
     if (device.cachedSettings) onStatusUpdate(syncControls);
