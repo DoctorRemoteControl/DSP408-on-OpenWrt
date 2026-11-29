@@ -13,7 +13,7 @@ test("German settings preserve DSP identifiers, option values and user-supplied 
   const { filterFields } = await import("../web/settings-channel.js");
   const { crossoverFields, crossoverPasses } = await import("../web/settings-crossover.js");
   const { channelLabel, displayDecimal } = await import("../web/settings-fields.js");
-  const { formatFirBackup } = await import("../web/settings-diagnostics.js");
+  const { checkedTestTone, formatFirBackup, testToneSineField, testToneSourceField } = await import("../web/settings-diagnostics.js");
   const { presetName } = await import("../web/settings-presets.js");
 
   assert.equal(crossoverFields[0].label, "Frequenz (Hz)");
@@ -26,6 +26,17 @@ test("German settings preserve DSP identifiers, option values and user-supplied 
   assert.deepEqual(filterFields[4].choices, [["off", "Aus"], ["on", "Ein"]]);
   assert.equal(presetName.label, "Neuer Preset-Name");
   assert.equal(channelLabel(new Map([["Out1", { name: "Read only" }]]), "Out1"), "Out1 · Read only");
+  assert.deepEqual(testToneSourceField.choices, [
+    ["analog", "Analogeingang"], ["pink", "Rosa Rauschen"], ["white", "Weißes Rauschen"], ["sine", "Sinus"],
+  ]);
+  assert.deepEqual(testToneSineField.choices[2], ["2", "31,5 Hz"]);
+  const tone = { firmware: "DSP204 V0104P", source: "pink", source_raw: 1, sine_selector_raw: 2, sine_frequency_hz: 31.5 };
+  assert.equal(checkedTestTone(tone), tone);
+  const corrupt = { ...tone, source: null, source_raw: 259, sine_selector_raw: 258, sine_frequency_hz: null };
+  assert.equal(checkedTestTone(corrupt), corrupt);
+  assert.throws(() => checkedTestTone({ ...tone, source_raw: 2 }));
+  assert.throws(() => checkedTestTone({ ...tone, sine_frequency_hz: 40 }));
+  assert.throws(() => checkedTestTone({ ...tone, firmware: "DSP204 V0104X" }));
   const fir = { firmware: "FIR408 V0113P", channel: "InA", name: "Output", coefficients: Array(512).fill(-0) };
   const backup = formatFirBackup(fir, fir.channel);
   assert.equal(JSON.parse(backup.json).name, "Output");

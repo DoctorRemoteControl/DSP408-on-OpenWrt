@@ -1,7 +1,7 @@
 # DSP408 on OpenWrt
 
 In the DrRemote workspace, follow the shared instructions for cross-project
-DSP408 fixes in `OSGi-plugins/DSP408/AGENTS.md`. Compare the affected OpenWrt
+DSP408 fixes in `OSGi-plugins/DSP408-Public/AGENTS.md`. Compare the affected OpenWrt
 CLI, HTTP, and cache paths with the matching firmware's catalog and Java
 implementations when those projects are available.
 

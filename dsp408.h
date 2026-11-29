@@ -22,8 +22,10 @@ enum {
     PRESET_AVAILABILITY = 0x22, PRESET_DIRECTORY = 0x29,
     PRESET_COUNT = 19, V0104_PRESET_COUNT = 20, PRESET_NAME_SIZE = 14, ACTIVE_PRESET_NAME_OFFSET = 2,
     PRESET_ALL_SLOTS = (1u << PRESET_COUNT) - 1,
-    WRITE_INPUT_COMPRESSOR = 0x30, WRITE_CROSSOVER_LP = 0x31, WRITE_CROSSOVER_HP = 0x32,
+    WRITE_INPUT_COMPRESSOR = 0x30, WRITE_OUTPUT_COMPRESSOR = 0x30,
+    WRITE_CROSSOVER_LP = 0x31, WRITE_CROSSOVER_HP = 0x32,
     WRITE_PEQ = 0x33, WRITE_GAIN = 0x34, WRITE_MUTE = 0x35, WRITE_PHASE = 0x36, WRITE_DELAY = 0x38,
+    WRITE_TEST_TONE = 0x39,
     WRITE_ROUTE = 0x3a, WRITE_NAME = 0x3d, WRITE_GATE = 0x3e, WRITE_LIMITER = 0x3f, WRITE_MATRIX_GAIN = 0x41,
     WRITE_FIR_GENERATOR = 0x4b, WRITE_FIR_MODE = 0x4c,
     CHANNEL_NAME_SIZE = 8,
@@ -34,7 +36,7 @@ enum {
     DYNAMICS_RATIO_MAX = 15, DYNAMICS_ATTACK_MAX = 999,
     DYNAMICS_RELEASE_MIN = 10, DYNAMICS_RELEASE_MAX = 3000, DYNAMICS_KNEE_MAX = 12,
     DYNAMICS_THRESHOLD_MIN = -90, DYNAMICS_THRESHOLD_MAX = 20,
-    LIMITER_RECORD_SIZE = 10,
+    LIMITER_RECORD_SIZE = 10, OUTPUT_COMPRESSOR_RECORD_SIZE = 10,
     INPUT_RECORD_STRIDE = 138, GATE_OFFSET = 24, INPUT_COMPRESSOR_OFFSET = 128,
     GATE_RECORD_SIZE = 8, GATE_THRESHOLD_MAX = 0, GATE_HOLD_MIN = 10, GATE_HOLD_MAX = 999,
     INPUT_COMPRESSOR_RECORD_SIZE = 14, INPUT_COMPRESSOR_CONTEXT_OFFSET = 12, INPUT_COMPRESSOR_TYPE_MAX = 9,
@@ -60,18 +62,22 @@ enum {
 };
 
 enum mode {
-    IDENTIFY, METERS, CHANNELS, MATRIX, LIMITERS, GATES, INPUT_COMPRESSORS, PEQ, CROSSOVERS, PRESETS, NAMES, DUMP,
+    IDENTIFY, METERS, CHANNELS, MATRIX, LIMITERS, GATES, INPUT_COMPRESSORS, OUTPUT_COMPRESSORS, PEQ,
+    CROSSOVERS, PRESETS, NAMES, DUMP,
     FIR, FIR_MODE, STATUS, CHANNEL_STATUS, PRESET_NAME, ACTIVE_PRESET_SLOT, RECALL_PRESET, STORE_PRESET, CLIP,
     FIR_WINDOW, FIR_WINDOWS, FIR_FILE_NAME, FIR_BACKUP, FIR_IMPORT, METERS_JSON,
+    TEST_TONE, SET_TEST_TONE_SOURCE, SET_TEST_TONE_SINE,
     SET_GAIN, SET_MUTE, SET_DELAY, SET_PHASE, SET_ROUTE, SET_MATRIX_GAIN, SET_LIMITER, SET_PEQ, SET_CROSSOVER,
-    SET_GATE, SET_INPUT_COMPRESSOR, SET_NAME, SET_FIR_GENERATOR, SET_FIR_MODE
+    SET_GATE, SET_INPUT_COMPRESSOR, SET_OUTPUT_COMPRESSOR, SET_NAME, SET_FIR_GENERATOR, SET_FIR_MODE
 };
 
 enum { HANDSHAKE_FRAME_COUNT = 3 };
 enum { PRESET_SLOT_CHANGED = 3 };
 enum { FIR_COEFFICIENTS_UNAVAILABLE = 4 };
 enum { DSP_SYSTEM_INFO_UNAVAILABLE = 5 };
-enum { CROSSOVER_SETTINGS_UNSUPPORTED = 6 };
+enum { CROSSOVER_SETTINGS_UNSUPPORTED = 6, CROSSOVER_CHANNEL_LINKED = 7, COMPACT_CHANNEL_LINKED = 8, COMPACT_MATRIX_UNSUPPORTED = 9 };
+enum { COMPACT_DYNAMICS_UNSUPPORTED = 10, COMPACT_TONE_SELECTOR_INVALID = 11, COMPACT_TONE_UNSUPPORTED = 12 };
+enum { TEST_TONE_SINE_SELECTOR_MAX = 30 };
 enum { MODE_IIR = 0, MODE_FIR = 1 };
 enum { CROSSOVER_HP, CROSSOVER_LP, CROSSOVER_PASS_COUNT };
 
@@ -129,6 +135,11 @@ struct peq_band {
     bool bypass;
 };
 
+struct peq_edit {
+    struct peq_band band;
+    unsigned compact_gain;
+};
+
 struct crossover {
     unsigned frequency, mode;
     uint8_t q_raw;
@@ -151,15 +162,18 @@ extern const char supported_firmware[];
 extern const char fir408_v0115p_firmware[];
 extern const char dsp408_v0104_firmware[];
 extern const char dsp408_v0104p_firmware[];
+enum { COMPACT_INPUT_COUNT = 2, COMPACT_INPUT_RECORD_STRIDE = 140,
+       COMPACT_OUTPUT_RATIO_ADDRESS = 370, COMPACT_OUTPUT_RECORD_STRIDE = 100 };
 struct compact_dsp_profile {
     const char *firmware;
-    unsigned block_count, final_block_size, output_count;
-    bool meter_only;
+    unsigned block_count, final_block_size, output_count, test_tone_offset;
+    bool supports_usb_dump;
 };
 const struct compact_dsp_profile *compact_dsp_profile_for(const char *firmware);
 const char *classic_meter_firmware_for(const char *firmware);
 const char *mini_meter_firmware_for(const char *firmware);
 bool setting_supports_channel(enum mode mode, unsigned channel);
+bool crossover_write_channel(unsigned channel);
 int run_web_cgi(const char *binary, const char *address, const char *port,
                 const char *origin, const char *lock_path, const char *meter_socket,
                 const char *usb_device);
@@ -199,11 +213,20 @@ const char *query_block(struct session *session, uint8_t block);
 const char *query_v0104_block(struct session *session, uint8_t block);
 const char *query_mini_block(struct session *session, uint8_t block);
 const char *query_compact_block(struct session *session, uint8_t block, const struct compact_dsp_profile *compact);
+unsigned compact_gain_address(unsigned channel);
+unsigned compact_link_address(unsigned channel);
+const char *query_compact_links(struct session *session, const struct compact_dsp_profile *compact,
+                                unsigned first, unsigned count, uint16_t *links);
+bool compact_channel_independent(const uint16_t *links, unsigned count, unsigned index);
+bool compact_link_bank_valid(const uint16_t *links, unsigned count);
 const char *query_record(struct session *session, unsigned address, uint8_t *record, unsigned size);
 const char *query_v0104_record(struct session *session, unsigned address, uint8_t *record, unsigned size);
+const char *query_compact_record(struct session *session, const struct compact_dsp_profile *compact,
+                                 unsigned address, uint8_t *record, unsigned size);
 int dump_configuration(struct session *session, uint8_t handshake_frames[][MAX_FRAME_SIZE], bool v0104,
                        const struct compact_dsp_profile *compact);
 bool write_ack(struct session *session, enum mode mode, unsigned channel, const uint8_t *body);
+bool write_ack_sized(struct session *session, enum mode mode, unsigned channel, const uint8_t *body, unsigned size);
 
 // Channel state and monitoring
 int read_meters(struct session *session, const char *name, bool clip_only);
@@ -226,6 +249,10 @@ int read_names(struct session *session, const char *name);
 int read_fir_mode(struct session *session, const char *name, unsigned channel, bool json);
 int write_name(struct session *session, unsigned channel, const uint8_t target[CHANNEL_NAME_SIZE], bool json);
 int write_setting(struct session *session, enum mode mode, unsigned channel, unsigned input, unsigned target, bool json);
+int write_compact_scalar(struct session *session, const struct compact_dsp_profile *compact,
+                         enum mode mode, unsigned channel, unsigned target, bool json);
+int write_compact_matrix(struct session *session, const struct compact_dsp_profile *compact,
+                         enum mode mode, unsigned channel, unsigned input, unsigned target);
 
 // Device presets
 unsigned preset_slot_count(const char *name);
@@ -238,7 +265,7 @@ int store_preset(struct session *session, unsigned slot, const struct preset_sto
 // Filters
 double frequency_hz(unsigned raw);
 bool parse_frequency(const char *text, unsigned *raw);
-bool parse_peq(char *const args[], unsigned channel, unsigned *band, struct peq_band *target);
+bool parse_peq(char *const args[], unsigned channel, unsigned *band, struct peq_edit *edit);
 bool parse_crossover(char *const args[], unsigned *channel, unsigned *pass, struct crossover *target);
 bool parse_fir_generator(char *const args[], unsigned *channel, uint8_t record[FIR_RECORD_SIZE]);
 int read_peq(struct session *session, const char *name, unsigned channel, bool json);
@@ -251,7 +278,11 @@ int finish_fir_json(const float *coefficients, unsigned count);
 int query_fir_coefficients(struct session *session, unsigned channel, float coefficients[FIR_IMPORT_TAPS]);
 const char *query_fir_record(struct session *session, unsigned output, uint8_t record[FIR_RECORD_SIZE]);
 int write_peq(struct session *session, unsigned channel, unsigned band, const struct peq_band *target);
+int write_compact_peq(struct session *session, const struct compact_dsp_profile *compact,
+                      unsigned channel, unsigned band, const struct peq_band *target);
 int write_crossover(struct session *session, unsigned channel, unsigned pass, const struct crossover *target, bool json);
+int write_compact_crossover(struct session *session, const struct compact_dsp_profile *compact,
+                            unsigned channel, unsigned pass, const struct crossover *target, bool json);
 int write_fir_generator(struct session *session, unsigned channel, const uint8_t target[FIR_RECORD_SIZE]);
 bool parse_fir_import(struct fir_import *import, const char *name, const char *path, unsigned expected_size);
 bool fir_import_supported(unsigned channel);
@@ -262,12 +293,20 @@ int write_fir_import(struct session *session, unsigned channel, const struct fir
 bool parse_limiter(char *const args[], unsigned *channel, struct dynamics *target);
 bool parse_gate(char *const args[], unsigned *channel, struct gate *target);
 bool parse_input_compressor(char *const args[], unsigned *channel, struct input_compressor *target);
-int read_limiters(struct session *session, const char *name, bool json);
+int read_output_dynamics(struct session *session, const char *name, bool compressor, bool json);
 int read_gates(struct session *session, const char *name, bool json);
 int read_input_compressors(struct session *session, const char *name, bool json);
 int write_limiter(struct session *session, unsigned channel, const struct dynamics *target);
 int write_gate(struct session *session, unsigned channel, const struct gate *target);
 int write_input_compressor(struct session *session, unsigned channel, const struct input_compressor *target);
+int write_compact_dynamics(struct session *session, const struct compact_dsp_profile *compact,
+                           enum mode mode, unsigned channel, const struct gate *gate,
+                           const struct dynamics *dynamics);
+
+// Compact test tone
+bool parse_test_tone_source(const char *value, unsigned *source);
+int run_compact_test_tone(struct session *session, const struct compact_dsp_profile *compact,
+                          enum mode mode, unsigned value, bool json);
 
 // Shared argument and wire field helpers
 unsigned find_channel(const char *name, size_t length);

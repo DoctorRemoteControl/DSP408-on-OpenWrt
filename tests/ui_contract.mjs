@@ -1,6 +1,6 @@
 import { basicFields, compressor, crossoverFields, crossoverPasses, dynamicsSettingsEditable, filterFields,
   firImportName, firImportSize, firMode, gate, limiter, peqBands } from "../web/settings-channel.js";
-import { formatFirBackup, firWindowField } from "../web/settings-diagnostics.js";
+import { formatFirBackup, firWindowField, testToneSineField, testToneSourceField } from "../web/settings-diagnostics.js";
 import { presetName, userPresets } from "../web/settings-presets.js";
 import { matrixGainField } from "../web/settings-routing.js";
 
@@ -12,6 +12,8 @@ const forms = {
   "matrix-gain": { arg1: matrixGainField("InA") },
   peq: args([{ choices: peqBands(false) }, ...filterFields]),
   crossover: args([{ choices: crossoverPasses }, ...crossoverFields]),
+  "test-tone-source": args([testToneSourceField]),
+  "test-tone-sine": args([testToneSineField]),
   "preset-store": args([{ choices: userPresets }, presetName]),
 };
 

@@ -249,6 +249,17 @@ and API endpoints, see the operation reference.
   `00 <device_id> 03 39 <source> <sine_selector>`, including on a
   source-only change. The v1.05 field library lists all 31 sine
   selectors from 20 Hz through 20 kHz.[^dsp408-test-tone]
+- DSP204 and DSP206 V0104 and V0104P return the source and sine selector
+  as two little-endian words in their respective final blocks. The
+  data offsets are 12 and 14 in DSP204 block `0x0E` and 16 and 18 in
+  DSP206 block `0x12`. The raw frames exported by `--dump` and the
+  HTTP dump route retain both words for Raider. On direct LAN, the
+  test-tone commands and API read the addressed final block and use
+  the same two-byte `0x39` command as the classic editor. A write
+  requires an exact ACK and a new final-block reply matching both words.
+  Source-only writes retain a valid selector read on the same connection.
+  Analog can replace an invalid selector with zero. Explicit sine writes
+  supply the exact selector. The firmware handler changes runtime state.
 - The FIR408 V0113P also accepts command `0x39`. Its configuration block
   `0x1C` uses data offsets 36 and 38 for the `InA` and `InB` PEQ
   bypass masks. The FIR408 GUI capture of a switch to sine has identical

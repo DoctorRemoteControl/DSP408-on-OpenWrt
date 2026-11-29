@@ -51,6 +51,19 @@
         <div class="channels" id="outputs"></div>
       </section>
     </div>
+    <section id="compact-crossovers" aria-labelledby="compact-crossovers-title" hidden>
+      <h2 id="compact-crossovers-title" data-i18n>Crossovers</h2>
+      <button id="read-crossovers" type="button" data-i18n>Read crossovers</button>
+      <p id="crossover-feedback" role="status"></p>
+      <table id="compact-crossover-table" hidden>
+        <thead><tr>
+          <th scope="col" data-i18n>Channel</th>
+          <th scope="col" data-i18n>High-pass</th>
+          <th scope="col" data-i18n>Low-pass</th>
+        </tr></thead>
+        <tbody></tbody>
+      </table>
+    </section>
   </main>
 
   <template id="channel-template">

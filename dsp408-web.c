@@ -59,8 +59,11 @@ static const struct read_operation {
     { "gates-json", "--gates-json", 0, VERSIONED_CACHED_JSON },
     { "input-compressors", "--input-compressors", 0, CACHED_TEXT },
     { "input-compressors-json", "--input-compressors-json", 0, VERSIONED_CACHED_JSON },
+    { "output-compressors", "--output-compressors", 0, TEXT },
+    { "output-compressors-json", "--output-compressors-json", 0, JSON },
     { "limiters", "--limiters", 0, CACHED_TEXT },
     { "limiters-json", "--limiters-json", 0, VERSIONED_CACHED_JSON },
+    { "test-tone", "--test-tone-json", 0, JSON },
     { "crossovers", "--crossovers", 0, CACHED_TEXT | USB_READ },
     { "crossovers-json", "--crossovers-json", 0, VERSIONED_CACHED_JSON | USB_READ },
     { "fir", "--fir", 0, CACHED_TEXT },
@@ -88,6 +91,7 @@ static const uint8_t write_operand_counts[SET_FIR_MODE + 1] = {
     [SET_GAIN] = 1, [SET_MUTE] = 1, [SET_DELAY] = 1, [SET_PHASE] = 1,
     [SET_ROUTE] = 1, [SET_MATRIX_GAIN] = 2, [SET_LIMITER] = 5, [SET_PEQ] = 6,
     [SET_CROSSOVER] = 3, [SET_GATE] = 4, [SET_INPUT_COMPRESSOR] = 7,
+    [SET_OUTPUT_COMPRESSOR] = 5,
     [SET_NAME] = 1, [SET_FIR_GENERATOR] = 5, [SET_FIR_MODE] = 1,
 };
 
@@ -318,6 +322,8 @@ static int respond_api_index(bool write_enabled, bool has_meter_socket, bool usb
             }
             putchar('}');
         }
+        fputs(",\"test-tone-source\":{\"form\":[\"value\"]},"
+              "\"test-tone-sine\":{\"form\":[\"value\"]}", stdout);
         fputs(",\"preset-recall\":{\"form\":", stdout);
         print_api_parameters(PRESET_RECALL_FIELDS);
         fputs(",\"optional_form\":[\"arg1\",\"settings_version\"]},\"preset-store\":{\"form\":", stdout);
@@ -727,12 +733,18 @@ static int run_service_request(const char *binary, const char *address, const ch
     struct fir_import fir_upload;
     unsigned fir_channel = CHANNEL_COUNT;
     bool local = false, text = false, readback = false, preset_directory = false;
-    bool include_settings_version = false, direct_status = false;
+    bool include_settings_version = false;
     struct dsp_cache cache;
     const uint8_t *cached_config = NULL;
     const char *settings_version = values[FIELD_SETTINGS_VERSION];
     bool recall = write && strcmp(values[FIELD_OP], "preset-recall") == 0;
     bool store = write && strcmp(values[FIELD_OP], "preset-store") == 0;
+    bool tone_source = write && strcmp(values[FIELD_OP], "test-tone-source") == 0;
+    bool tone_sine = write && strcmp(values[FIELD_OP], "test-tone-sine") == 0;
+    bool tone = tone_source || tone_sine || (!write && strcmp(values[FIELD_OP], "test-tone") == 0);
+    bool direct_session = tone;
+    if (tone && broker_only)
+        return response_error("404 Not Found", "Test tone requires a direct LAN connection.");
     if (upload) {
         if ((fields & ~HAS_SETTINGS_VERSION) != CHANNEL_WRITE_FIELDS || strcmp(values[FIELD_OP], "fir-upload") != 0)
             return response_error("400 Bad Request", "Invalid FIR upload.");
@@ -757,6 +769,19 @@ static int run_service_request(const char *binary, const char *address, const ch
             args[next_arg++] = values[FIELD_ARG1];
         if (store)
             args[next_arg++] = values[FIELD_ARG1 + 1];
+    } else if (tone_source || tone_sine) {
+        if (fields != (HAS_OP | HAS_VALUE))
+            return response_error("400 Bad Request", "Invalid test-tone request.");
+        unsigned value;
+        if (tone_source) {
+            if (!parse_test_tone_source(values[FIELD_VALUE], &value))
+                return response_error("400 Bad Request", "Test-tone source must be analog, pink, white or sine.");
+        } else if (!parse_integer(values[FIELD_VALUE], "Test-tone sine selector", 0, TEST_TONE_SINE_SELECTOR_MAX, &value)) {
+            return response_error("400 Bad Request", "Test-tone sine selector must be an integer from 0 to 30.");
+        }
+        args[1] = tone_source ? "--set-test-tone-source-json" : "--set-test-tone-sine-json";
+        args[next_arg++] = values[FIELD_VALUE];
+        readback = true;
     } else if (write) {
         if ((fields & CHANNEL_WRITE_FIELDS) != CHANNEL_WRITE_FIELDS)
             return response_error("400 Bad Request", "Invalid request.");
@@ -779,7 +804,8 @@ static int run_service_request(const char *binary, const char *address, const ch
 
         const char *target = values[FIELD_CHANNEL];
         unsigned channel = find_channel(target, strlen(target));
-        if (!setting_supports_channel(mode, channel) || strcmp(target, channels[channel]) != 0)
+        bool valid_channel = mode == SET_CROSSOVER ? crossover_write_channel(channel) : setting_supports_channel(mode, channel);
+        if (!valid_channel || strcmp(target, channels[channel]) != 0)
             return response_error("400 Bad Request", "Invalid channel or value.");
         const char *requested_readback = broker_only ? NULL : getenv("HTTP_X_DSP408_READBACK");
         readback = readback_option &&
@@ -813,7 +839,7 @@ static int run_service_request(const char *binary, const char *address, const ch
                 return response;
             if (broker_only)
                 return response_error("503 Service Unavailable", "The DSP status is unavailable.");
-            direct_status = true;
+            direct_session = true;
         }
         if (!usb && meter_socket && (read->response & (CACHED_JSON | CACHED_PRESETS))) {
             if (load_web_dsp_cache(meter_socket, &cache) == 0) {
@@ -867,7 +893,7 @@ static int run_service_request(const char *binary, const char *address, const ch
             priority = lock_meter_priority(lock_path);
             if (priority < 0)
                 return response_error("503 Service Unavailable", "The DSP is currently unavailable.");
-            if (!usb && !direct_status) {
+            if (!usb && !direct_session) {
                 // The nonblocking check keeps requests responsive while the broker is synchronizing.
                 close(priority);
                 priority = -1;
@@ -960,6 +986,20 @@ static int run_service_request(const char *binary, const char *address, const ch
                response_error("502 Bad Gateway", "Could not verify the preset operation. Reload the channel status and preset list.");
     if (upload && status != 0)
         return response_error("502 Bad Gateway", "Could not fully verify the FIR import.");
+    if (write && status == COMPACT_MATRIX_UNSUPPORTED)
+        return response_error("409 Conflict", "The DSP reports matrix settings outside the supported range.");
+    if (tone && status == COMPACT_TONE_UNSUPPORTED)
+        return response_error("409 Conflict", "Test tone requires DSP204 or DSP206 V0104 or V0104P on direct LAN.");
+    if (tone && status == COMPACT_TONE_SELECTOR_INVALID)
+        return response_error("409 Conflict", "Stored test-tone sine selector is outside the supported range.");
+    if (tone && write && status == 1)
+        return response_error("502 Bad Gateway", "Could not verify the test-tone change. Read the current test tone.");
+    if (write && status == COMPACT_DYNAMICS_UNSUPPORTED)
+        return response_error("409 Conflict", "The DSP reports dynamics settings outside the supported range.");
+    if (write && status == COMPACT_CHANNEL_LINKED)
+        return response_error("409 Conflict", "The selected channel must be independent for this write.");
+    if (write && status == CROSSOVER_CHANNEL_LINKED)
+        return response_error("409 Conflict", "Crossover writes require a confirmed independent channel.");
     if (write && status == CROSSOVER_SETTINGS_UNSUPPORTED)
         return response_error("409 Conflict", "The DSP reports crossover settings outside the supported editor range.");
     if (!write && status == FIR_COEFFICIENTS_UNAVAILABLE)

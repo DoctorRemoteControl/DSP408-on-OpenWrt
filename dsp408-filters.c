@@ -49,6 +49,24 @@ static unsigned peq_band_count(unsigned channel)
     return channel < OUT_1 ? PEQ_INPUT_BANDS : PEQ_OUTPUT_BANDS;
 }
 
+static const char *decode_peq_bands(const uint8_t *records, unsigned first_band, unsigned count,
+                                    unsigned mask, struct peq_band *bands)
+{
+    for (unsigned i = 0; i < count; i++) {
+        const uint8_t *record = records + i * PEQ_RECORD_SIZE;
+        struct peq_band state = {
+            .gain = read_u16(record), .frequency = read_u16(record + 2),
+            .q = record[4], .type = record[5], .bypass = (mask & (1u << (first_band + i))) != 0
+        };
+        if (state.gain > PEQ_GAIN_RAW_MAX || state.frequency > FREQUENCY_RAW_MAX ||
+            state.q > PEQ_Q_RAW_MAX || state.type >= sizeof(peq_types) / sizeof(peq_types[0]))
+            return "invalid raw PEQ value";
+        if (bands)
+            bands[i] = state;
+    }
+    return NULL;
+}
+
 static const char *query_peq(struct session *session, unsigned channel, unsigned first_band,
                              unsigned count, struct peq_band *bands)
 {
@@ -66,16 +84,40 @@ static const char *query_peq(struct session *session, unsigned channel, unsigned
         return error;
     // Both bytes are in one block. Output band 9 uses bit 0 of the high byte.
     unsigned mask = read_u16(data + mask_address % BLOCK_DATA_SIZE);
-    for (unsigned i = 0; i < count; i++) {
-        const uint8_t *record = records + i * PEQ_RECORD_SIZE;
-        bands[i] = (struct peq_band) {
-            .gain = read_u16(record), .frequency = read_u16(record + 2),
-            .q = record[4], .type = record[5], .bypass = (mask & (1u << (first_band + i))) != 0
-        };
-        if (bands[i].gain > PEQ_GAIN_RAW_MAX || bands[i].frequency > FREQUENCY_RAW_MAX ||
-            bands[i].q > PEQ_Q_RAW_MAX || bands[i].type >= sizeof(peq_types) / sizeof(peq_types[0]))
-            return "invalid raw PEQ value";
-    }
+    return decode_peq_bands(records, first_band, count, mask, bands);
+}
+
+struct compact_peq_state {
+    uint8_t records[PEQ_OUTPUT_BANDS * PEQ_RECORD_SIZE];
+    uint8_t band_masks[2 * (COMPACT_INPUT_COUNT + OUTPUT_COUNT)];
+    uint8_t global_masks[4];
+};
+
+static bool compact_peq_channel(const struct compact_dsp_profile *compact, unsigned channel)
+{
+    return channel < COMPACT_INPUT_COUNT || (channel >= OUT_1 && channel < OUT_1 + compact->output_count);
+}
+
+static unsigned compact_peq_selector(unsigned channel)
+{
+    return channel < OUT_1 ? channel : COMPACT_INPUT_COUNT + channel - OUT_1;
+}
+
+static const char *query_compact_peq(struct session *session, const struct compact_dsp_profile *compact,
+                                     unsigned channel, struct compact_peq_state *state)
+{
+    unsigned address = channel < OUT_1 ? 94 + 140 * channel : 316 + 100 * (channel - OUT_1);
+    const char *error = query_compact_record(session, compact, address, state->records,
+                                             peq_band_count(channel) * PEQ_RECORD_SIZE);
+    if (error != NULL)
+        return error;
+    error = query_compact_block(session, (uint8_t)(compact->block_count - 1), compact);
+    if (error != NULL)
+        return error;
+    const uint8_t *data = session->response + HEADER_SIZE + 2;
+    // The last block begins with individual masks. The global masks precede its final word.
+    memcpy(state->band_masks, data, 2 * (COMPACT_INPUT_COUNT + compact->output_count));
+    memcpy(state->global_masks, data + compact->final_block_size - 6, sizeof(state->global_masks));
     return NULL;
 }
 
@@ -104,13 +146,35 @@ int read_peq(struct session *session, const char *name, unsigned channel, bool j
 {
     struct peq_band bands[PEQ_OUTPUT_BANDS];
     unsigned count = peq_band_count(channel);
-    const char *error = query_peq(session, channel, 0, count, bands);
+    const struct compact_dsp_profile *compact = compact_dsp_profile_for(name);
+    bool global_bypass = false;
+    const char *error;
+    if (compact) {
+        if (!compact_peq_channel(compact, channel)) {
+            fputs("Parametric EQ requires a physical channel on this DSP.\n", stderr);
+            return 2;
+        }
+        struct compact_peq_state state;
+        error = query_compact_peq(session, compact, channel, &state);
+        if (error == NULL) {
+            unsigned mask = read_u16(state.band_masks + 2 * compact_peq_selector(channel));
+            bool input = channel < OUT_1;
+            unsigned global_mask = read_u16(state.global_masks + (input ? 0 : 2));
+            global_bypass = (global_mask & (1u << (input ? channel : channel - OUT_1))) != 0;
+            error = decode_peq_bands(state.records, 0, count, mask, bands);
+        }
+    } else {
+        error = query_peq(session, channel, 0, count, bands);
+    }
     if (error != NULL) {
         fprintf(stderr, "%s PEQ: %s\n", channels[channel], error);
         return 1;
     }
     if (json) {
-        printf("{\"firmware\":\"%s\",\"channel\":\"%s\",\"bands\":[", name, channels[channel]);
+        printf("{\"firmware\":\"%s\",\"channel\":\"%s\"", name, channels[channel]);
+        if (compact)
+            printf(",\"global_bypass\":%s", global_bypass ? "true" : "false");
+        fputs(",\"bands\":[", stdout);
         for (unsigned band = 0; band < count; band++)
             print_peq_band_json(band, &bands[band]);
         puts("]}");
@@ -118,6 +182,8 @@ int read_peq(struct session *session, const char *name, unsigned channel, bool j
         printf("DSP: %s\n", name);
         for (unsigned band = 0; band < count; band++)
             print_peq(channel, band, &bands[band], "");
+        if (compact)
+            printf("%s Global EQ bypass %s\n", channels[channel], global_bypass ? "on" : "off");
     }
     return 0;
 }
@@ -138,19 +204,41 @@ static const char *query_crossover(struct session *session, unsigned channel, st
     return NULL;
 }
 
-static const char *query_v0104_crossover(struct session *session, unsigned channel, struct crossover *passes)
+enum { CLASSIC_CROSSOVER_RECORD_SIZE = 6 };
+
+static void decode_v0104_crossover(const uint8_t *record, struct crossover *passes)
 {
-    // The v1.05 input and output records end the filter pair with two active mode bytes.
-    unsigned address = channel < OUT_1 ? 142 + 140 * channel : 594 + 104 * (channel - OUT_1);
-    uint8_t record[6];
-    const char *error = query_v0104_record(session, address, record, sizeof(record));
-    if (error != NULL)
-        return error;
     for (unsigned pass = 0; pass < CROSSOVER_PASS_COUNT; pass++) {
         passes[pass] = (struct crossover) {
             .frequency = read_u16(record + 2 * pass), .mode = record[4 + pass]
         };
     }
+}
+
+static unsigned compact_crossover_address(unsigned channel)
+{
+    return channel < OUT_1 ? 142 + 140 * channel : 310 + 100 * (channel - OUT_1);
+}
+
+static const char *query_v0104_crossover(struct session *session, unsigned channel,
+                                         const struct compact_dsp_profile *compact, struct crossover *passes)
+{
+    // The classic records end the filter pair with two active mode bytes.
+    uint8_t record[CLASSIC_CROSSOVER_RECORD_SIZE];
+    const char *error;
+    if (compact) {
+        unsigned address = compact_crossover_address(channel);
+        // A compact filter pair always fits in one block.
+        error = query_compact_block(session, (uint8_t)(address / BLOCK_DATA_SIZE), compact);
+        if (error == NULL)
+            memcpy(record, session->response + HEADER_SIZE + 2 + address % BLOCK_DATA_SIZE, sizeof(record));
+    } else {
+        unsigned address = channel < OUT_1 ? 142 + 140 * channel : 594 + 104 * (channel - OUT_1);
+        error = query_v0104_record(session, address, record, sizeof(record));
+    }
+    if (error != NULL)
+        return error;
+    decode_v0104_crossover(record, passes);
     return NULL;
 }
 
@@ -194,12 +282,15 @@ static void print_crossover_channel_json(unsigned channel, const struct crossove
 int read_crossovers(struct session *session, const char *name, bool json)
 {
     struct crossover state[CHANNEL_COUNT][CROSSOVER_PASS_COUNT];
-    bool v0104 = strcasecmp(name, dsp408_v0104_firmware) == 0;
-    unsigned first_channel = v0104 ? IN_A : OUT_1;
-    for (unsigned channel = first_channel; channel <= OUT_8; channel++) {
+    const struct compact_dsp_profile *compact = compact_dsp_profile_for(name);
+    bool classic = compact || strcasecmp(name, dsp408_v0104_firmware) == 0;
+    unsigned input_count = compact ? COMPACT_INPUT_COUNT : classic ? OUT_1 : 0;
+    unsigned output_count = compact ? compact->output_count : CHANNEL_COUNT - OUT_1;
+    for (unsigned index = 0; index < input_count + output_count; index++) {
+        unsigned channel = index < input_count ? index : OUT_1 + index - input_count;
         struct crossover *passes = state[channel];
-        const char *error = v0104 ? query_v0104_crossover(session, channel, passes)
-                                  : query_crossover(session, channel, passes);
+        const char *error = classic ? query_v0104_crossover(session, channel, compact, passes)
+                                    : query_crossover(session, channel, passes);
         if (error != NULL) {
             fprintf(stderr, "%s Crossover: %s\n", channels[channel], error);
             return 1;
@@ -208,15 +299,16 @@ int read_crossovers(struct session *session, const char *name, bool json)
             return 1;
     }
     if (json)
-        printf("{\"firmware\":\"%s\",\"%s\":[", name, v0104 ? "inputs" : "outputs");
+        printf("{\"firmware\":\"%s\",\"%s\":[", name, classic ? "inputs" : "outputs");
     else
         printf("DSP: %s\n", name);
-    for (unsigned channel = first_channel; channel <= OUT_8; channel++) {
+    for (unsigned index = 0; index < input_count + output_count; index++) {
+        unsigned channel = index < input_count ? index : OUT_1 + index - input_count;
         const struct crossover *passes = state[channel];
         if (json) {
-            if (v0104 && channel == OUT_1)
+            if (classic && channel == OUT_1)
                 fputs("],\"outputs\":[", stdout);
-            else if (channel != first_channel)
+            else if (index != 0)
                 putchar(',');
             print_crossover_channel_json(channel, passes);
         } else {
@@ -436,6 +528,89 @@ int write_fir_generator(struct session *session, unsigned channel, const uint8_t
     return 0;
 }
 
+static int print_crossover_write(unsigned channel, unsigned pass, const struct crossover *passes, bool json)
+{
+    if (json) {
+        fputs("{\"ok\":true,\"readback\":", stdout);
+        print_crossover_channel_json(channel, passes);
+        puts("}");
+    } else {
+        print_crossover(channel, pass, &passes[pass], " (ACK and readback confirmed)");
+    }
+    return 0;
+}
+
+static const char *query_compact_write_pair(struct session *session, const struct compact_dsp_profile *compact,
+                                            unsigned channel, unsigned last_link_channel, struct crossover *passes)
+{
+    unsigned address = compact_crossover_address(channel);
+    if (address / BLOCK_DATA_SIZE != compact_link_address(last_link_channel) / BLOCK_DATA_SIZE)
+        return query_v0104_crossover(session, channel, compact, passes);
+    decode_v0104_crossover(session->response + HEADER_SIZE + 2 + address % BLOCK_DATA_SIZE, passes);
+    return NULL;
+}
+
+int write_compact_crossover(struct session *session, const struct compact_dsp_profile *compact,
+                            unsigned channel, unsigned pass, const struct crossover *target, bool json)
+{
+    bool input = channel < OUT_1;
+    unsigned first = input ? IN_A : OUT_1;
+    unsigned count = input ? COMPACT_INPUT_COUNT : compact->output_count;
+    unsigned index = channel - first;
+    if (index >= count) {
+        fputs("Crossover writes require a physical channel on this DSP.\n", stderr);
+        return 2;
+    }
+    uint16_t before_links[CHANNEL_COUNT - OUT_1], actual_links[CHANNEL_COUNT - OUT_1];
+    const char *error = query_compact_links(session, compact, first, count, before_links);
+    if (error != NULL) {
+        fprintf(stderr, "%s Crossover: could not verify channel links (%s).\n", channels[channel], error);
+        return 1;
+    }
+    if (!compact_channel_independent(before_links, count, index)) {
+        fprintf(stderr, "%s Crossover: writes require a confirmed independent channel.\n", channels[channel]);
+        return CROSSOVER_CHANNEL_LINKED;
+    }
+    struct crossover before[CROSSOVER_PASS_COUNT], actual[CROSSOVER_PASS_COUNT];
+    unsigned last_link_channel = first + count - 1;
+    error = query_compact_write_pair(session, compact, channel, last_link_channel, before);
+    if (error != NULL) {
+        fprintf(stderr, "%s Crossover: could not read the previous filter settings (%s).\n", channels[channel], error);
+        return 1;
+    }
+    if (!valid_crossover_settings(channel, before))
+        return CROSSOVER_SETTINGS_UNSUPPORTED;
+
+    uint8_t selector = (uint8_t)(input ? index : COMPACT_INPUT_COUNT + index);
+    uint8_t body[] = {
+        pass == CROSSOVER_HP ? WRITE_CROSSOVER_HP : WRITE_CROSSOVER_LP, selector, 0, 0, (uint8_t)target->mode
+    };
+    write_u16(body + 2, target->frequency);
+    if (!write_ack_sized(session, SET_CROSSOVER, channel, body, sizeof(body)))
+        return 1;
+
+    error = query_compact_links(session, compact, first, count, actual_links);
+    if (error == NULL)
+        error = query_compact_write_pair(session, compact, channel, last_link_channel, actual);
+    if (error != NULL) {
+        fprintf(stderr, "%s Crossover: DSP ACK received. The readback failed (%s).\n", channels[channel], error);
+        return 1;
+    }
+    before[pass] = *target;
+    if (memcmp(before_links, actual_links, count * sizeof(before_links[0])) != 0) {
+        fprintf(stderr, "%s Crossover: DSP ACK received. Channel links changed during readback.\n", channels[channel]);
+        return 1;
+    }
+    for (unsigned i = 0; i < CROSSOVER_PASS_COUNT; i++) {
+        if (actual[i].frequency != before[i].frequency || actual[i].mode != before[i].mode) {
+            fprintf(stderr, "%s %s: DSP ACK received. The readback returned different raw values.\n",
+                    channels[channel], crossover_passes[i]);
+            return 1;
+        }
+    }
+    return print_crossover_write(channel, pass, actual, json);
+}
+
 int write_crossover(struct session *session, unsigned channel, unsigned pass, const struct crossover *target, bool json)
 {
     struct crossover before[CROSSOVER_PASS_COUNT];
@@ -473,25 +648,92 @@ int write_crossover(struct session *session, unsigned channel, unsigned pass, co
             return 1;
         }
     }
-    if (json) {
-        fputs("{\"ok\":true,\"readback\":", stdout);
-        print_crossover_channel_json(channel, actual);
-        puts("}");
-    } else {
-        print_crossover(channel, pass, &actual[pass], " (ACK and readback confirmed)");
+    return print_crossover_write(channel, pass, actual, json);
+}
+
+static void encode_peq_record(uint8_t *record, const struct peq_band *target)
+{
+    write_u16(record, target->gain);
+    write_u16(record + 2, target->frequency);
+    record[4] = (uint8_t)target->q;
+    record[5] = (uint8_t)target->type;
+}
+
+static bool send_peq(struct session *session, unsigned channel, unsigned selector, unsigned band,
+                     const struct peq_band *target)
+{
+    uint8_t body[4 + PEQ_RECORD_SIZE] = {
+        WRITE_PEQ, (uint8_t)selector, (uint8_t)band, [9] = target->bypass
+    };
+    encode_peq_record(body + 3, target);
+    return write_ack(session, SET_PEQ, channel, body);
+}
+
+int write_compact_peq(struct session *session, const struct compact_dsp_profile *compact,
+                      unsigned channel, unsigned band, const struct peq_band *target)
+{
+    if (!compact_peq_channel(compact, channel)) {
+        fputs("Parametric EQ requires a physical channel on this DSP.\n", stderr);
+        return 2;
     }
+    unsigned bands = peq_band_count(channel);
+    if (band >= bands) {
+        fputs("Parametric EQ requires a valid band on the selected channel.\n", stderr);
+        return 2;
+    }
+    bool input = channel < OUT_1;
+    unsigned first = input ? IN_A : OUT_1;
+    unsigned count = input ? COMPACT_INPUT_COUNT : compact->output_count;
+    unsigned index = channel - first;
+    unsigned selector = compact_peq_selector(channel);
+    uint16_t links[OUTPUT_COUNT], actual_links[OUTPUT_COUNT];
+    const char *error = query_compact_links(session, compact, first, count, links);
+    if (error != NULL) {
+        fprintf(stderr, "%s PEQ%u: could not verify channel links (%s).\n", channels[channel], band + 1, error);
+        return 1;
+    }
+    if (!compact_link_bank_valid(links, count) || !compact_channel_independent(links, count, index)) {
+        fprintf(stderr, "%s PEQ%u: writes require a confirmed independent channel.\n", channels[channel], band + 1);
+        return COMPACT_CHANNEL_LINKED;
+    }
+
+    struct compact_peq_state before, after;
+    error = query_compact_peq(session, compact, channel, &before);
+    if (error == NULL)
+        error = decode_peq_bands(before.records, 0, bands, read_u16(before.band_masks + 2 * selector), NULL);
+    if (error != NULL) {
+        fprintf(stderr, "%s PEQ%u: could not read the previous settings (%s).\n", channels[channel], band + 1, error);
+        return 1;
+    }
+    if (!send_peq(session, channel, selector, band, target))
+        return 1;
+
+    error = query_compact_links(session, compact, first, count, actual_links);
+    if (error == NULL)
+        error = query_compact_peq(session, compact, channel, &after);
+    if (error != NULL) {
+        fprintf(stderr, "%s PEQ%u: DSP ACK received. The readback failed (%s).\n", channels[channel], band + 1, error);
+        return 1;
+    }
+    encode_peq_record(before.records + band * PEQ_RECORD_SIZE, target);
+    uint8_t *mask_bytes = before.band_masks + 2 * selector;
+    unsigned bit = 1u << band;
+    write_u16(mask_bytes, (read_u16(mask_bytes) & ~bit) | (target->bypass ? bit : 0));
+    if (memcmp(before.records, after.records, bands * PEQ_RECORD_SIZE) != 0 ||
+        memcmp(before.band_masks, after.band_masks, 2 * (COMPACT_INPUT_COUNT + compact->output_count)) != 0 ||
+        memcmp(before.global_masks, after.global_masks, sizeof(before.global_masks)) != 0 ||
+        memcmp(links, actual_links, count * sizeof(links[0])) != 0) {
+        fprintf(stderr, "%s PEQ%u: DSP ACK received. The readback did not confirm the band, masks and links.\n",
+                channels[channel], band + 1);
+        return 1;
+    }
+    print_peq(channel, band, target, " (ACK and readback confirmed)");
     return 0;
 }
 
 int write_peq(struct session *session, unsigned channel, unsigned band, const struct peq_band *target)
 {
-    uint8_t body[4 + PEQ_RECORD_SIZE] = {
-        WRITE_PEQ, (uint8_t)channel, (uint8_t)band,
-        [7] = (uint8_t)target->q, [8] = (uint8_t)target->type, [9] = target->bypass
-    };
-    write_u16(body + 3, target->gain);
-    write_u16(body + 5, target->frequency);
-    if (!write_ack(session, SET_PEQ, channel, body))
+    if (!send_peq(session, channel, channel, band, target))
         return 1;
 
     struct peq_band actual;
@@ -533,7 +775,7 @@ static unsigned peq_q_raw(double q)
     return PEQ_Q_RAW_MAX - (unsigned)(position + (decimal[length - 10] >= '5'));
 }
 
-bool parse_peq(char *const args[], unsigned channel, unsigned *band, struct peq_band *target)
+bool parse_peq(char *const args[], unsigned channel, unsigned *band, struct peq_edit *edit)
 {
     if (!parse_integer(args[1], "PEQ band", 1, peq_band_count(channel), band))
         return false;
@@ -564,20 +806,28 @@ bool parse_peq(char *const args[], unsigned channel, unsigned *band, struct peq_
         return false;
     }
 
-    *target = (struct peq_band) {
+    edit->band = (struct peq_band) {
         .frequency = frequency,
         .q = peq_q_raw(q),
         .gain = (unsigned)lround((gain - PEQ_GAIN_MIN) * 10.0),
         .type = type, .bypass = strcmp(args[6], "on") == 0
     };
+    // The compact editor stores signed tenths as binary64 before truncating and applying the bias.
+    double tenths = gain * 10.0;
+    edit->compact_gain = (unsigned)((int)tenths - PEQ_GAIN_MIN * 10);
     return true;
+}
+
+bool crossover_write_channel(unsigned channel)
+{
+    return channel < COMPACT_INPUT_COUNT || setting_supports_channel(SET_CROSSOVER, channel);
 }
 
 bool parse_crossover(char *const args[], unsigned *channel, unsigned *pass, struct crossover *target)
 {
     *channel = find_channel(args[0], strlen(args[0]));
-    if (!setting_supports_channel(SET_CROSSOVER, *channel)) {
-        fputs("Invalid output. Use Out1 through Out8.\n", stderr);
+    if (!crossover_write_channel(*channel)) {
+        fputs("Invalid crossover channel. Use InA, InB or Out1 through Out8.\n", stderr);
         return false;
     }
     if (strcasecmp(args[1], crossover_passes[CROSSOVER_HP]) == 0)

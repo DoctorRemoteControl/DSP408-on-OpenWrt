@@ -15,7 +15,8 @@ from api_contract import validate_response
 from test_info import (
     BLOCKS, METER_REQUEST, METER_RESPONSE, REQUESTS, RESPONSES, RUNNER as TCP_RUNNER, STATUS_BLOCK_INDICES,
     V0104_BLOCKS, V0104_CROSSOVER_INDICES, V0104_METER_RESPONSE, V0104_RESPONSES, block_request,
-    compact_v0104_handshake, v0104_crossover_blocks, configuration_frame, with_checksum,
+    compact_crossover_data, compact_crossover_frames, compact_v0104_handshake,
+    configuration_frame, v0104_crossover_blocks, with_checksum,
 )
 
 
@@ -209,6 +210,18 @@ class UsbTransportTests(unittest.TestCase):
         self.assertEqual(cli["outputs"][1]["hp"]["frequency_hz"], 1000.0)
         self.assertEqual(self.cgi("/v1/crossovers-json", exchanges=exchanges), cli)
 
+    def test_reads_compact_classic_crossovers_over_usb(self):
+        indices = (2, 5, 6, 8, 10, 12, 14, 16)
+        blocks = compact_crossover_frames(compact_crossover_data(6), indices)
+        exchanges = handshake(compact_v0104_handshake("DSP206 V0104P"))
+        exchanges += [(block_request(index), [block]) for index, block in zip(indices, blocks, strict=True)]
+        status, output, error = self.run_usb(("--crossovers-json",), exchanges)
+        self.assertEqual(status, 0, error)
+        cli = json.loads(output)
+        self.assertEqual(cli["inputs"][1]["channel"], "InB")
+        self.assertEqual(cli["outputs"][-1]["channel"], "Out6")
+        self.assertEqual(self.cgi("/v1/crossovers-json", exchanges=exchanges), cli)
+
     def test_refuses_configuration_for_firmware_without_usb_evidence(self):
         init, identity, system = V0104_RESPONSES
         unknown_identity = with_checksum(identity[:-1].replace(b"V0104", b"V0103"))
@@ -220,6 +233,26 @@ class UsbTransportTests(unittest.TestCase):
         status, _, err = self.run_usb(bad_descriptor=True)
         self.assertEqual(status, 1)
         self.assertIn("HID report descriptor", err)
+
+    def test_compact_scalar_status_and_writes_remain_unavailable_over_usb(self):
+        exchanges = handshake(compact_v0104_handshake("DSP206 V0104P"))
+        for command in ("--channels", "--channel-status", "--status"):
+            with self.subTest(command=command):
+                status, output, error = self.run_usb((command,), exchanges)
+                self.assertNotEqual(status, 0, error)
+                self.assertEqual(output, "")
+        status, _, error = self.run_usb(("--set-delay", "Out6", "1.01"))
+        self.assertEqual(status, 2)
+        self.assertIn("USB supports", error)
+
+    def test_compact_matrix_remains_lan_only(self):
+        replies = handshake(compact_v0104_handshake("DSP206 V0104P"))
+        status, output, error = self.run_usb(("--matrix-json",), replies)
+        self.assertNotEqual(status, 0, error)
+        self.assertEqual(output, "")
+        status, _, error = self.run_usb(("--set-route", "Out6", "InA"))
+        self.assertEqual(status, 2)
+        self.assertIn("USB supports", error)
 
     def test_refuses_setting_writes(self):
         status, _, err = self.run_usb(("--set-gain", "Out8", "-0.5"))
@@ -257,6 +290,8 @@ class UsbTransportTests(unittest.TestCase):
         self.cgi("/v1/fir-upload", 403, body="unsafe body")
         self.cgi("/v1/cached-status", 404, has_meter_socket=True)
         self.cgi("/v1/presets", 404)
+        self.cgi("/v1/test-tone", 404)
+        self.cgi("/v1/test-tone-sine", 403, body="value=30")
         self.cgi("", 404, query="op=presets")
         self.cgi("/v1/live-meters", 404)
 

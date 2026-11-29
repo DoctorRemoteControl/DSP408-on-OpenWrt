@@ -16,7 +16,7 @@ from urllib.parse import urlencode
 from api_contract import (API_PATH, DOCUMENT, operation, query_schema, reject_non_json_number,
                           request_schema, validate, validate_response)
 from run_web_service import cgi_wrapper
-from test_info import (ACK, ACTIVE_SLOT_REQUEST, BLOCKS, FIR_IMPORT_TAPS, FIR_IMPORT_TEXT, FIR_OUT8_METADATA_REQUESTS,
+from test_info import (ACK, COMPACT_TONE_PROFILES, compact_tone_frame, compact_tone_request, ACTIVE_SLOT_REQUEST, BLOCKS, FIR_IMPORT_TAPS, FIR_IMPORT_TEXT, FIR_OUT8_METADATA_REQUESTS,
                        FIR_OUT8_WINDOW_REQUESTS, GAIN_REQUEST, METER_REQUEST, METER_RESPONSE,
                        OUT8_BLOCK_REQUEST, PRESET_FLAGS_REQUEST, REQUESTS, RESPONSES, RUNNER, SESSION_CONFIRM_REQUEST,
                        STATUS_BLOCK_INDICES, V0104_BLOCKS, V0104_METER_RESPONSE, V0104_RESPONSES,
@@ -24,6 +24,10 @@ from test_info import (ACK, ACTIVE_SLOT_REQUEST, BLOCKS, FIR_IMPORT_TAPS, FIR_IM
                        fir_import_requests, fir_out8_metadata, fir_out8_readback,
                        fir_window_request, fir_window_response,
                        preset_flags_response, preset_rename_request, preset_request, preset_response,
+                       compact_crossover_data, compact_crossover_frames, compact_scalar_data, compact_scalar_request,
+                       compact_dynamics_data, compact_dynamics_request,
+                       compact_matrix_data, compact_matrix_request, compact_peq_data, compact_peq_request,
+                       compact_status_indices, compact_v0104_handshake,
                        preset_write_request, v0104_crossover_blocks, v0104_matrix_blocks, v0104_preset_catalog, v0104_preset_requests,
                        v0104_status_blocks, with_checksum)
 from web_mock import make_server
@@ -362,6 +366,9 @@ esac
                                          set(discovered["form"]) | set(discovered.get("optional_form", [])))
                         channels = capabilities["write_channels"].get(f"--set-{name}")
                         if channels:
+                            if name == "crossover":
+                                # The capability response describes FIR408. Direct compact LAN requests also allow InA and InB writes.
+                                channels = ["InA", "InB", *channels]
                             channel = schema["properties"]["channel"]
                             if "$ref" in channel:
                                 channel = document["components"]["schemas"][channel["$ref"].rsplit("/", 1)[1]]
@@ -387,7 +394,7 @@ esac
         for path, methods in DOCUMENT["paths"].items():
             name = path[len(API_PATH):].lstrip("/")
             if "get" not in methods or name.startswith("wlan-") or name in (
-                    "live-meters", "cached-status", "refresh-status"):
+                    "live-meters", "cached-status", "refresh-status", "output-compressors", "output-compressors-json"):
                 continue
             with self.subTest(operation=name):
                 query = queries.get(name, {})
@@ -397,7 +404,8 @@ esac
                 for key, value in query.items():
                     validate(parameters[key], value, f"{name}.{key}")
                 result = self.cgi(server, path_info="/v1" + path.removeprefix(API_PATH), query=urlencode(query))
-                self.assert_api_response("get", name, result, 200)
+                # The preview fixture identifies as FIR408. Compact tone success is tested against compact frames.
+                self.assert_api_response("get", name, result, 409 if name == "test-tone" else 200)
 
     def test_dsp_numeric_boundaries_match_openapi(self):
         server = self.start_preview_dsp()
@@ -931,7 +939,8 @@ esac
         post_operations = {path.rsplit("/", 1)[-1] for path, methods in DOCUMENT["paths"].items()
                            if "post" in methods}
         self.assertEqual(post_operations, {entry[0] for entry in DSP_WRITES} |
-                         {"fir-upload", "preset-store", "preset-recall", "wlan-connect"})
+                         {"fir-upload", "preset-store", "preset-recall", "wlan-connect", "output-compressor",
+                          "test-tone-source", "test-tone-sine"})
         for op, channel, *values in DSP_WRITES:
             with self.subTest(op=op, channel=channel):
                 arguments = control_form(channel, *values)
@@ -1014,6 +1023,30 @@ esac
         slot = self.assert_response(self.cgi(server, query="op=preset-name&value=U19"), 200)["text"]
         self.assertIn(f"U19 {slot.strip()}", presets)
 
+    def test_compact_peq_http_reads_and_confirms_only_the_selected_band(self):
+        firmware = "DSP206 V0104P"
+        setup = list(zip(REQUESTS, compact_v0104_handshake(firmware), strict=True))
+        before = compact_peq_data(6)
+        indices = (16, 17, 18)
+        frames = [*setup, *zip(map(block_request, indices), compact_crossover_frames(before, indices), strict=True)]
+        reply = self.assert_api_response("get", "peq-json", self.request(
+            frames, path_info="/v1/peq-json", query="channel=Out6"), 200)
+        self.assertEqual(reply["firmware"], firmware)
+        self.assertTrue(reply["global_bypass"])
+        self.assertFalse(reply["bands"][-1]["bypass"])
+        self.assertNotIn("settings_version", reply)
+        after = bytearray(before)
+        struct.pack_into("<HHBB", after, 864, 240, 170, 10, 8)
+        struct.pack_into("<H", after, 914, 0x5102)
+        indices = (7, 9, 11, 13, 15, 17, 16, 17, 18)
+        reads = tuple(map(block_request, indices))
+        command = compact_peq_request(7, 8, 240, 170, 10, 8, 1)
+        frames = [*setup, *zip(reads, compact_crossover_frames(before, indices), strict=True),
+                  (command, ACK), *zip(reads, compact_crossover_frames(after, indices), strict=True)]
+        form = urlencode(control_form("Out6", 9, 1000, 0.71, 12, "allpass2", "on"))
+        self.assert_api_response("post", "peq", self.request(
+            frames, path_info="/v1/peq", method="POST", body=form), 200)
+
     def test_peq_json_returns_typed_values_and_the_right_number_of_bands(self):
         server = self.start_preview_dsp()
         options = "channel=Out8&value=9&arg1=20160&arg2=128&arg3=12&arg4=allpass2&arg5=on"
@@ -1050,6 +1083,77 @@ esac
         self.assertEqual(reply["inputs"][0]["hp"], {"frequency_hz": 19.69, "mode": "bypass"})
         self.assertEqual(reply["outputs"][1]["hp"], {"frequency_hz": 1000.00, "mode": "lr24"})
 
+    def test_compact_scalar_http_status_and_delay_write_use_physical_channels(self):
+        name = "DSP206 V0104P"
+        setup = list(zip(REQUESTS, compact_v0104_handshake(name), strict=True))
+        before = compact_scalar_data(6)
+        indices = compact_status_indices(6)
+        frames = [*setup, *zip(map(block_request, indices), compact_crossover_frames(before, indices), strict=True)]
+        result = self.assert_api_response("get", "channel-status",
+                                          self.request(frames, path_info="/v1/channel-status"), 200)
+        self.assertEqual(result["firmware"], name)
+        self.assertEqual([row["id"] for row in result["channels"]], [*CHANNELS[:2], *CHANNELS[4:10]])
+        after = bytearray(before)
+        struct.pack_into("<H", after, 892, 96)
+        indices = (7, 9, 11, 13, 15, 17)
+        reads = tuple(map(block_request, indices))
+        command = compact_scalar_request(0x38, 7, 96)
+        frames = [*setup, *zip(reads, compact_crossover_frames(before, indices), strict=True),
+                  (command, ACK), *zip(reads, compact_crossover_frames(after, indices), strict=True)]
+        form = urlencode(control_form("Out6", "1.01") | {"readback": "1"})
+        result = self.assert_api_response("post", "delay", self.request(
+            frames, path_info="/v1/delay", method="POST", body=form), 200)
+        self.assertEqual(result["readback"], {"id": "Out6", "delay_ms": 1.0})
+
+    def test_compact_scalar_http_reports_link_conflict_without_a_write(self):
+        setup = list(zip(REQUESTS, compact_v0104_handshake("DSP204 V0104"), strict=True))
+        data = compact_scalar_data(4)
+        struct.pack_into("<H", data, 394, 3)
+        struct.pack_into("<H", data, 494, 0)
+        indices = (7, 9, 11, 13)
+        frames = [*setup, *zip(map(block_request, indices), compact_crossover_frames(data, indices), strict=True)]
+        result = self.assert_api_response("post", "mute", self.request(
+            frames, path_info="/v1/mute", method="POST", body=urlencode(control_form("Out2", "on"))), 409)
+        self.assertIn("independent", result["error"])
+
+    def test_compact_crossover_http_schema_reports_physical_channels(self):
+        for identity, count in (("DSP204 V0104P", 4), ("DSP206 V0104", 6)):
+            with self.subTest(firmware=identity):
+                indices = (2, 5, *range(6, 6 + 2 * count, 2))
+                frames = [*zip(REQUESTS, compact_v0104_handshake(identity), strict=True),
+                          *zip(map(block_request, indices),
+                               compact_crossover_frames(compact_crossover_data(count), indices), strict=True)]
+                reply = self.assert_api_response("get", "crossovers-json",
+                                                 self.request(frames, path_info="/v1/crossovers-json"), 200)
+                self.assertEqual(reply["firmware"], identity)
+                self.assertEqual([row["channel"] for row in reply["inputs"] + reply["outputs"]],
+                                 [*CHANNELS[:2], *CHANNELS[4:4 + count]])
+                self.assertNotIn("settings_version", reply)
+
+    def test_compact_crossover_http_write_confirms_pair_and_rejects_linked_channel(self):
+        identity = compact_v0104_handshake("DSP204 V0104P")
+        before = compact_crossover_data(4)
+        indices = (3, 5, 2)
+        reads = tuple(map(block_request, indices))
+        setup = list(zip(REQUESTS, identity, strict=True))
+        data = bytearray(before)
+        data[146] = 20
+        command = with_checksum(bytes.fromhex("10 02 00 01 05 32 00 AA 00 14 10 03"))
+        frames = [*setup, *zip(reads, compact_crossover_frames(before, indices), strict=True),
+                  (command, ACK), *zip(reads, compact_crossover_frames(data, indices), strict=True)]
+        form = control_form("InA", "hp", 1000, "lr48") | {"readback": "1"}
+        validate(request_schema("crossover"), form, "crossover")
+        reply = self.assert_api_response("post", "crossover", self.request(
+            frames, path_info="/v1/crossover", method="POST", body=urlencode(form)), 200)
+        self.assertEqual(reply["readback"], {"channel": "InA", "hp": {"frequency_hz": 1000, "mode": "lr48"},
+                                             "lp": {"frequency_hz": 20158.74, "mode": "lr48"}})
+        before[154] = 3
+        before[294] = 0
+        frames = [*setup, *zip(reads[:2], compact_crossover_frames(before, indices[:2]), strict=True)]
+        reply = self.assert_api_response("post", "crossover", self.request(
+            frames, path_info="/v1/crossover", method="POST", body=urlencode(form)), 409)
+        self.assertIn("independent channel", reply["error"])
+
     def test_matrix_json_includes_gain_for_disabled_crosspoints(self):
         server = self.start_preview_dsp()
         route = urlencode(dict(channel="Out1", value="InA+InD"))
@@ -1063,6 +1167,163 @@ esac
         self.assertEqual([point["channel"] for point in points], CHANNELS[:4])
         self.assertEqual([point["enabled"] for point in points], [True, False, False, True])
         self.assertEqual(points[2]["gain_db"], -7.5)
+
+    def test_compact_http_matrix_reads_and_writes_physical_crosspoints(self):
+        firmware = "DSP206 V0104P"
+        setup = list(zip(REQUESTS, compact_v0104_handshake(firmware), strict=True))
+        data = compact_matrix_data(6)
+        indices = (6, 8, 10, 12, 14, 16)
+        frames = [*setup, *zip(map(block_request, indices), compact_crossover_frames(data, indices), strict=True)]
+        reply = self.assert_api_response("get", "matrix-json", self.request(frames, path_info="/v1/matrix-json"), 200)
+        self.assertEqual(reply["firmware"], firmware)
+        self.assertEqual([row["channel"] for row in reply["outputs"]], CHANNELS[4:10])
+        self.assertNotIn("settings_version", reply)
+        self.assertEqual(reply["outputs"][-1]["inputs"][-1], {"channel": "InB", "enabled": False, "gain_db": -5.7})
+        indices = (7, 9, 11, 13, 15, 17, 16)
+        reads = tuple(map(block_request, indices))
+        changed = bytearray(data)
+        struct.pack_into("<H", changed, 804, 3)
+        frames = [*setup, *zip(reads, compact_crossover_frames(data, indices), strict=True),
+                  (compact_matrix_request(0x3A, 7, 3), ACK),
+                  *zip(reads, compact_crossover_frames(changed, indices), strict=True)]
+        self.assert_api_response("post", "route", self.request(frames, path_info="/v1/route", method="POST",
+                                 body=urlencode(control_form("Out6", "InA+InB"))), 200)
+
+    def test_compact_http_matrix_rejects_unknown_route_state_without_a_write(self):
+        firmware = "DSP204 V0104"
+        setup = list(zip(REQUESTS, compact_v0104_handshake(firmware), strict=True))
+        data = compact_matrix_data(4)
+        struct.pack_into("<H", data, 604, 0x8001)
+        indices = (7, 9, 11, 13, 12)
+        frames = [*setup, *zip(map(block_request, indices), compact_crossover_frames(data, indices), strict=True)]
+        reply = self.assert_api_response("post", "matrix-gain", self.request(
+            frames, path_info="/v1/matrix-gain", method="POST",
+            body=urlencode(control_form("Out4", "InA", "-6.29"))), 409)
+        self.assertIn("outside the supported range", reply["error"])
+
+    def test_compact_http_test_tone_read_and_checked_writes(self):
+        for profile in COMPACT_TONE_PROFILES:
+            firmware = profile[0]
+            setup = list(zip(REQUESTS, compact_v0104_handshake(firmware), strict=True))
+            read = block_request(profile[1])
+            before = compact_tone_frame(profile, 0, 16)
+            with self.subTest(firmware=firmware):
+                result = self.request([*setup, (read, before)], path_info="/v1/test-tone")
+                reply = self.assert_api_response("get", "test-tone", result, 200)
+                self.assertEqual(reply["sine_frequency_hz"], 800)
+                for operation, value, inputs, source, selector in (
+                    ("test-tone-source", "white", [(read, before)], 2, 16),
+                    ("test-tone-sine", 30, [], 3, 30),
+                ):
+                    validate(request_schema(operation), {"value": value}, operation)
+                    after = compact_tone_frame(profile, source, selector)
+                    result = self.request([*setup, *inputs, (compact_tone_request(source, selector), ACK), (read, after)],
+                                          method="POST", body=f"value={value}", path_info=f"/v1/{operation}")
+                    reply = self.assert_api_response("post", operation, result, 200)["readback"]
+                    self.assertEqual((reply["firmware"], reply["source_raw"], reply["sine_selector_raw"]),
+                                     (firmware, source, selector))
+
+    def test_compact_http_test_tone_guards_transport_input_and_readback(self):
+        for operation, body in (("test-tone-source", "value=5"), ("test-tone-sine", "value=31"),
+                                ("test-tone-sine", "channel=InA&value=5")):
+            with self.subTest(operation=operation, body=body):
+                result = self.request(method="POST", body=body, path_info=f"/v1/{operation}")
+                self.assert_response(result, 400)
+        result = self.request(method="POST", body="value=analog", path_info="/v1/test-tone-source", origin=None)
+        self.assert_response(result, 403)
+        profile = COMPACT_TONE_PROFILES[0]
+        setup = list(zip(REQUESTS, compact_v0104_handshake(profile[0]), strict=True))
+        read = block_request(profile[1])
+        result = self.request([*setup, (read, compact_tone_frame(profile, 0, 300))],
+                              method="POST", body="value=pink", path_info="/v1/test-tone-source")
+        self.assert_response(result, 409)
+        result = self.request([*setup, (compact_tone_request(3, 1), ACK), (read, compact_tone_frame(profile, 3, 0))],
+                              method="POST", body="value=1", path_info="/v1/test-tone-sine")
+        self.assert_response(result, 502)
+        result = self.request(list(zip(REQUESTS, RESPONSES, strict=True)), path_info="/v1/test-tone")
+        self.assert_response(result, 409)
+        with self.lock.open("w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self.assert_response(self.request(path_info="/v1/test-tone"), 503)
+            result = self.request(method="POST", body="value=analog", path_info="/v1/test-tone-source")
+            self.assert_response(result, 503)
+
+    def test_compact_http_test_tone_pauses_meters_and_uses_the_direct_settings_lock(self):
+        profile = COMPACT_TONE_PROFILES[0]
+        setup = list(zip(REQUESTS, compact_v0104_handshake(profile[0]), strict=True))
+        read = block_request(profile[1])
+        socket_path = self.lock.parent / "meter.sock"
+        commands = []
+
+        class PauseMeter(socketserver.BaseRequestHandler):
+            def handle(self):
+                command = self.request.recv(1)
+                commands.append(command)
+                if command == b"P":
+                    fcntl.flock(settings_lock, fcntl.LOCK_UN)
+                    self.request.sendall(b"\x00")
+                else:
+                    self.request.sendall(b"\x02")
+
+        with self.lock.open("w") as settings_lock, socketserver.UnixStreamServer(str(socket_path), PauseMeter) as meter:
+            fcntl.flock(settings_lock, fcntl.LOCK_EX)
+            thread = threading.Thread(target=meter.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
+            thread.start()
+            try:
+                result = self.request([*setup, (compact_tone_request(3, 30), ACK),
+                                       (read, compact_tone_frame(profile, 3, 30))],
+                                      method="POST", path_info="/v1/test-tone-sine",
+                                      body="value=30", meter_socket=socket_path)
+                self.assert_api_response("post", "test-tone-sine", result, 200)
+                self.assertEqual(commands, [b"P"])
+            finally:
+                meter.shutdown()
+                thread.join(timeout=3)
+
+    def test_compact_http_dynamics_reads_physical_rows(self):
+        firmware = "DSP206 V0104"
+        setup = list(zip(REQUESTS, compact_v0104_handshake(firmware), strict=True))
+        data = compact_dynamics_data(6)
+        struct.pack_into("<H", data, 870, 0x1005)
+        for operation, indices, bank, final_row, expected in (
+            ("gates-json", (0, 3), "inputs", "InB", {"hold_ms": 200}),
+            ("output-compressors-json", (7, 9, 11, 13, 15, 17), "outputs", "Out6", {"ratio": 0x1005, "knee_db": 2}),
+            ("limiters-json", (7, 9, 11, 13, 15, 17), "outputs", "Out6", {"ratio": 15, "knee_db": 3}),
+        ):
+            with self.subTest(operation=operation):
+                frames = [*setup, *zip(map(block_request, indices), compact_crossover_frames(data, indices), strict=True)]
+                reply = self.assert_api_response("get", operation, self.request(frames, path_info=f"/v1/{operation}"), 200)
+                self.assertEqual(reply["firmware"], firmware)
+                self.assertNotIn("settings_version", reply)
+                self.assertEqual(reply[bank][-1]["channel"], final_row)
+                for key, value in expected.items():
+                    self.assertEqual(reply[bank][-1][key], value)
+        indices = (7, 9, 11, 13, 15, 17)
+        frames = [*setup, *zip(map(block_request, indices), compact_crossover_frames(data, indices), strict=True)]
+        reply = self.assert_api_response("get", "output-compressors", self.request(frames, path_info="/v1/output-compressors"), 200)
+        self.assertIn("Out6 Output Compressor", reply["text"])
+
+    def test_compact_http_dynamics_confirms_edits_and_rejects_unknown_stored_values(self):
+        setup = list(zip(REQUESTS, compact_v0104_handshake("DSP204 V0104P"), strict=True))
+        data = compact_dynamics_data(4)
+        indices = (7, 9, 11, 13, 13)
+        reads = tuple(map(block_request, indices))
+        args = control_form("Out4", -12.5, 9, 62, 527, 4)
+        validate(request_schema("output-compressor"), args, "output-compressor")
+        changed = bytearray(data)
+        values = (9, 61, 526, 4, 155)
+        struct.pack_into("<5H", changed, 670, *values)
+        command = compact_dynamics_request(0x30, 5, *values)
+        frames = [*setup, *zip(reads, compact_crossover_frames(data, indices), strict=True),
+                  (command, ACK), *zip(reads, compact_crossover_frames(changed, indices), strict=True)]
+        self.assert_api_response("post", "output-compressor", self.request(
+            frames, path_info="/v1/output-compressor", method="POST", body=urlencode(args)), 200)
+
+        struct.pack_into("<H", data, 670, 0x1005)
+        frames = [*setup, *zip(reads, compact_crossover_frames(data, indices), strict=True)]
+        reply = self.assert_api_response("post", "output-compressor", self.request(
+            frames, path_info="/v1/output-compressor", method="POST", body=urlencode(args)), 409)
+        self.assertIn("outside the supported range", reply["error"])
 
     def test_v0104_http_matrix_returns_stored_gain_for_inactive_crosspoints(self):
         blocks = v0104_matrix_blocks()

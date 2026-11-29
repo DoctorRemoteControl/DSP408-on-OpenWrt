@@ -1,8 +1,9 @@
 # DSP408 on OpenWrt
 
-Control a t.racks FIR408 from a phone, over SSH, or through an HTTP API. A
-small C service on the TP-Link Archer C50 v6 keeps one Ethernet connection
-to the DSP and shares the synchronized settings across all three interfaces.
+Control a t.racks FIR408 V0113P from a phone, over SSH, or through an HTTP API.
+A small C service on the TP-Link Archer C50 v6 shares its synchronized
+settings over one Ethernet connection. The direct CLI, CGI and optional USB
+build cover the additional profiles in the firmware table.
 
 | Interface | What you can do |
 | --- | --- |
@@ -31,14 +32,36 @@ and these addresses are covered in the [installation guide](docs/installation.md
 | FIR408 V0113P | Persistent configuration sync, live levels, and verified writes on the supported channels. External FIR files can be backed up and imported on `InA`, `InB` and `Out8`. | Read-only configuration and meter access. |
 | FIR408 V0115P | Read-only meter access with editor-scale levels and CLIP. Verified with firmware emulation and simulated replies. | Read-only meter access. |
 | DSP408 V0104 | Read-only channel settings, routing, crossovers, presets, configuration dumps and meters. | Read-only channel settings, routing, crossovers, configuration dumps and meters. |
-| DSP204 V0104 and DSP206 V0104 | Identification, raw configuration dumps and meters for the physical 2×4 or 2×6 channels. | Identification, raw configuration dumps and meters. |
-| DSP204, DSP206 and DSP408 V0104P | Identification, native editor levels, CLIP and panel LIMIT. | Identification and read-only meters. |
+| DSP204 and DSP206 V0104 | Identification, meters, raw dumps, channel status, routing, crossovers, parametric EQ and dynamics. Checked routing and crosspoint gain writes. Gain, mute, delay, crossover, EQ band and dynamics writes require independent channels. | Identification, meters, raw dumps and crossover reads. |
+| DSP204 and DSP206 V0104P | Identification, meters, raw dumps, channel status, routing, crossovers, parametric EQ and dynamics. Checked routing and crosspoint gain writes. Gain, mute, delay, crossover, EQ band and dynamics writes require independent channels. | Identification, meters and crossover reads. |
+| DSP408 V0104P | Identification, native editor levels, CLIP and panel LIMIT. | Identification and read-only meters. |
 | `4x4MINI V010` and `4x4MINIPRO V010` | — | Identification and read-only USB meters for four inputs and four outputs. |
 
 The persistent C50 console and `dspctl` are designed for FIR408 V0113P.
 Use the [operation reference](docs/reference.md) and the `capabilities`
 API operation for channel and firmware requirements. For meter data on
 the three classic models, see [V0104 and V0104P metering](docs/classic-v0104-meters.md).
+The [crossover reference](docs/reference.md#run-on-the-archer-c50)
+covers the direct commands for the compact DSP204 and DSP206.
+
+For DSP204 and DSP206, the standalone **Live Meters** page shows crossover
+values on demand. Read both passes with `--crossovers-json` or the directly
+addressed CGI. Use `--set-crossover` or the write-enabled direct LAN CGI to
+edit an independent channel. The driver checks both passes and the link words
+after the ACK. These compact LAN edits were tested against the manufacturer
+firmware in emulation. [Direct meter and CGI setup](docs/reference.md#standalone-metering)
+
+The direct LAN commands and API also read gain, mute, delay and polarity
+for the physical DSP204 and DSP206 channels. Checked gain, mute and delay
+writes require an independent physical channel. The same direct LAN paths
+read and verify individual parametric EQ band edits and report the separate
+channel-wide bypass. Routing reads show the physical matrix. Route and
+crosspoint gain changes verify the selected output row and output link words.
+The CLI and directly addressed CGI read and verify input gates, output
+compressors and output limiters on the physical channels. On DSP204 and DSP206
+V0104 and V0104P, the CLI, direct HTTP API and console Diagnostics also expose
+the global test-tone source and sine frequency.
+[Command reference](docs/reference.md#run-on-the-archer-c50)
 
 The optional [USB HID build](docs/usb.md) exposes Mini and Mini Pro
 meter readings through the CLI, USB HTTP API and Live Meters view.

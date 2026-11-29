@@ -14,7 +14,8 @@ import unittest
 
 from api_contract import reject_non_json_number, validate_response
 from test_info import (METER_REQUEST, METER_RESPONSE, REQUESTS, RUNNER,
-                       V0104_METER_RESPONSE, V0104_RESPONSES, V0115P_METERS, V0115P_RESPONSES, compact_v0104_handshake,
+                       V0104_METER_RESPONSE, V0104_RESPONSES, V0115P_METERS, V0115P_RESPONSES,
+                       compact_crossover_data, compact_crossover_frames, compact_v0104_handshake,
                        v0104_block_response, with_checksum)
 from test_web import HOST, ORIGIN
 from web_mock import PreviewConnection, PreviewDSP
@@ -56,6 +57,7 @@ class CountingDSP(PreviewDSP):
         self.v0115p = False
         self.compact_firmware = None
         self.classic_p_firmware = None
+        self.compact_crossover = None
         self.v0104_meter = V0104_METER_RESPONSE
         self.silent_v0104_blocks = False
 
@@ -74,6 +76,8 @@ class CountingDSP(PreviewDSP):
             self.block_reads += 1
         if frame[5:-3] == b"\x12":
             self.session_checks += 1
+        if self.compact_crossover is not None and frame[5] == 0x27:
+            return compact_crossover_frames(self.compact_crossover, (frame[6],))[0]
         if self.classic_p_firmware:
             if frame in REQUESTS:
                 return compact_v0104_handshake(self.classic_p_firmware)[REQUESTS.index(frame)]
@@ -81,7 +85,7 @@ class CountingDSP(PreviewDSP):
                 return v0104_block_response(frame[6], 50)
         if self.compact_firmware and frame in REQUESTS:
             return compact_v0104_handshake(self.compact_firmware)[REQUESTS.index(frame)]
-        if self.compact_firmware == "DSP206 V0104" and frame[5] == 0x27:
+        if self.compact_firmware in ("DSP206 V0104", "DSP206 V0104P") and frame[5] == 0x27:
             index = frame[6]
             return v0104_block_response(index, 28 if index == 0x12 else 50)
         if self.v0104 and frame[5] == 0x27:
@@ -257,6 +261,23 @@ class MeterServiceTest(unittest.TestCase):
         self.assertEqual(self.fixture.block_reads, 0)
         self.assertEqual(self.fixture.session_checks, 0)
 
+    def test_compact_crossover_http_uses_a_direct_session_alongside_the_meters_only_daemon(self):
+        self.fixture.classic_p_firmware = "DSP206 V0104P"
+        self.fixture.compact_crossover = compact_crossover_data(6)
+        self.start_worker()
+        before = self.cgi("live-meters")
+        self.assertEqual(self.fixture.connections, 1)
+        self.assertEqual(self.fixture.block_reads, 0)
+
+        result = self.cgi("crossovers-json")
+        self.assertEqual(result["firmware"], before["firmware"])
+        self.assertEqual([row["channel"] for row in result["inputs"]], ["InA", "InB"])
+        self.assertEqual(result["outputs"][-1]["channel"], "Out6")
+        self.assertNotIn("settings_version", result)
+        self.assertEqual(self.fixture.connections, 2)
+        self.assertEqual(self.fixture.block_reads, 8)
+        self.assertEqual(self.cgi("live-meters"), before)
+
     def test_v0104p_live_service_preserves_exact_identity_and_combined_limit(self):
         self.start_worker()
         for index, (name, inputs, outputs) in enumerate((
@@ -292,11 +313,13 @@ class MeterServiceTest(unittest.TestCase):
         self.assertEqual(self.fixture.session_checks, 0)
 
     def test_compact_dump_route_matches_the_dsp206_schema(self):
-        self.fixture.compact_firmware = "DSP206 V0104"
-        dump = self.cgi("dump")
-        self.assertEqual(dump["summary"]["blocks_total"], 19)
-        self.assertEqual(dump["blocks"][-1]["len"], 33)
-        self.assertEqual(self.fixture.block_reads, 19)
+        for index, firmware in enumerate(("DSP206 V0104", "DSP206 V0104P"), 1):
+            with self.subTest(firmware=firmware):
+                self.fixture.compact_firmware = firmware
+                dump = self.cgi("dump")
+                self.assertEqual(dump["summary"]["blocks_total"], 19)
+                self.assertEqual(dump["blocks"][-1]["len"], 33)
+                self.assertEqual(self.fixture.block_reads, 19 * index)
 
     def test_compact_meter_response_schema_checks_physical_channel_ids(self):
         for firmware, output_count in (("DSP204 V0104", 4), ("DSP206 V0104", 6),

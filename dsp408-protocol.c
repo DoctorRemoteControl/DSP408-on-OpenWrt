@@ -472,10 +472,10 @@ const char *discard_pending_responses(struct session *session)
 const struct compact_dsp_profile *compact_dsp_profile_for(const char *firmware)
 {
     static const struct compact_dsp_profile profiles[] = {
-        {"DSP204 V0104", 15, 24, 4, false},
-        {"DSP206 V0104", 19, 28, 6, false},
-        {"DSP204 V0104P", 15, 24, 4, true},
-        {"DSP206 V0104P", 19, 28, 6, true},
+        {"DSP204 V0104", 15, 24, 4, 12, true},
+        {"DSP206 V0104", 19, 28, 6, 16, true},
+        {"DSP204 V0104P", 15, 24, 4, 12, false},
+        {"DSP206 V0104P", 19, 28, 6, 16, false},
     };
     for (size_t i = 0; i < sizeof(profiles) / sizeof(profiles[0]); i++) {
         if (strcmp(firmware, profiles[i].firmware) == 0)
@@ -577,6 +577,61 @@ unsigned compact_configuration_block_size(unsigned block, const struct compact_d
 const char *query_compact_block(struct session *session, uint8_t block, const struct compact_dsp_profile *compact)
 {
     return query_block_size(session, block, compact_configuration_block_size(block, compact));
+}
+
+unsigned compact_gain_address(unsigned channel)
+{
+    return channel < OUT_1 ? 148 + 140 * channel : 388 + 100 * (channel - OUT_1);
+}
+
+unsigned compact_link_address(unsigned channel)
+{
+    return compact_gain_address(channel) + 6;
+}
+
+const char *query_compact_links(struct session *session, const struct compact_dsp_profile *compact,
+                                       unsigned first, unsigned count, uint16_t *links)
+{
+    for (unsigned index = 0; index < count; index++) {
+        unsigned address = compact_link_address(first + index);
+        const char *error = query_compact_block(session, (uint8_t)(address / BLOCK_DATA_SIZE), compact);
+        if (error != NULL)
+            return error;
+        links[index] = (uint16_t)read_u16(session->response + HEADER_SIZE + 2 + address % BLOCK_DATA_SIZE);
+    }
+    return NULL;
+}
+
+bool compact_channel_independent(const uint16_t *links, unsigned count, unsigned index)
+{
+    unsigned selected_bit = 1u << index;
+    unsigned bank_mask = (1u << count) - 1;
+    if (links[index] != selected_bit)
+        return false;
+    for (unsigned peer = 0; peer < count; peer++) {
+        if ((links[peer] & ~bank_mask) || (peer != index && (links[peer] & selected_bit)))
+            return false;
+    }
+    return true;
+}
+
+bool compact_link_bank_valid(const uint16_t *links, unsigned count)
+{
+    unsigned covered = 0;
+    unsigned bank_mask = (1u << count) - 1;
+    for (unsigned index = 0; index < count; index++) {
+        unsigned bit = 1u << index;
+        unsigned group = links[index];
+        if (covered & bit) {
+            if (group != 0)
+                return false;
+        } else {
+            if (!(group & bit) || (group & (covered | ~bank_mask)))
+                return false;
+            covered |= group;
+        }
+    }
+    return covered == bank_mask;
 }
 
 const char *query_block(struct session *session, uint8_t block)
@@ -708,17 +763,25 @@ int dump_configuration(struct session *session, uint8_t handshake_frames[][MAX_F
 }
 
 static const char *query_configuration_record(struct session *session, unsigned address,
-                                               uint8_t *record, unsigned size, bool v0104)
+                                               uint8_t *record, unsigned size, bool v0104,
+                                               const struct compact_dsp_profile *compact)
 {
-    unsigned config_size = v0104 ? V0104_CONFIG_SIZE : FIR_CONFIG_SIZE;
+    unsigned config_size = compact ? (compact->block_count - 1) * BLOCK_DATA_SIZE + compact->final_block_size
+                                   : v0104 ? V0104_CONFIG_SIZE : FIR_CONFIG_SIZE;
     if (address > config_size || size > config_size - address)
         return "configuration field is outside the readback data";
     const uint8_t *data = session->response + HEADER_SIZE + 2;
     while (size > 0) {
         unsigned block = address / BLOCK_DATA_SIZE;
-        unsigned data_size = configuration_block_size(block, v0104);
-        const char *error = v0104 ? query_v0104_block(session, (uint8_t)block)
-                                  : query_block(session, (uint8_t)block);
+        unsigned data_size;
+        const char *error;
+        if (compact) {
+            data_size = compact_configuration_block_size(block, compact);
+            error = query_compact_block(session, (uint8_t)block, compact);
+        } else {
+            data_size = configuration_block_size(block, v0104);
+            error = v0104 ? query_v0104_block(session, (uint8_t)block) : query_block(session, (uint8_t)block);
+        }
         if (error != NULL)
             return error;
         unsigned offset = address % BLOCK_DATA_SIZE;
@@ -735,17 +798,23 @@ static const char *query_configuration_record(struct session *session, unsigned 
 
 const char *query_record(struct session *session, unsigned address, uint8_t *record, unsigned size)
 {
-    return query_configuration_record(session, address, record, size, false);
+    return query_configuration_record(session, address, record, size, false, NULL);
 }
 
 const char *query_v0104_record(struct session *session, unsigned address, uint8_t *record, unsigned size)
 {
-    return query_configuration_record(session, address, record, size, true);
+    return query_configuration_record(session, address, record, size, true, NULL);
 }
 
-bool write_ack(struct session *session, enum mode mode, unsigned channel, const uint8_t *body)
+const char *query_compact_record(struct session *session, const struct compact_dsp_profile *compact,
+                                 unsigned address, uint8_t *record, unsigned size)
 {
-    const char *error = exchange(session, body, settings[mode].size, WRITE_ACK);
+    return query_configuration_record(session, address, record, size, true, compact);
+}
+
+bool write_ack_sized(struct session *session, enum mode mode, unsigned channel, const uint8_t *body, unsigned size)
+{
+    const char *error = exchange(session, body, size, WRITE_ACK);
     if (error == NULL && session->response[4] != 1)
         error = "unexpected ACK length";
     if (error == NULL)
@@ -754,4 +823,9 @@ bool write_ack(struct session *session, enum mode mode, unsigned channel, const 
                     "The setting may have changed.\n",
             channels[channel], settings[mode].name, error);
     return false;
+}
+
+bool write_ack(struct session *session, enum mode mode, unsigned channel, const uint8_t *body)
+{
+    return write_ack_sized(session, mode, channel, body, settings[mode].size);
 }

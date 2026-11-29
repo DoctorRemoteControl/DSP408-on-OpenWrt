@@ -17,6 +17,7 @@ optional local console name is `dsp408.lan`. [Installation](installation.md)
 - [HTTP API](#http-api-v1)
 - [Wi-Fi uplink](#wi-fi-uplink)
 - [Direct CLI commands](#run-on-the-archer-c50)
+- [Compact test tone](#compact-test-tone)
 - [Build and test](#build-and-test)
 - [Protocol and hardware verification](protocol.md)
 
@@ -272,8 +273,19 @@ each physical channel. The output records include `output_dynamics`
 for the panel LIMIT indication. [V0104 meter fields](classic-v0104-meters.md)
 
 The `--meterd` command with `--meters-only` serves the same data through
-`live-meters` for these firmware versions. The persistent configuration
-broker uses the FIR408 V0113P profile.
+`live-meters` for these firmware versions. A directly addressed CGI can
+share that service and read compact channel status, routing, crossovers, parametric EQ and
+dynamics in a separate DSP session.
+Use the same lock and socket paths for both processes.
+
+```sh
+dsp408-info --meterd 192.0.2.20 9761 /tmp/dsp.lock /tmp/dsp-meter.sock --meters-only
+dsp408-info --cgi 192.0.2.20 9761 '' /tmp/dsp.lock /tmp/dsp-meter.sock
+```
+
+The second command is the read-only web server CGI invocation. The
+standalone **Live Meters** preview uses its directly addressed read-only CGI
+and works independently of the persistent FIR408 V0113P configuration broker.
 
 ## HTTP API v1
 
@@ -284,6 +296,44 @@ under `/cgi-bin/dsp/v1/`. Download the complete OpenAPI specification at
 value ranges, and responses. `uhttpd` serves the API through `dsp408-info`.
 Calls using `op` still work at `/cgi-bin/dsp` and `/cgi-bin/dsp/v1`.
 [OpenAPI specification](../web/openapi.json)
+
+### Compact test tone
+
+DSP204 and DSP206 V0104 and V0104P expose the test-tone source and stored sine
+frequency on direct LAN. In the console, open **Diagnostics → Test tone**
+and choose **Read test tone**. In the authenticated HTTPS console, use
+**Apply source** to select analog input, pink noise, white noise or sine.
+**Start sine** uses the selected frequency. Choose **Analog input** and
+**Apply source** to return to the analog signal.
+
+| HTTP operation | Request | Successful response |
+| --- | --- | --- |
+| GET `test-tone` | No fields | Firmware, source, raw source, raw sine selector and frequency in Hz |
+| POST `test-tone-source` | `value=analog\|pink\|white\|sine` | `ok: true` and the confirmed settings in `readback` |
+| POST `test-tone-sine` | `value=0..30` | `ok: true` and the confirmed settings in `readback` |
+
+For a standalone CLI session, use the DSP's IPv4 address and optional TCP
+port. These examples use a documentation address.
+
+```sh
+dsp408-info --test-tone-json 192.0.2.20
+dsp408-info --set-test-tone-source-json pink 192.0.2.20
+dsp408-info --set-test-tone-sine-json 17 192.0.2.20
+dsp408-info --set-test-tone-source-json analog 192.0.2.20
+```
+
+Drop `-json` for text output. Selector 17 selects 1 kHz. The 31 available
+selectors run from 20 Hz through 20 kHz. Reads return the full stored
+16-bit words and use `null` for an unknown source or frequency. A
+source-only write preserves the current valid sine selector. If that
+selector is invalid, choosing analog sets it to zero. Choosing a sine
+frequency sets both the source and the exact selector. If a write fails
+verification, read the test-tone settings again before editing.
+
+The HTTP routes share the direct settings lock and pause a configured
+meters-only service during the transaction. Use the direct CLI while the
+meter service is stopped or while holding the same locks. The operation
+changes the DSP's runtime source.
 
 ### USB HTTP mode
 
@@ -370,8 +420,8 @@ curl -fsS -H 'X-HTTP-Method-Override: GET' "$dsp_api/live-meters"
 | Operation | Query fields | Response |
 | --- | --- | --- |
 | `capabilities` | | Firmware, writable channels, and preset and FIR import capabilities |
-| `status` | | Active preset name, settings and live levels for all twelve channels. The persistent service shares level samples with `live-meters`. |
-| `channel-status` | | Active preset name and settings for all twelve channels. The persistent service uses its snapshot and returns 503 until synchronized. |
+| `status` | | Active preset name, settings and levels for all physical channels. The persistent FIR408 service shares level samples with `live-meters`. |
+| `channel-status` | | Active preset name and settings for all physical channels. The persistent FIR408 service uses its snapshot and returns 503 until synchronized. |
 | `cached-status` | | Readiness, timestamp and latest verified channel settings. Available with the persistent service. |
 | `refresh-status` | | Queue a full refresh of the active configuration. Poll `cached-status` for completion. |
 | `meters`, `live-meters` | | Signal levels, clip status, and limiter status. `live-meters` uses the metering service in the persistent installation. |
@@ -380,15 +430,16 @@ curl -fsS -H 'X-HTTP-Method-Override: GET' "$dsp_api/live-meters"
 | `fir-backup` | `channel=InA`, `InB` or `Out8` | Stored filename and first 512 reported FIR coefficients in one session |
 | `fir-file-name` | `channel` | Stored FIR filename |
 | `fir-window` | `channel=InA`, `value=0` through `39` | One FIR coefficient window |
-| `channels`, `names`, `matrix`, `clip`, `gates`, `input-compressors`, `limiters`, `crossovers`, `fir`, `presets` | | JSON with the device output in `text` |
+| `channels`, `names`, `matrix`, `clip`, `gates`, `input-compressors`, `output-compressors`, `limiters`, `crossovers`, `fir`, `presets` | | JSON with the device output in `text` |
 | `peq`, `fir-mode` | `channel` | JSON with the selected channel's output in `text` |
 | `preset-name` | `value=active` or `U01` through `U19` | JSON with the preset name in `text` |
-| `peq-json` | `channel` | `bands` with band number, frequency in Hz, Q, gain in dB, type, and a Boolean bypass value |
-| `matrix-json` | | `outputs` with all 32 crosspoints, each with `enabled` and its saved `gain_db` |
+| `peq-json` | `channel` | `bands` with frequency in Hz, Q, gain in dB, type and individual bypass, plus `global_bypass` on compact DSP LAN |
+| `matrix-json` | | `outputs` with the physical crosspoints, each with `enabled` and its saved `gain_db` |
 | `gates-json` | | `inputs` with threshold in dB and attack, release, and hold times in milliseconds |
 | `input-compressors-json` | | `inputs` with threshold and knee in dB, attack and release in milliseconds, frequency in Hz, and ratio and type indices |
+| `output-compressors-json` | | `outputs` with threshold and knee in dB, attack and release in milliseconds, and ratio index on DSP204 and DSP206 direct LAN |
 | `limiters-json` | | `outputs` with threshold and knee in dB, attack and release in milliseconds, and ratio index |
-| `crossovers-json` | | `outputs` with `hp` and `lp` frequency and mode per output, plus `inputs` on DSP408 V0104 |
+| `crossovers-json` | | `outputs` with `hp` and `lp` frequency and mode per output, plus `inputs` on DSP204/DSP206 V0104 and V0104P and DSP408 V0104 |
 | `fir-mode-json` | `channel=Out1` through `Out8` | Channel and active FIR/IIR mode |
 | `active-preset-slot` | | Active preset slot `F00` or `U01` through `U19` |
 | `presets-json` | | `active_name` and `slots` with the 19 user slots and their names |
@@ -402,9 +453,9 @@ The channel, crossover, routing, and preset views use the structured responses.
 Each structured dynamics response includes `firmware` and lists entries
 in channel order. Each entry includes `channel`. Saved gate release and
 hold times can be below the write minimum of 10 ms.
-Compressor and limiter reads return the complete 16-bit Ratio and Knee
-values. The console shows a read-only record if either value is outside
-its editing range.
+Compressor and limiter reads return the saved 16-bit ratio and knee values.
+Compact limiter reads report the fixed ratio index 15. The FIR408 console
+shows a read-only record if either value is outside its editing range.
 
 Cached channel, routing, EQ, crossover, dynamics, and FIR mode responses include a
 `settings_version` string. The console sends that value with the edit.
@@ -460,7 +511,17 @@ corresponding `--set-*` command as `value`, `arg1`, `arg2`, and so on,
 in the same order. URL-encode special characters. For example, send
 `InA%2BInD` for the route `InA+InD`. The fields of
 `capabilities.write_channels` match the `--set-*` command names and list
-the supported channels.
+the supported channels on the persistent FIR408 service.
+
+On DSP204 and DSP206 V0104 and V0104P, a write-enabled, directly
+addressed LAN CGI supports `gain`, `mute`, `delay`, `crossover`, `peq`,
+`gate`, `output-compressor` and `limiter` for independent physical channels.
+The same service supports `route` and
+`matrix-gain` on physical crosspoints, including linked outputs. It can
+share a `--meters-only` service. Direct status responses omit
+`settings_version`. For confirmed gain, mute or delay values, send
+`readback=1`. Operations that require an independent channel return HTTP
+409 for linked channels or invalid link banks.
 
 For `crossover`, send the selected pass (`hp` or `lp`) in `value`,
 frequency in Hz in `arg1`, and mode in `arg2`. Set `readback=1` to receive
@@ -550,9 +611,11 @@ The dB values use the editor's display scale.
 milliseconds, and polarity (`normal` for 0° or `inverted` for 180°) for
 all four inputs (`InA` through `InD`) and eight outputs (`Out1` through
 `Out8`) on DSP408 V0104 and FIR408 V0113P. It reports mute as `on` or
-`off` for all twelve channels. The FIR408 bench capture changed one
-mute bit at a time and verified restoration in two full configuration
-dumps per channel.[^channel-bench]
+`off` for all twelve channels. On DSP204 and DSP206 V0104 and V0104P,
+LAN reads report `InA`, `InB` and the four or six physical outputs,
+respectively. The FIR408 bench capture changed one mute bit at a time
+and verified restoration in two full configuration dumps per
+channel.[^channel-bench]
 
 `--clip <IPv4> [Port]` reports the current CLIP states of `InA` and
 `InB` on FIR408 V0113P and V0115P. On the three V0104 and V0104P models it reports
@@ -566,13 +629,13 @@ InA CLIP on
 InB CLIP off
 ```
 
-`--status <IPv4> [Port]` reads channel settings and meters from DSP408
-V0104 or FIR408 V0113P in one TCP session. `--channel-status <IPv4> [Port]`
-reads only the settings. The HTTP
-`status` and `channel-status` operations return the same JSON. `firmware`
-contains the device ID, and `preset_name` contains the active preset name.
-The `channels` array contains `InA` through `InD` followed by `Out1`
-through `Out8`.
+`--status <IPv4> [Port]` reads channel settings and meters in one TCP
+session. `--channel-status <IPv4> [Port]` reads only the settings.
+The HTTP `status` and `channel-status` operations return the same JSON.
+`firmware` contains the device ID and `preset_name` contains the active
+preset name. `channels` lists the physical inputs followed by the physical
+outputs. This covers DSP408 V0104, FIR408 V0113P and DSP204/DSP206 V0104
+and V0104P. Compact channel status uses a direct LAN session.
 
 | Channel field | Value |
 | --- | --- |
@@ -628,11 +691,13 @@ the 19-slot `0x22` reply, the target name, the active slot, and the active
 name. To check all saved parameters, recall the preset and compare the
 configuration dumps.
 
-`--matrix <IPv4> [Port]` shows one line per output on DSP408 V0104 and
-FIR408 V0113P. Each line lists the active routes from `InA` through
-`InD` and the four saved crosspoint gains, including gains for inactive
-routes. `--matrix-json` and the HTTP `matrix-json` operation return the
-same settings as structured data.
+`--matrix <IPv4> [Port]` shows the route mask and stored gains for each
+physical output, including gains for inactive routes. DSP408 V0104 and
+FIR408 V0113P report four inputs and eight outputs. DSP204 and DSP206
+V0104 and V0104P report `InA`, `InB` and four or six outputs through a
+direct LAN session. `--matrix-json` and the HTTP `matrix-json` operation
+return the same settings as structured data. An unsupported stored route
+mask or gain makes the compact matrix read fail without a partial result.
 
 `--gates <IP> [Port]` reads threshold (dB), attack, release, and hold
 (ms) for `InA` through `InD`. `--input-compressors <IP> [Port]` reads
@@ -644,20 +709,29 @@ FIR408 V0113P.
 release (ms), and knee (dB) for `Out1` through `Out8` on FIR408 V0113P.
 `--meters` reports current limiter activity.
 
-`--gates-json`, `--input-compressors-json`, and `--limiters-json` accept
-the same address and port arguments and return the structured settings
-used by the HTTP API.
+On DSP204 and DSP206 V0104 and V0104P, direct LAN gate reads cover `InA`
+and `InB`. `--output-compressors <IPv4> [Port]` and `--limiters` read the
+four or six physical outputs. The limiter ratio is fixed at index `15`.
+
+The `-json` forms of these commands accept the same address and port
+arguments and return the structured settings used by the HTTP API.
 
 `--peq <Channel> <IPv4> [Port]` shows frequency in Hz, Q, gain in dB,
 filter type, and bypass status for all PEQ bands on the selected
-channel. Each input (`InA` through `InD`) has eight bands and each output
-(`Out1` through `Out8`) has nine, for 104 PEQ bands on FIR408 V0113P.
+channel. Each input has eight bands and each output has nine. FIR408
+V0113P exposes all twelve channels. DSP204 and DSP206 V0104 and V0104P
+expose `InA`, `InB` and the four or six physical outputs over direct LAN.
+Their `--peq-json` and `peq-json` responses also report the channel-wide
+`global_bypass` flag, separately from each band’s `bypass` flag.
 
 `--crossovers <IPv4> [Port]` shows the high-pass and low-pass frequency
-and mode for each channel with IIR crossover settings. DSP408 V0104
-reports all four inputs and eight outputs. FIR408 V0113P reports its
-eight outputs. `--crossovers-json` and the HTTP endpoints provide the
-same readback, including with the optional local USB transport.
+and mode for each channel with IIR crossover settings. DSP204 and DSP206
+V0104 and V0104P report two inputs and, respectively, four or six outputs.
+DSP408 V0104 reports four inputs and eight outputs. FIR408 V0113P reports
+eight outputs. `--crossovers-json` and the direct HTTP endpoints provide
+the same readback, including with the optional local USB transport.
+The [standalone Live Meters preview](#standalone-metering) offers a
+separate **Read crossovers** button for DSP204 and DSP206.
 
 `--fir <IPv4> [Port]` reads the saved FIR settings for `Out1` through
 `Out8` on FIR408 V0113P. For `bypass`, it shows only the filter type.
@@ -776,6 +850,15 @@ FIR408 v1.12 editor. For example, `11.903` and `1.1903e1` both select raw
 to `normal` (0°) or `inverted` (180°). Both commands apply to all twelve
 channels on FIR408 V0113P.
 
+DSP204 and DSP206 V0104 and V0104P accept `--set-gain`, `--set-mute` and
+`--set-delay` on independent physical channels over direct LAN. The CLI
+checks the target link bank and previous value before sending the write.
+After the ACK it verifies the target value and the bank’s link words.
+Mute confirmation also checks all other bits in the stored mute word.
+A delay request of `1.01` ms selects 96 ticks and confirms as `1.000` ms.
+The `--set-gain-json`, `--set-mute-json` and `--set-delay-json` commands
+return the confirmed channel value as JSON.
+
 `--set-name <Channel> <Name> <IPv4> [Port]` accepts up to eight printable
 ASCII characters. An empty argument clears the channel name.
 
@@ -788,6 +871,18 @@ the output.
 gain for one output and input pair. Values range from −60 to 0 dB with a
 decimal point and follow the same 0.5 dB steps up to −20 dB and 0.1 dB
 steps above that. Crosspoint gain is independent of the routing mask.
+
+DSP204 and DSP206 V0104 and V0104P accept `--set-route` and
+`--set-matrix-gain` over direct LAN. Specify the physical output and
+use `InA`, `InB`, `InA+InB` or `off` for routing. For a crosspoint gain,
+specify one of the two physical inputs. The v1.05 typed conversion
+truncates toward zero to 0.1 dB, then uses 0.5 dB steps below −20 dB.
+For example, `-6.29` dB selects `-6.2` dB and `-20.9` dB selects `-20.5` dB.
+The DSP applies each change to the addressed row, including on linked
+outputs. The CLI and the write-enabled HTTP operations confirm the full
+row and unchanged output link words after the ACK. A stored mask with bits
+outside `InA` and `InB`, or a stored gain outside the editor range, returns
+HTTP 409 before a write.
 
 `--set-gate <InA..InD> <Threshold_dB> <Attack_ms> <Release_ms> <Hold_ms> <IP> [Port]`
 sets all four gate fields. The threshold ranges from −90 to 0 dB, uses a
@@ -816,6 +911,16 @@ nearest 0.5 dB. The other fields require integers. The ratio index ranges
 from 0 to 15, attack from 1 to 999 ms, release from 10 to 3000 ms, and
 knee from 0 to 12 dB.
 
+On DSP204 and DSP206 V0104 and V0104P, `--set-gate` accepts `InA` or `InB`.
+`--set-output-compressor` accepts the same operands as `--set-limiter` with
+the ratio selectable from `0` through `15`. The compact `--set-limiter`
+requires ratio index `15`, which the firmware fixes internally. The
+selected channel must be independent. The CLI and directly addressed
+HTTP API confirm the complete edited record and the link bank after the
+ACK. For output edits they also confirm the other dynamics record on the
+selected output. A linked target, an invalid link bank or unsupported
+values in the stored target record return HTTP 409 before the write.
+
 The ratio indices for input compressors and output limiters follow
 `enums.compressor_ratios` in the FIR408 field library.[^fir408-field-library]
 
@@ -839,8 +944,22 @@ against the exact selector read back from the DSP. Gain uses 0.1 dB steps.[^fir4
 clears the bit and activates the band. The success message shows the
 quantized values reported by the DSP.
 
-`--set-crossover <OutN> <hp|lp> <Frequency_Hz> <Mode> <IPv4> [Port]`
-sets the frequency and mode of one filter on `Out1` through `Out8`.
+DSP204 and DSP206 V0104 and V0104P accept `--set-peq` and the write-enabled
+`POST /v1/peq` on independent physical channels over direct LAN. The write
+uses one-based band numbers in the CLI and API. The compact editor conversion
+truncates signed gain tenths toward zero, so `3.19` dB selects `3.1` dB.
+Before transmission the client reads the whole selected channel and its link bank. Confirmation
+after the ACK verifies the changed band, all its companion records, the
+individual and global masks, and the bank link words. The `bypass` argument
+edits the selected band. The channel-wide bypass is available as a read.
+
+`--set-crossover <Channel> <hp|lp> <Frequency_Hz> <Mode> <IPv4> [Port]`
+sets the frequency and mode of one filter. FIR408 V0113P supports
+`Out1` through `Out8`. DSP204 and DSP206 V0104 and V0104P support `InA`,
+`InB` and the physical outputs over a directly addressed LAN session.
+The compact writer verifies that the target is independent, checks the
+ACK and compares both filters and the channel link masks after writing.
+`--set-crossover-json` returns both confirmed filters.
 Frequency input ranges from 19.686266 to 20160 Hz and uses a decimal point.
 The program uses the same frequency selectors as PEQ and displays the
 frequency read back in Hz. `bypass` bypasses
@@ -886,9 +1005,10 @@ reboot. An optional port number follows the IPv4 address.
 ## Capture and compare a configuration offline
 
 `--dump <IPv4> [Port]` and the HTTP `dump` operation export the handshake
-and configuration frames as DSP Raider JSON. DSP204 V0104 returns 15 blocks
-with 24 data bytes in the final block. DSP206 V0104 returns 19 blocks with
-28 final data bytes. DSP408 V0104 returns 29 blocks with 48 final data bytes.
+and configuration frames as DSP Raider JSON. DSP204 V0104 and V0104P return
+15 blocks with 24 data bytes in the final block. DSP206 V0104 and V0104P
+return 19 blocks with 28 final data bytes. The compact V0104P dump uses LAN.
+DSP408 V0104 returns 29 blocks with 48 final data bytes.
 FIR408 V0113P returns 32 blocks with six final data bytes. On a connection or protocol
 error, the CLI leaves stdout empty and reports the error on stderr.
 
@@ -926,7 +1046,8 @@ input fields against the documented limits.
 - `dsp408-filters.c` handles PEQ, crossovers, and FIR filters.
 - `dsp408-fir-import.c` validates the text file, uploads external FIR
   coefficients, and compares the readback data.
-- `dsp408-dynamics.c` handles gates, limiters, and input compressors.
+- `dsp408-dynamics.c` handles gates, limiters, and input and output compressors.
+- `dsp408-test-tone.c` reads and verifies the compact DSP global test-tone settings.
 - `dsp408-web.c` dispatches HTTP and `dspctl` requests through the shared
   DSP service.
 - `dsp408-meterd.c` starts the local daemon and implements meter reads.

@@ -37,6 +37,8 @@ const struct setting settings[SET_FIR_MODE + 1] = {
     [SET_GATE] = { "--set-gate", "Gate", WRITE_GATE, 2 + GATE_RECORD_SIZE, INPUT_CHANNELS_MASK },
     [SET_INPUT_COMPRESSOR] = { "--set-input-compressor", "Compressor", WRITE_INPUT_COMPRESSOR,
                                2 + INPUT_COMPRESSOR_RECORD_SIZE, INPUT_CHANNELS_MASK },
+    [SET_OUTPUT_COMPRESSOR] = { "--set-output-compressor", "Output Compressor", WRITE_OUTPUT_COMPRESSOR,
+                               2 + OUTPUT_COMPRESSOR_RECORD_SIZE, OUTPUT_CHANNELS_MASK },
     [SET_NAME] = { "--set-name", "Name", WRITE_NAME, 2 + CHANNEL_NAME_SIZE, ALL_CHANNELS_MASK },
     [SET_FIR_GENERATOR] = { "--set-fir-generator", "FIR-Generator", WRITE_FIR_GENERATOR,
                             2 + FIR_RECORD_SIZE, FIR_GENERATOR_CHANNELS_MASK },
@@ -64,6 +66,8 @@ static int print_capabilities(void)
 {
     printf("{\"firmware\":\"%s\",\"write_channels\":{", supported_firmware);
     for (enum mode mode = SET_GAIN; mode <= SET_FIR_MODE; mode++) {
+        if (mode == SET_OUTPUT_COMPRESSOR)
+            continue;
         printf("%s\"%s\":[", mode == SET_GAIN ? "" : ",", settings[mode].option);
         const char *separator = "";
         for (unsigned channel = 0; channel < CHANNEL_COUNT; channel++) {
@@ -91,9 +95,9 @@ static int print_capabilities(void)
 }
 
 static int run(struct session *session, const struct dsp_loan *loan, enum mode mode, bool json,
-               unsigned channel, unsigned input, unsigned target,
+               unsigned channel, unsigned input, unsigned target, unsigned compact_matrix_gain,
                const struct dynamics *limiter, const struct gate *gate, const struct input_compressor *compressor,
-               const struct peq_band *peq, const struct crossover *crossover,
+               const struct peq_edit *peq, const struct crossover *crossover,
                const uint8_t channel_name[CHANNEL_NAME_SIZE], const uint8_t fir_record[FIR_RECORD_SIZE],
                const struct preset_store *preset)
 {
@@ -108,9 +112,26 @@ static int run(struct session *session, const struct dsp_loan *loan, enum mode m
     }
     const struct compact_dsp_profile *compact = compact_dsp_profile_for(name);
     bool meter_read = mode == METERS || mode == METERS_JSON || mode == CLIP;
-    bool compact_read = compact && (meter_read || (mode == DUMP && !compact->meter_only));
+    bool compact_read = compact && (meter_read || mode == CROSSOVERS || mode == DUMP);
+    bool compact_crossover_write = compact && mode == SET_CROSSOVER;
+    bool compact_lan = compact != NULL;
+    bool scalar_write = mode == SET_GAIN || mode == SET_MUTE || mode == SET_DELAY;
     bool v0104p_meter_read = meter_read && strcmp(name, dsp408_v0104p_firmware) == 0;
     bool v0115p_meter_read = meter_read && strcasecmp(name, fir408_v0115p_firmware) == 0;
+#ifdef DSP408_ENABLE_USB
+    compact_lan = compact_lan && !session->usb;
+    if (session->usb && compact && mode == DUMP && !compact->supports_usb_dump)
+        compact_read = false;
+#endif
+    if (mode == TEST_TONE || mode == SET_TEST_TONE_SOURCE || mode == SET_TEST_TONE_SINE) {
+        if (!compact_lan || loan || session->cached_config) {
+            fputs("Test-tone operations require DSP204 or DSP206 V0104 or V0104P on direct LAN.\n", stderr);
+            return COMPACT_TONE_UNSUPPORTED;
+        }
+        if (reset_deadline(session) != 0)
+            return 1;
+        return run_compact_test_tone(session, compact, mode, target, json);
+    }
 #ifdef DSP408_ENABLE_USB
     const char *mini = session->usb && meter_read ? mini_meter_firmware_for(name) : NULL;
     if (mini) {
@@ -126,16 +147,27 @@ static int run(struct session *session, const struct dsp_loan *loan, enum mode m
         return 1;
     }
 #endif
+    if (!compact_lan && (mode == OUTPUT_COMPRESSORS || mode == SET_OUTPUT_COMPRESSOR)) {
+        fprintf(stderr, "Firmware %s: output compressor operations require DSP204 or DSP206 V0104 or V0104P on LAN.\n", name);
+        return 1;
+    }
     if (mode >= CHANNELS) {
         int identity_match = mode == DUMP ? strcmp(name, supported_firmware) : strcasecmp(name, supported_firmware);
         bool v0104 = (mode == DUMP ? strcmp(name, dsp408_v0104_firmware)
                                    : strcasecmp(name, dsp408_v0104_firmware)) == 0;
         bool channel_read = mode == CHANNELS || mode == STATUS || mode == CHANNEL_STATUS;
+        bool peq_operation = mode == PEQ || mode == SET_PEQ;
+        bool matrix_operation = mode == MATRIX || mode == SET_ROUTE || mode == SET_MATRIX_GAIN;
+        bool dynamics_write = mode == SET_GATE || mode == SET_LIMITER || mode == SET_OUTPUT_COMPRESSOR;
+        bool dynamics_read = mode == GATES || mode == LIMITERS || mode == OUTPUT_COMPRESSORS;
+        bool supports_compact_lan = compact_lan && (channel_read || scalar_write || peq_operation || matrix_operation ||
+                                                   dynamics_read || dynamics_write);
         bool preset_read = mode == PRESETS || mode == PRESET_NAME || mode == ACTIVE_PRESET_SLOT;
         bool supports_v0104 = channel_read || preset_read || mode == DUMP || mode == METERS_JSON ||
                               mode == MATRIX || mode == CROSSOVERS || mode == CLIP;
         if (identity_match != 0 && !(v0104 && supports_v0104) &&
-            !compact_read && !v0104p_meter_read && !v0115p_meter_read) {
+            !compact_read && !compact_crossover_write && !supports_compact_lan &&
+            !v0104p_meter_read && !v0115p_meter_read) {
             const char *operation = "Channel state reads and writes";
             if (mode == DUMP)
                 operation = "Configuration dumps";
@@ -151,6 +183,8 @@ static int run(struct session *session, const struct dsp_loan *loan, enum mode m
                 operation = "Matrix reads";
             else if (mode == CROSSOVERS)
                 operation = "Crossover reads";
+            else if (peq_operation)
+                operation = "Parametric EQ operations";
             else if (mode == FIR_WINDOW || mode == FIR_WINDOWS || mode == FIR_BACKUP)
                 operation = "FIR window queries";
             fprintf(stderr, "Firmware %s: %s require %s", name, operation, supported_firmware);
@@ -185,8 +219,8 @@ static int run(struct session *session, const struct dsp_loan *loan, enum mode m
             return read_status(session, name, mode == STATUS);
         if (mode == MATRIX)
             return read_matrix(session, name, json);
-        if (mode == LIMITERS)
-            return read_limiters(session, name, json);
+        if (mode == LIMITERS || mode == OUTPUT_COMPRESSORS)
+            return read_output_dynamics(session, name, mode == OUTPUT_COMPRESSORS, json);
         if (mode == GATES)
             return read_gates(session, name, json);
         if (mode == INPUT_COMPRESSORS)
@@ -217,20 +251,39 @@ static int run(struct session *session, const struct dsp_loan *loan, enum mode m
             return store_preset(session, target, preset);
         if (mode == NAMES)
             return read_names(session, name);
+        if (compact_lan && dynamics_write)
+            return write_compact_dynamics(session, compact, mode, channel, gate, limiter);
         if (mode == SET_LIMITER)
             return write_limiter(session, channel, limiter);
         if (mode == SET_GATE)
             return write_gate(session, channel, gate);
         if (mode == SET_INPUT_COMPRESSOR)
             return write_input_compressor(session, channel, compressor);
-        if (mode == SET_PEQ)
-            return write_peq(session, channel, input, peq);
-        if (mode == SET_CROSSOVER)
+        if (mode == SET_PEQ) {
+            if (!compact_lan)
+                return write_peq(session, channel, input, &peq->band);
+            struct peq_band band = peq->band;
+            band.gain = peq->compact_gain;
+            return write_compact_peq(session, compact, channel, input, &band);
+        }
+        if (mode == SET_CROSSOVER) {
+            if (compact_crossover_write)
+                return write_compact_crossover(session, compact, channel, input, crossover, json);
+            if (!setting_supports_channel(mode, channel)) {
+                fputs("Crossover writes on this firmware require an output channel.\n", stderr);
+                return 2;
+            }
             return write_crossover(session, channel, input, crossover, json);
+        }
         if (mode == SET_NAME)
             return write_name(session, channel, channel_name, json);
         if (mode == SET_FIR_GENERATOR)
             return write_fir_generator(session, channel, fir_record);
+        if (compact_lan && scalar_write)
+            return write_compact_scalar(session, compact, mode, channel, target, json);
+        if (compact_lan && (mode == SET_ROUTE || mode == SET_MATRIX_GAIN))
+            return write_compact_matrix(session, compact, mode, channel, input,
+                                        mode == SET_ROUTE ? target : compact_matrix_gain);
         return write_setting(session, mode, channel, input, target, json);
     }
     if (mode == METERS)
@@ -299,7 +352,8 @@ bool parse_integer(const char *text, const char *parameter,
 }
 
 static bool parse_setting(enum mode mode, const char *name, const char *input_name,
-                          const char *text, unsigned *channel, unsigned *input, unsigned *target)
+                          const char *text, unsigned *channel, unsigned *input, unsigned *target,
+                          unsigned *compact_matrix_gain)
 {
     *channel = find_channel(name, strlen(name));
     if (mode == SET_ROUTE || mode == SET_MATRIX_GAIN) {
@@ -355,6 +409,13 @@ static bool parse_setting(enum mode mode, const char *name, const char *input_na
     }
     double scaled = value <= -20.0 ? (value + 60.0) * 2.0 : (value + 28.0) * 10.0;
     *target = (unsigned)(scaled + 0.5);
+    if (mode == SET_MATRIX_GAIN) {
+        // v1.05 truncates signed tenths, then truncates into half-dB steps below -20 dB.
+        double scaled_tenths = value * 10.0;
+        int tenths = (int)scaled_tenths;
+        int position = tenths < -200 ? -200 + (tenths + 200) / 5 : tenths;
+        *compact_matrix_gain = (unsigned)(position + MATRIX_GAIN_RAW_MAX);
+    }
     return true;
 }
 
@@ -398,10 +459,14 @@ int run_dsp_command(int argc, char **argv, const struct dsp_loan *loan, struct d
         { "--limiters-json", "--limiters" },
         { "--gates-json", "--gates" },
         { "--input-compressors-json", "--input-compressors" },
+        { "--output-compressors-json", "--output-compressors" },
         { "--peq-json", "--peq" },
         { "--crossovers-json", "--crossovers" },
         { "--fir-mode-json", "--fir-mode" },
         { "--presets-json", "--presets" },
+        { "--test-tone-json", "--test-tone" },
+        { "--set-test-tone-source-json", "--set-test-tone-source" },
+        { "--set-test-tone-sine-json", "--set-test-tone-sine" },
         { "--preset-name-json", "--preset-name" },
     };
     bool json = false;
@@ -491,6 +556,18 @@ int run_dsp_command(int argc, char **argv, const struct dsp_loan *loan, struct d
     } else if (strcmp(option, "--input-compressors") == 0) {
         mode = INPUT_COMPRESSORS;
         address_arg = 2;
+    } else if (strcmp(option, "--output-compressors") == 0) {
+        mode = OUTPUT_COMPRESSORS;
+        address_arg = 2;
+    } else if (strcmp(option, "--test-tone") == 0) {
+        mode = TEST_TONE;
+        address_arg = 2;
+    } else if (strcmp(option, "--set-test-tone-source") == 0) {
+        mode = SET_TEST_TONE_SOURCE;
+        address_arg = 3;
+    } else if (strcmp(option, "--set-test-tone-sine") == 0) {
+        mode = SET_TEST_TONE_SINE;
+        address_arg = 3;
     } else if (strcmp(option, "--peq") == 0) {
         mode = PEQ;
         address_arg = 3;
@@ -546,7 +623,7 @@ int run_dsp_command(int argc, char **argv, const struct dsp_loan *loan, struct d
             if (json || strcmp(option, settings[setting].option) == 0) {
                 mode = setting;
                 address_arg = mode == SET_MATRIX_GAIN ? 5 : 4;
-                if (mode == SET_LIMITER || mode == SET_FIR_GENERATOR)
+                if (mode == SET_LIMITER || mode == SET_OUTPUT_COMPRESSOR || mode == SET_FIR_GENERATOR)
                     address_arg = 8;
                 else if (mode == SET_PEQ)
                     address_arg = 9;
@@ -566,6 +643,7 @@ int run_dsp_command(int argc, char **argv, const struct dsp_loan *loan, struct d
         fprintf(output, "Usage: %s [--meters | --meters-json | --clip | --channels | --status | --channel-status | "
                         "--matrix | --matrix-json | "
                         "--limiters | --limiters-json | --gates | --gates-json | --input-compressors | --input-compressors-json | "
+                        "--output-compressors | --output-compressors-json | --test-tone | --test-tone-json | "
                         "--crossovers | --crossovers-json | --presets | --presets-json | --active-preset-slot | --names | --dump | --fir] "
                         "<IPv4-address> [Port]\n"
                         "        %s --capabilities\n"
@@ -586,9 +664,14 @@ int run_dsp_command(int argc, char **argv, const struct dsp_loan *loan, struct d
                         "<IPv4-address> [Port]\n"
                         "        %s --set-input-compressor <InA|InB|InC|InD> <Threshold_dB> <Ratio-index> <Attack_ms> "
                         "<Release_ms> <Knee_dB> <Frequency_Hz> <Type-index> <IPv4-address> [Port]\n"
+                        "        %s --set-output-compressor <Out1..Out6> <Threshold_dB> <Ratio-index> <Attack_ms> "
+                        "<Release_ms> <Knee_dB> <IPv4-address> [Port]\n"
+                        "        %s (--set-test-tone-source | --set-test-tone-source-json) "
+                        "<analog|pink|white|sine> <IPv4-address> [Port]\n"
+                        "        %s (--set-test-tone-sine | --set-test-tone-sine-json) <0..30> <IPv4-address> [Port]\n"
                         "        %s --set-peq <Channel> <Band> <Frequency_Hz> <Q> <Gain_dB> <Type> "
                         "<on|off> <IPv4-address> [Port]\n"
-                        "        %s --set-crossover <Out1..Out8> <hp|lp> <Frequency_Hz> <Mode> <IPv4-address> [Port]\n"
+                        "        %s --set-crossover <InA|InB|Out1..Out8> <hp|lp> <Frequency_Hz> <Mode> <IPv4-address> [Port]\n"
                         "        %s --set-name <Channel> <Name> <IPv4-address> [Port]\n"
                         "        %s --set-fir-generator <Out1|Out2|Out8> <bypass|lowpass|highpass|bandpass> "
                         "<Window> <HP_Hz> <LP_Hz> <Taps> <IPv4-address> [Port]\n"
@@ -601,7 +684,7 @@ int run_dsp_command(int argc, char **argv, const struct dsp_loan *loan, struct d
                         "Default port: 9761\n",
                 argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0],
                 argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0],
-                argv[0], argv[0], argv[0], argv[0], argv[0]);
+                argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0]);
 #ifdef DSP408_ENABLE_USB
         fprintf(output, "USB: %s [--dump | --meters | --meters-json | --clip | --channels | --status | "
                         "--channel-status | --matrix | --matrix-json | --crossovers | --crossovers-json] "
@@ -635,11 +718,11 @@ int run_dsp_command(int argc, char **argv, const struct dsp_loan *loan, struct d
 #endif
     }
 
-    unsigned channel = 0, input = 0, target = 0;
+    unsigned channel = 0, input = 0, target = 0, compact_matrix_gain = 0;
     struct dynamics limiter = { 0 };
     struct gate gate = { 0 };
     struct input_compressor compressor = { 0 };
-    struct peq_band peq = { 0 };
+    struct peq_edit peq = { 0 };
     struct crossover crossover = { 0 };
     struct preset_store preset = { 0 };
     struct fir_import fir_upload;
@@ -693,7 +776,15 @@ int run_dsp_command(int argc, char **argv, const struct dsp_loan *loan, struct d
         }
         if (!parse_fir_import(&fir_upload, argv[3], argv[4], 0))
             return 2;
-    } else if (mode == SET_LIMITER) {
+    } else if (mode == SET_TEST_TONE_SOURCE) {
+        if (!parse_test_tone_source(argv[2], &target)) {
+            fputs("Test-tone source must be analog, pink, white or sine.\n", stderr);
+            return 2;
+        }
+    } else if (mode == SET_TEST_TONE_SINE) {
+        if (!parse_integer(argv[2], "Test-tone sine selector", 0, TEST_TONE_SINE_SELECTOR_MAX, &target))
+            return 2;
+    } else if (mode == SET_LIMITER || mode == SET_OUTPUT_COMPRESSOR) {
         if (!parse_limiter(argv + 2, &channel, &limiter))
             return 2;
     } else if (mode == SET_GATE) {
@@ -725,7 +816,7 @@ int run_dsp_command(int argc, char **argv, const struct dsp_loan *loan, struct d
             }
         }
     } else if (mode >= SET_GAIN && !parse_setting(mode, argv[2], argv[3], argv[address_arg - 1],
-                                                  &channel, &input, &target)) {
+                                                  &channel, &input, &target, &compact_matrix_gain)) {
         return 2;
     }
 
@@ -767,7 +858,7 @@ int run_dsp_command(int argc, char **argv, const struct dsp_loan *loan, struct d
         session.fd = loan->fd;
     else if (!cached_config && connect_session(&session, &address) != 0)
         return 1;
-    int status = run(&session, loan, mode, json, channel, input, target, &limiter, &gate, &compressor,
+    int status = run(&session, loan, mode, json, channel, input, target, compact_matrix_gain, &limiter, &gate, &compressor,
                      &peq, &crossover, channel_name, fir_record, &preset);
     if (!loan && !cached_config)
         close(session.fd);

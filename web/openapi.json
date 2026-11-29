@@ -7,7 +7,7 @@
   },
   "servers": [
     {"url": "http://192.168.0.2:8080", "description": "OpenWrt LAN (read only)"},
-    {"url": "https://192.168.0.2:8443", "description": "OpenWrt LAN (sign in as dsp)"}
+    {"url": "https://192.0.2.1:8443", "description": "OpenWrt LAN (sign in as dsp)"}
   ],
   "security": [{}, {"BasicAuth": []}],
   "tags": [
@@ -24,7 +24,7 @@
         "operationId": "getWlanStatus",
         "tags": ["System"],
         "summary": "Read the OpenWrt Wi-Fi uplink status",
-        "servers": [{"url": "https://192.168.0.2:8443"}],
+        "servers": [{"url": "https://192.0.2.1:8443"}],
         "security": [{"BasicAuth": []}],
         "parameters": [{"$ref": "#/components/parameters/GetHeader"}],
         "responses": {
@@ -43,7 +43,7 @@
         "operationId": "scanWlan",
         "tags": ["System"],
         "summary": "Scan for available Wi-Fi networks",
-        "servers": [{"url": "https://192.168.0.2:8443"}],
+        "servers": [{"url": "https://192.0.2.1:8443"}],
         "security": [{"BasicAuth": []}],
         "parameters": [{"$ref": "#/components/parameters/GetHeader"}],
         "responses": {
@@ -63,7 +63,7 @@
         "tags": ["System"],
         "summary": "Connect OpenWrt as a Wi-Fi client",
         "description": "The router continues connecting in the background. Use wlan-status to check the result after Wi-Fi restarts.",
-        "servers": [{"url": "https://192.168.0.2:8443"}],
+        "servers": [{"url": "https://192.0.2.1:8443"}],
         "security": [{"BasicAuth": []}],
         "parameters": [{"$ref": "#/components/parameters/PostHeader"}, {"$ref": "#/components/parameters/Origin"}],
         "requestBody": {
@@ -160,8 +160,8 @@
       "get": {
         "operationId": "getStatus",
         "tags": ["System"],
-        "summary": "Read the active preset name and the status of all 12 channels",
-        "description": "The persistent FIR408 service uses the verified settings snapshot and shares the most recent level sample with live-meters for up to 250 ms.",
+        "summary": "Read the active preset name and status of the physical channels",
+        "description": "Direct requests on DSP204/DSP206 V0104 and V0104P read physical channel settings and levels over LAN. The persistent FIR408 service uses the verified settings snapshot and shares the most recent level sample with live-meters for up to 250 ms.",
         "parameters": [{"$ref": "#/components/parameters/GetHeader"}],
         "responses": {
           "200": {
@@ -180,8 +180,8 @@
       "get": {
         "operationId": "getChannelStatus",
         "tags": ["Channels"],
-        "summary": "Read the active preset name and settings of all 12 channels without querying levels",
-        "description": "The persistent FIR408 service returns the verified settings snapshot without querying the DSP. Returns 503 while synchronization is pending or the DSP is offline.",
+        "summary": "Read the active preset name and physical channel settings without querying levels",
+        "description": "Direct requests on DSP204/DSP206 V0104 and V0104P read physical channel settings over LAN. The persistent FIR408 service returns the verified settings snapshot without querying the DSP. Returns 503 while synchronization is pending or the DSP is offline.",
         "parameters": [{"$ref": "#/components/parameters/GetHeader"}],
         "responses": {
           "200": {
@@ -239,7 +239,7 @@
         "operationId": "getConfigurationDump",
         "tags": ["System"],
         "summary": "Export configuration frames for DSP Raider",
-        "description": "Reads 15 configuration blocks from DSP204 V0104, 19 from DSP206 V0104, 29 from DSP408 V0104, or 32 from FIR408 V0113P.",
+        "description": "Reads 15 configuration blocks from DSP204 V0104/V0104P, 19 from DSP206 V0104/V0104P, 29 from DSP408 V0104, or 32 from FIR408 V0113P.",
         "parameters": [{"$ref": "#/components/parameters/GetHeader"}],
         "responses": {
           "200": {
@@ -357,6 +357,7 @@
         "operationId": "getRoutingMatrix",
         "tags": ["Routing"],
         "summary": "Read routing and crosspoint levels for the matrix",
+        "description": "DSP204 and DSP206 V0104 and V0104P support direct LAN reads using their physical inputs and outputs.",
         "parameters": [{"$ref": "#/components/parameters/GetHeader"}],
         "responses": {
           "200": {
@@ -376,6 +377,7 @@
         "operationId": "getGates",
         "tags": ["Filters and dynamics"],
         "summary": "Read noise gates for supported inputs",
+        "description": "DSP204 and DSP206 V0104 and V0104P return InA and InB on direct LAN. FIR408 V0113P returns four inputs.",
         "parameters": [{"$ref": "#/components/parameters/GetHeader"}],
         "responses": {
           "200": {
@@ -395,10 +397,11 @@
         "operationId": "getGatesStructured",
         "tags": ["Filters and dynamics"],
         "summary": "Read noise gate settings for all inputs as structured data",
+        "description": "DSP204 and DSP206 V0104 and V0104P return InA and InB on direct LAN. FIR408 V0113P returns four inputs.",
         "parameters": [{"$ref": "#/components/parameters/GetHeader"}],
         "responses": {
           "200": {
-            "description": "Saved noise gate settings for all four inputs.",
+            "description": "Saved noise gate settings for the physical inputs.",
             "content": {"application/json": {"schema": {"$ref": "#/components/schemas/GateSettings"}}}
           },
           "400": {"$ref": "#/components/responses/BadRequest"},
@@ -447,11 +450,148 @@
         }
       }
     },
+    "/cgi-bin/dsp/v1/test-tone": {
+      "get": {
+        "operationId": "getCompactTestTone",
+        "tags": ["System"],
+        "summary": "Read the compact DSP test-tone source and sine selector",
+        "description": "Supported on direct LAN with DSP204 or DSP206 V0104 or V0104P. Unknown words retain their raw values.",
+        "parameters": [{"$ref": "#/components/parameters/GetHeader"}],
+        "responses": {
+          "200": {
+            "description": "The current source and stored sine selector.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/CompactTestTone"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/CompactTestToneConflict"},
+          "502": {"$ref": "#/components/responses/DeviceError"},
+          "503": {"$ref": "#/components/responses/Busy"}
+        }
+      }
+    },
+    "/cgi-bin/dsp/v1/test-tone-source": {
+      "post": {
+        "operationId": "setCompactTestToneSource",
+        "tags": ["System"],
+        "summary": "Select the compact DSP test-tone source",
+        "description": "Supported on direct LAN with DSP204 or DSP206 V0104 or V0104P. The write retains the DSP’s current valid sine selector. Switching to analog with an invalid selector resets it to zero.",
+        "servers": [{"url": "https://192.0.2.1:8443"}],
+        "security": [{"BasicAuth": []}],
+        "parameters": [{"$ref": "#/components/parameters/PostHeader"}, {"$ref": "#/components/parameters/Origin"}],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "required": ["value"],
+                "properties": {"value": {"type": "string", "enum": ["analog", "pink", "white", "sine"]}},
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The DSP acknowledged the write and both words matched on fresh readback.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/CompactTestToneWrite"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/CompactTestToneConflict"},
+          "502": {"$ref": "#/components/responses/DeviceError"},
+          "503": {"$ref": "#/components/responses/Busy"}
+        }
+      }
+    },
+    "/cgi-bin/dsp/v1/test-tone-sine": {
+      "post": {
+        "operationId": "setCompactTestToneSine",
+        "tags": ["System"],
+        "summary": "Select a compact DSP sine frequency and start the generator",
+        "description": "Supported on direct LAN with DSP204 or DSP206 V0104 or V0104P. The write activates sine with the exact selector. Use test-tone-source with analog to restore the analog input.",
+        "servers": [{"url": "https://192.0.2.1:8443"}],
+        "security": [{"BasicAuth": []}],
+        "parameters": [{"$ref": "#/components/parameters/PostHeader"}, {"$ref": "#/components/parameters/Origin"}],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "required": ["value"],
+                "properties": {"value": {"type": "integer", "minimum": 0, "maximum": 30}},
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The DSP acknowledged the write and both words matched on fresh readback.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/CompactTestToneWrite"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "404": {"$ref": "#/components/responses/NotFound"},
+          "409": {"$ref": "#/components/responses/CompactTestToneConflict"},
+          "502": {"$ref": "#/components/responses/DeviceError"},
+          "503": {"$ref": "#/components/responses/Busy"}
+        }
+      }
+    },
+    "/cgi-bin/dsp/v1/output-compressors": {
+      "get": {
+        "operationId": "getOutputCompressors",
+        "tags": ["Filters and dynamics"],
+        "summary": "Read the output compressors on DSP204 and DSP206",
+        "description": "Available over direct LAN on V0104 and V0104P.",
+        "parameters": [{"$ref": "#/components/parameters/GetHeader"}],
+        "responses": {
+          "200": {
+            "description": "Saved compressor settings for the physical outputs.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/TextResult"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "502": {"$ref": "#/components/responses/DeviceError"},
+          "503": {"$ref": "#/components/responses/Busy"}
+        }
+      }
+    },
+    "/cgi-bin/dsp/v1/output-compressors-json": {
+      "get": {
+        "operationId": "getOutputCompressorsStructured",
+        "tags": ["Filters and dynamics"],
+        "summary": "Read structured output compressor settings on DSP204 and DSP206",
+        "description": "Available over direct LAN on V0104 and V0104P.",
+        "parameters": [{"$ref": "#/components/parameters/GetHeader"}],
+        "responses": {
+          "200": {
+            "description": "Saved compressor settings for the physical outputs.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/OutputCompressorSettings"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "502": {"$ref": "#/components/responses/DeviceError"},
+          "503": {"$ref": "#/components/responses/Busy"}
+        }
+      }
+    },
     "/cgi-bin/dsp/v1/limiters": {
       "get": {
         "operationId": "getLimiters",
         "tags": ["Filters and dynamics"],
         "summary": "Read limiters for all outputs",
+        "description": "All physical outputs are returned. DSP204 and DSP206 V0104 and V0104P report their fixed ratio index 15 on direct LAN.",
         "parameters": [{"$ref": "#/components/parameters/GetHeader"}],
         "responses": {
           "200": {
@@ -471,10 +611,11 @@
         "operationId": "getLimitersStructured",
         "tags": ["Filters and dynamics"],
         "summary": "Read limiter settings for all outputs as structured data",
+        "description": "All physical outputs are returned. DSP204 and DSP206 V0104 and V0104P report their fixed ratio index 15 on direct LAN.",
         "parameters": [{"$ref": "#/components/parameters/GetHeader"}],
         "responses": {
           "200": {
-            "description": "Saved limiter settings for all eight outputs.",
+            "description": "Saved limiter settings for the physical outputs.",
             "content": {"application/json": {"schema": {"$ref": "#/components/schemas/LimiterSettings"}}}
           },
           "400": {"$ref": "#/components/responses/BadRequest"},
@@ -490,7 +631,7 @@
         "operationId": "getCrossovers",
         "tags": ["Filters and dynamics"],
         "summary": "Read IIR high-pass and low-pass filters",
-        "description": "DSP408 V0104 returns inputs and outputs. FIR408 V0113P returns outputs.",
+        "description": "DSP204 and DSP206 V0104/V0104P and DSP408 V0104 return their physical inputs and outputs. FIR408 V0113P returns outputs.",
         "parameters": [{"$ref": "#/components/parameters/GetHeader"}],
         "responses": {
           "200": {
@@ -513,7 +654,7 @@
         "parameters": [{"$ref": "#/components/parameters/GetHeader"}],
         "responses": {
           "200": {
-            "description": "High-pass and low-pass settings for eight outputs and also four inputs on DSP408 V0104.",
+            "description": "High-pass and low-pass settings for the physical channels supported by this firmware.",
             "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Crossovers"}}}
           },
           "400": {"$ref": "#/components/responses/BadRequest"},
@@ -548,6 +689,7 @@
         "operationId": "getPeq",
         "tags": ["Filters and dynamics"],
         "summary": "Read the parametric EQ bands for a channel",
+        "description": "DSP204 and DSP206 V0104 and V0104P support direct LAN reads for physical channels. The text includes separate global bypass state on the compact profiles.",
         "parameters": [
           {"$ref": "#/components/parameters/GetHeader"},
           {
@@ -575,8 +717,8 @@
         "operationId": "setPeqBand",
         "tags": ["Filters and dynamics"],
         "summary": "Set one parametric EQ band",
-        "description": "Inputs have eight bands, and outputs have nine. Send the version from a cached EQ read to protect against intervening changes.",
-        "servers": [{"url": "https://192.168.0.2:8443", "description": "OpenWrt LAN (sign in as dsp)"}],
+        "description": "Inputs have eight bands, and outputs have nine. Direct LAN writes on DSP204 and DSP206 V0104 and V0104P require an independent physical channel. Send the version from a cached FIR408 EQ read to protect against intervening changes.",
+        "servers": [{"url": "https://192.0.2.1:8443", "description": "OpenWrt LAN (sign in as dsp)"}],
         "security": [{"BasicAuth": []}],
         "parameters": [{"$ref": "#/components/parameters/PostHeader"}, {"$ref": "#/components/parameters/Origin"}],
         "requestBody": {
@@ -633,7 +775,7 @@
           "401": {"$ref": "#/components/responses/Unauthorized"},
           "403": {"$ref": "#/components/responses/Forbidden"},
           "405": {"$ref": "#/components/responses/ReadOnly"},
-          "409": {"$ref": "#/components/responses/SettingsChanged"},
+          "409": {"$ref": "#/components/responses/CompactChannelWriteConflict"},
           "502": {"$ref": "#/components/responses/DeviceError"},
           "503": {"$ref": "#/components/responses/Busy"}
         }
@@ -671,7 +813,7 @@
         "operationId": "setFirMode",
         "tags": ["Filters and dynamics"],
         "summary": "Switch between IIR and FIR modes",
-        "servers": [{"url": "https://192.168.0.2:8443", "description": "OpenWrt LAN (sign in as dsp)"}],
+        "servers": [{"url": "https://192.0.2.1:8443", "description": "OpenWrt LAN (sign in as dsp)"}],
         "security": [{"BasicAuth": []}],
         "parameters": [{"$ref": "#/components/parameters/PostHeader"}, {"$ref": "#/components/parameters/Origin"}],
         "requestBody": {
@@ -935,8 +1077,8 @@
         "operationId": "setGain",
         "tags": ["Channels"],
         "summary": "Set channel gain",
-        "description": "The device rounds in 0.5 dB steps up to −20 dB and in 0.1 dB steps above that.",
-        "servers": [{"url": "https://192.168.0.2:8443", "description": "OpenWrt LAN (sign in as dsp)"}],
+        "description": "The device rounds in 0.5 dB steps up to −20 dB and in 0.1 dB steps above that. Direct LAN writes on DSP204/DSP206 V0104 and V0104P require an independent physical channel.",
+        "servers": [{"url": "https://192.0.2.1:8443", "description": "OpenWrt LAN (sign in as dsp)"}],
         "security": [{"BasicAuth": []}],
         "parameters": [{"$ref": "#/components/parameters/PostHeader"}, {"$ref": "#/components/parameters/Origin"}, {"$ref": "#/components/parameters/WriteReadback"}],
         "requestBody": {
@@ -966,7 +1108,7 @@
           "401": {"$ref": "#/components/responses/Unauthorized"},
           "403": {"$ref": "#/components/responses/Forbidden"},
           "405": {"$ref": "#/components/responses/ReadOnly"},
-          "409": {"$ref": "#/components/responses/SettingsChanged"},
+          "409": {"$ref": "#/components/responses/CompactChannelWriteConflict"},
           "502": {"$ref": "#/components/responses/DeviceError"},
           "503": {"$ref": "#/components/responses/Busy"}
         }
@@ -977,7 +1119,8 @@
         "operationId": "setMute",
         "tags": ["Channels"],
         "summary": "Mute or unmute a channel",
-        "servers": [{"url": "https://192.168.0.2:8443", "description": "OpenWrt LAN (sign in as dsp)"}],
+        "description": "Direct LAN writes on DSP204/DSP206 V0104 and V0104P require an independent physical channel and verify all non-target bits in the same mute word.",
+        "servers": [{"url": "https://192.0.2.1:8443", "description": "OpenWrt LAN (sign in as dsp)"}],
         "security": [{"BasicAuth": []}],
         "parameters": [{"$ref": "#/components/parameters/PostHeader"}, {"$ref": "#/components/parameters/Origin"}, {"$ref": "#/components/parameters/WriteReadback"}],
         "requestBody": {
@@ -1007,7 +1150,7 @@
           "401": {"$ref": "#/components/responses/Unauthorized"},
           "403": {"$ref": "#/components/responses/Forbidden"},
           "405": {"$ref": "#/components/responses/ReadOnly"},
-          "409": {"$ref": "#/components/responses/SettingsChanged"},
+          "409": {"$ref": "#/components/responses/CompactChannelWriteConflict"},
           "502": {"$ref": "#/components/responses/DeviceError"},
           "503": {"$ref": "#/components/responses/Busy"}
         }
@@ -1018,8 +1161,8 @@
         "operationId": "setDelay",
         "tags": ["Channels"],
         "summary": "Set channel delay",
-        "description": "The controller multiplies the requested milliseconds by 96 and truncates to the DSP selector.",
-        "servers": [{"url": "https://192.168.0.2:8443", "description": "OpenWrt LAN (sign in as dsp)"}],
+        "description": "The controller multiplies the requested milliseconds by 96 and truncates to the DSP selector. Direct LAN writes on DSP204/DSP206 V0104 and V0104P require an independent physical channel.",
+        "servers": [{"url": "https://192.0.2.1:8443", "description": "OpenWrt LAN (sign in as dsp)"}],
         "security": [{"BasicAuth": []}],
         "parameters": [{"$ref": "#/components/parameters/PostHeader"}, {"$ref": "#/components/parameters/Origin"}, {"$ref": "#/components/parameters/WriteReadback"}],
         "requestBody": {
@@ -1049,7 +1192,7 @@
           "401": {"$ref": "#/components/responses/Unauthorized"},
           "403": {"$ref": "#/components/responses/Forbidden"},
           "405": {"$ref": "#/components/responses/ReadOnly"},
-          "409": {"$ref": "#/components/responses/SettingsChanged"},
+          "409": {"$ref": "#/components/responses/CompactChannelWriteConflict"},
           "502": {"$ref": "#/components/responses/DeviceError"},
           "503": {"$ref": "#/components/responses/Busy"}
         }
@@ -1060,7 +1203,7 @@
         "operationId": "setPhase",
         "tags": ["Channels"],
         "summary": "Set channel polarity",
-        "servers": [{"url": "https://192.168.0.2:8443", "description": "OpenWrt LAN (sign in as dsp)"}],
+        "servers": [{"url": "https://192.0.2.1:8443", "description": "OpenWrt LAN (sign in as dsp)"}],
         "security": [{"BasicAuth": []}],
         "parameters": [{"$ref": "#/components/parameters/PostHeader"}, {"$ref": "#/components/parameters/Origin"}, {"$ref": "#/components/parameters/WriteReadback"}],
         "requestBody": {
@@ -1101,7 +1244,7 @@
         "operationId": "setChannelName",
         "tags": ["Channels"],
         "summary": "Set or clear a channel name",
-        "servers": [{"url": "https://192.168.0.2:8443", "description": "OpenWrt LAN (sign in as dsp)"}],
+        "servers": [{"url": "https://192.0.2.1:8443", "description": "OpenWrt LAN (sign in as dsp)"}],
         "security": [{"BasicAuth": []}],
         "parameters": [{"$ref": "#/components/parameters/PostHeader"}, {"$ref": "#/components/parameters/Origin"}, {"$ref": "#/components/parameters/WriteReadback"}],
         "requestBody": {
@@ -1142,8 +1285,8 @@
         "operationId": "setRoute",
         "tags": ["Routing"],
         "summary": "Assign inputs to an output",
-        "description": "Use off to clear all routes. List each input at most once. Form encoding represents the plus sign between inputs as %2B.",
-        "servers": [{"url": "https://192.168.0.2:8443", "description": "OpenWrt LAN (sign in as dsp)"}],
+        "description": "Use off to clear all routes. List each input at most once. Form encoding represents the plus sign between inputs as %2B. Direct LAN writes on DSP204 and DSP206 V0104 and V0104P use InA and InB and the physical outputs.",
+        "servers": [{"url": "https://192.0.2.1:8443", "description": "OpenWrt LAN (sign in as dsp)"}],
         "security": [{"BasicAuth": []}],
         "parameters": [{"$ref": "#/components/parameters/PostHeader"}, {"$ref": "#/components/parameters/Origin"}],
         "requestBody": {
@@ -1175,7 +1318,7 @@
           "401": {"$ref": "#/components/responses/Unauthorized"},
           "403": {"$ref": "#/components/responses/Forbidden"},
           "405": {"$ref": "#/components/responses/ReadOnly"},
-          "409": {"$ref": "#/components/responses/SettingsChanged"},
+          "409": {"$ref": "#/components/responses/MatrixWriteConflict"},
           "502": {"$ref": "#/components/responses/DeviceError"},
           "503": {"$ref": "#/components/responses/Busy"}
         }
@@ -1186,7 +1329,8 @@
         "operationId": "setMatrixGain",
         "tags": ["Routing"],
         "summary": "Set the level of a matrix crosspoint",
-        "servers": [{"url": "https://192.168.0.2:8443", "description": "OpenWrt LAN (sign in as dsp)"}],
+        "description": "Direct LAN writes on DSP204 and DSP206 V0104 and V0104P use InA and InB and the physical outputs. The v1.05 gain conversion truncates signed tenths and uses half-dB steps below −20 dB.",
+        "servers": [{"url": "https://192.0.2.1:8443", "description": "OpenWrt LAN (sign in as dsp)"}],
         "security": [{"BasicAuth": []}],
         "parameters": [{"$ref": "#/components/parameters/PostHeader"}, {"$ref": "#/components/parameters/Origin"}],
         "requestBody": {
@@ -1219,7 +1363,7 @@
           "401": {"$ref": "#/components/responses/Unauthorized"},
           "403": {"$ref": "#/components/responses/Forbidden"},
           "405": {"$ref": "#/components/responses/ReadOnly"},
-          "409": {"$ref": "#/components/responses/SettingsChanged"},
+          "409": {"$ref": "#/components/responses/MatrixWriteConflict"},
           "502": {"$ref": "#/components/responses/DeviceError"},
           "503": {"$ref": "#/components/responses/Busy"}
         }
@@ -1230,7 +1374,8 @@
         "operationId": "setGate",
         "tags": ["Filters and dynamics"],
         "summary": "Set an input noise gate",
-        "servers": [{"url": "https://192.168.0.2:8443", "description": "OpenWrt LAN (sign in as dsp)"}],
+        "description": "Direct LAN writes on DSP204 and DSP206 V0104 and V0104P require an independent InA or InB. FIR408 V0113P supports four inputs and cached version checks.",
+        "servers": [{"url": "https://192.0.2.1:8443", "description": "OpenWrt LAN (sign in as dsp)"}],
         "security": [{"BasicAuth": []}],
         "parameters": [{"$ref": "#/components/parameters/PostHeader"}, {"$ref": "#/components/parameters/Origin"}],
         "requestBody": {
@@ -1262,7 +1407,7 @@
           "401": {"$ref": "#/components/responses/Unauthorized"},
           "403": {"$ref": "#/components/responses/Forbidden"},
           "405": {"$ref": "#/components/responses/ReadOnly"},
-          "409": {"$ref": "#/components/responses/SettingsChanged"},
+          "409": {"$ref": "#/components/responses/DynamicsWriteConflict"},
           "502": {"$ref": "#/components/responses/DeviceError"},
           "503": {"$ref": "#/components/responses/Busy"}
         }
@@ -1273,7 +1418,7 @@
         "operationId": "setInputCompressor",
         "tags": ["Filters and dynamics"],
         "summary": "Set an input compressor",
-        "servers": [{"url": "https://192.168.0.2:8443", "description": "OpenWrt LAN (sign in as dsp)"}],
+        "servers": [{"url": "https://192.0.2.1:8443", "description": "OpenWrt LAN (sign in as dsp)"}],
         "security": [{"BasicAuth": []}],
         "parameters": [{"$ref": "#/components/parameters/PostHeader"}, {"$ref": "#/components/parameters/Origin"}],
         "requestBody": {
@@ -1314,12 +1459,57 @@
         }
       }
     },
+    "/cgi-bin/dsp/v1/output-compressor": {
+      "post": {
+        "operationId": "setOutputCompressor",
+        "tags": ["Filters and dynamics"],
+        "summary": "Set an output compressor on DSP204 and DSP206",
+        "description": "Direct LAN writes on V0104 and V0104P require an independent physical output. The readback verifies the compressor, its limiter and the output link bank.",
+        "servers": [{"url": "https://192.0.2.1:8443", "description": "OpenWrt LAN (sign in as dsp)"}],
+        "security": [{"BasicAuth": []}],
+        "parameters": [{"$ref": "#/components/parameters/PostHeader"}, {"$ref": "#/components/parameters/Origin"}],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "required": ["channel", "value", "arg1", "arg2", "arg3", "arg4"],
+                "properties": {
+                  "channel": {"type": "string", "enum": ["Out1", "Out2", "Out3", "Out4", "Out5", "Out6"]},
+                  "value": {"title": "Threshold in dB", "type": "number", "minimum": -90, "maximum": 20},
+                  "arg1": {"title": "Ratio setting", "type": "integer", "minimum": 0, "maximum": 15},
+                  "arg2": {"title": "Attack in ms", "type": "integer", "minimum": 1, "maximum": 999},
+                  "arg3": {"title": "Release in ms", "type": "integer", "minimum": 10, "maximum": 3000},
+                  "arg4": {"title": "Knee setting", "type": "integer", "minimum": 0, "maximum": 12}
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The DSP acknowledged the change, and the readback verified it.",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/WriteResult"}}}
+          },
+          "400": {"$ref": "#/components/responses/BadRequest"},
+          "401": {"$ref": "#/components/responses/Unauthorized"},
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "405": {"$ref": "#/components/responses/ReadOnly"},
+          "409": {"$ref": "#/components/responses/DynamicsWriteConflict"},
+          "502": {"$ref": "#/components/responses/DeviceError"},
+          "503": {"$ref": "#/components/responses/Busy"}
+        }
+      }
+    },
     "/cgi-bin/dsp/v1/limiter": {
       "post": {
         "operationId": "setLimiter",
         "tags": ["Filters and dynamics"],
         "summary": "Set an output limiter",
-        "servers": [{"url": "https://192.168.0.2:8443", "description": "OpenWrt LAN (sign in as dsp)"}],
+        "description": "Direct LAN writes on DSP204 and DSP206 V0104 and V0104P require an independent physical output and fixed ratio index 15 in arg1. FIR408 V0113P supports selectable ratios and cached version checks.",
+        "servers": [{"url": "https://192.0.2.1:8443", "description": "OpenWrt LAN (sign in as dsp)"}],
         "security": [{"BasicAuth": []}],
         "parameters": [{"$ref": "#/components/parameters/PostHeader"}, {"$ref": "#/components/parameters/Origin"}],
         "requestBody": {
@@ -1355,7 +1545,7 @@
           "401": {"$ref": "#/components/responses/Unauthorized"},
           "403": {"$ref": "#/components/responses/Forbidden"},
           "405": {"$ref": "#/components/responses/ReadOnly"},
-          "409": {"$ref": "#/components/responses/SettingsChanged"},
+          "409": {"$ref": "#/components/responses/DynamicsWriteConflict"},
           "502": {"$ref": "#/components/responses/DeviceError"},
           "503": {"$ref": "#/components/responses/Busy"}
         }
@@ -1366,8 +1556,8 @@
         "operationId": "setCrossover",
         "tags": ["Filters and dynamics"],
         "summary": "Set an IIR high-pass or low-pass filter",
-        "description": "Send the version from a cached crossover read to protect against intervening changes. Set readback to 1 to receive both filters verified in the same DSP transaction.",
-        "servers": [{"url": "https://192.168.0.2:8443", "description": "OpenWrt LAN (sign in as dsp)"}],
+        "description": "FIR408 V0113P supports output writes and cached version checks. Direct LAN requests on DSP204 and DSP206 V0104/V0104P support independent physical inputs and outputs. Set readback to 1 to receive both verified filters.",
+        "servers": [{"url": "https://192.0.2.1:8443", "description": "OpenWrt LAN (sign in as dsp)"}],
         "security": [{"BasicAuth": []}],
         "parameters": [{"$ref": "#/components/parameters/PostHeader"}, {"$ref": "#/components/parameters/Origin"}],
         "requestBody": {
@@ -1381,7 +1571,7 @@
                   "settings_version": {"$ref": "#/components/schemas/SettingsVersion"},
                   "channel": {
                     "type": "string",
-                    "enum": ["Out1", "Out2", "Out3", "Out4", "Out5", "Out6", "Out7", "Out8"]
+                    "enum": ["InA", "InB", "Out1", "Out2", "Out3", "Out4", "Out5", "Out6", "Out7", "Out8"]
                   },
                   "value": {"title": "High-pass or low-pass filter", "type": "string", "enum": ["hp", "lp"]},
                   "arg1": {"title": "Frequency in Hz", "type": "number", "minimum": 19.686266, "maximum": 20160},
@@ -1429,7 +1619,7 @@
           "403": {"$ref": "#/components/responses/Forbidden"},
           "405": {"$ref": "#/components/responses/ReadOnly"},
           "409": {
-            "description": "The snapshot changed or the DSP reports crossover settings outside the supported editor range.",
+            "description": "The snapshot changed, the DSP reports unsupported crossover settings, or the compact target is linked.",
             "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ApiError"}}}
           },
           "502": {"$ref": "#/components/responses/DeviceError"},
@@ -1443,7 +1633,7 @@
         "tags": ["Filters and dynamics"],
         "summary": "Configure the FIR generator for an output",
         "description": "Send both frequency fields even if the selected filter type uses only one cutoff.",
-        "servers": [{"url": "https://192.168.0.2:8443", "description": "OpenWrt LAN (sign in as dsp)"}],
+        "servers": [{"url": "https://192.0.2.1:8443", "description": "OpenWrt LAN (sign in as dsp)"}],
         "security": [{"BasicAuth": []}],
         "parameters": [{"$ref": "#/components/parameters/PostHeader"}, {"$ref": "#/components/parameters/Origin"}],
         "requestBody": {
@@ -1522,7 +1712,7 @@
         "tags": ["Filters and dynamics"],
         "summary": "Import external FIR coefficients into InA, InB or Out8",
         "description": "Overwrites the FIR filter on the selected channel. After a transfer error, the DSP may have applied part of the import. The request body can be up to 32 KiB.",
-        "servers": [{"url": "https://192.168.0.2:8443", "description": "OpenWrt LAN (sign in as dsp)"}],
+        "servers": [{"url": "https://192.0.2.1:8443", "description": "OpenWrt LAN (sign in as dsp)"}],
         "security": [{"BasicAuth": []}],
         "parameters": [
           {"$ref": "#/components/parameters/PostHeader"},
@@ -1583,7 +1773,7 @@
         "tags": ["Presets"],
         "summary": "Recall a factory or user preset",
         "description": "For a user slot, send arg1 with the name shown when confirming the recall. Send an empty arg1 for an unnamed slot.",
-        "servers": [{"url": "https://192.168.0.2:8443", "description": "OpenWrt LAN (sign in as dsp)"}],
+        "servers": [{"url": "https://192.0.2.1:8443", "description": "OpenWrt LAN (sign in as dsp)"}],
         "security": [{"BasicAuth": []}],
         "parameters": [{"$ref": "#/components/parameters/PostHeader"}, {"$ref": "#/components/parameters/Origin"}],
         "requestBody": {
@@ -1658,7 +1848,7 @@
         "tags": ["Presets"],
         "summary": "Store the active configuration in a user preset slot",
         "description": "If the stored slot name was empty, send the required arg2 field with an empty value. Confirmation checks occupancy, the slot and active names, and the active slot number. Recall and compare the configuration dumps to verify the saved parameter image.",
-        "servers": [{"url": "https://192.168.0.2:8443", "description": "OpenWrt LAN (sign in as dsp)"}],
+        "servers": [{"url": "https://192.0.2.1:8443", "description": "OpenWrt LAN (sign in as dsp)"}],
         "security": [{"BasicAuth": []}],
         "parameters": [{"$ref": "#/components/parameters/PostHeader"}, {"$ref": "#/components/parameters/Origin"}],
         "requestBody": {
@@ -1733,7 +1923,7 @@
       "get": {
         "operationId": "getRoutingCrosspoints",
         "tags": ["Routing"],
-        "summary": "Read routing and stored levels for all 32 matrix crosspoints",
+        "summary": "Read routing and stored levels for the physical matrix crosspoints",
         "parameters": [{"$ref": "#/components/parameters/GetHeader"}],
         "responses": {
           "200": {
@@ -1902,7 +2092,7 @@
         "required": true,
         "description": "Exact HTTPS origin of the server, including the port.",
         "schema": {"type": "string", "format": "uri"},
-        "example": "https://192.168.0.2:8443"
+        "example": "https://192.0.2.1:8443"
       }
     },
     "responses": {
@@ -1929,6 +2119,22 @@
       },
       "PresetChanged": {
         "description": "The active configuration or target slot name has changed. Reload the settings and preset list before confirming again.",
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ApiError"}}}
+      },
+      "CompactTestToneConflict": {
+        "description": "The detected firmware is outside the supported range or the stored sine selector prevents the requested source change.",
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ApiError"}}}
+      },
+      "CompactChannelWriteConflict": {
+        "description": "The snapshot changed or the compact channel is linked or has an invalid link bank.",
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ApiError"}}}
+      },
+      "MatrixWriteConflict": {
+        "description": "The cached settings changed or the DSP reports an unsupported stored matrix row.",
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ApiError"}}}
+      },
+      "DynamicsWriteConflict": {
+        "description": "The cached settings changed, the selected compact channel is linked or has an invalid link bank, or the DSP reports unsupported stored dynamics values.",
         "content": {"application/json": {"schema": {"$ref": "#/components/schemas/ApiError"}}}
       },
       "SettingsChanged": {
@@ -1980,6 +2186,27 @@
             }
           }
         }
+      },
+      "CompactTestTone": {
+        "type": "object",
+        "required": ["firmware", "source", "source_raw", "sine_selector_raw", "sine_frequency_hz"],
+        "properties": {
+          "firmware": {"enum": ["DSP204 V0104", "DSP204 V0104P", "DSP206 V0104", "DSP206 V0104P"]},
+          "source": {"enum": ["analog", "pink", "white", "sine", null]},
+          "source_raw": {"type": "integer", "minimum": 0, "maximum": 65535},
+          "sine_selector_raw": {"type": "integer", "minimum": 0, "maximum": 65535},
+          "sine_frequency_hz": {"type": ["number", "null"], "minimum": 20, "maximum": 20000}
+        },
+        "additionalProperties": false
+      },
+      "CompactTestToneWrite": {
+        "type": "object",
+        "required": ["ok", "readback"],
+        "properties": {
+          "ok": {"const": true},
+          "readback": {"$ref": "#/components/schemas/CompactTestTone"}
+        },
+        "additionalProperties": false
       },
       "ChannelId": {
         "type": "string",
@@ -2078,31 +2305,80 @@
         "type": "object",
         "required": ["firmware", "preset_name", "channels"],
         "properties": {
-          "firmware": {"type": "string", "enum": ["DSP408 V0104", "FIR408 V0113P"]},
+          "firmware": {"type": "string"},
           "preset_name": {"type": "string", "maxLength": 14, "pattern": "^[ -~]*$"},
           "channels": {
             "type": "array",
             "items": {"$ref": "#/components/schemas/ChannelStatus"},
-            "minItems": 12,
+            "minItems": 6,
             "maxItems": 12
           }
         },
+        "allOf": [{"$ref": "#/components/schemas/StatusChannelLayout"}],
         "additionalProperties": false
       },
       "SettingsStatus": {
         "type": "object",
         "required": ["firmware", "preset_name", "channels"],
         "properties": {
-          "firmware": {"type": "string", "enum": ["DSP408 V0104", "FIR408 V0113P"]},
+          "firmware": {"type": "string"},
           "preset_name": {"type": "string", "maxLength": 14, "pattern": "^[ -~]*$"},
           "channels": {
             "type": "array",
             "items": {"$ref": "#/components/schemas/ChannelSettings", "unevaluatedProperties": false},
-            "minItems": 12,
+            "minItems": 6,
             "maxItems": 12
           }
         },
+        "allOf": [{"$ref": "#/components/schemas/StatusChannelLayout"}],
         "additionalProperties": false
+      },
+      "StatusChannelLayout": {
+        "description": "Channel counts and order depend on the exact firmware.",
+        "oneOf": [
+          {
+            "properties": {
+              "firmware": {"enum": ["DSP204 V0104", "DSP204 V0104P"]},
+              "channels": {
+                "minItems": 6,
+                "maxItems": 6,
+                "prefixItems": [
+                  {"properties": {"id": {"const": "InA"}}},
+                  {"properties": {"id": {"const": "InB"}}},
+                  {"properties": {"id": {"const": "Out1"}}},
+                  {"properties": {"id": {"const": "Out2"}}},
+                  {"properties": {"id": {"const": "Out3"}}},
+                  {"properties": {"id": {"const": "Out4"}}}
+                ]
+              }
+            }
+          },
+          {
+            "properties": {
+              "firmware": {"enum": ["DSP206 V0104", "DSP206 V0104P"]},
+              "channels": {
+                "minItems": 8,
+                "maxItems": 8,
+                "prefixItems": [
+                  {"properties": {"id": {"const": "InA"}}},
+                  {"properties": {"id": {"const": "InB"}}},
+                  {"properties": {"id": {"const": "Out1"}}},
+                  {"properties": {"id": {"const": "Out2"}}},
+                  {"properties": {"id": {"const": "Out3"}}},
+                  {"properties": {"id": {"const": "Out4"}}},
+                  {"properties": {"id": {"const": "Out5"}}},
+                  {"properties": {"id": {"const": "Out6"}}}
+                ]
+              }
+            }
+          },
+          {
+            "properties": {
+              "firmware": {"enum": ["DSP408 V0104", "FIR408 V0113P"]},
+              "channels": {"minItems": 12, "maxItems": 12}
+            }
+          }
+        ]
       },
       "CachedStatus": {
         "type": "object",
@@ -2424,16 +2700,31 @@
         "type": "object",
         "properties": {
           "settings_version": {"$ref": "#/components/schemas/SettingsVersion"},
-          "firmware": {"type": "string", "enum": ["DSP408 V0104", "FIR408 V0113P"]},
+          "firmware": {"type": "string", "enum": ["DSP204 V0104", "DSP204 V0104P", "DSP206 V0104", "DSP206 V0104P", "DSP408 V0104", "FIR408 V0113P"]},
           "outputs": {
             "type": "array",
             "items": {"$ref": "#/components/schemas/RoutingOutput"},
-            "minItems": 8,
+            "minItems": 4,
             "maxItems": 8,
-            "description": "Outputs Out1 through Out8 in channel order."
+            "description": "Physical outputs in channel order."
           }
         },
         "required": ["firmware", "outputs"],
+        "allOf": [
+          {
+            "if": {"properties": {"firmware": {"enum": ["DSP408 V0104", "FIR408 V0113P"]}}},
+            "then": {"properties": {"outputs": {"minItems": 8, "items": {"properties": {"inputs": {"minItems": 4}}}}}},
+            "else": {"properties": {"settings_version": false, "outputs": {"items": {"$ref": "#/components/schemas/CompactRoutingInputs"}}}}
+          },
+          {
+            "if": {"properties": {"firmware": {"enum": ["DSP204 V0104", "DSP204 V0104P"]}}},
+            "then": {"properties": {"outputs": {"maxItems": 4, "items": {"properties": {"channel": {"enum": ["Out1", "Out2", "Out3", "Out4"]}}}}}}
+          },
+          {
+            "if": {"properties": {"firmware": {"enum": ["DSP206 V0104", "DSP206 V0104P"]}}},
+            "then": {"properties": {"outputs": {"minItems": 6, "maxItems": 6, "items": {"properties": {"channel": {"enum": ["Out1", "Out2", "Out3", "Out4", "Out5", "Out6"]}}}}}}
+          }
+        ],
         "additionalProperties": false
       },
       "RoutingOutput": {
@@ -2443,13 +2734,25 @@
           "inputs": {
             "type": "array",
             "items": {"$ref": "#/components/schemas/RoutingCrosspoint"},
-            "minItems": 4,
+            "minItems": 2,
             "maxItems": 4,
-            "description": "Inputs InA through InD in channel order."
+            "description": "Physical inputs in channel order."
           }
         },
         "required": ["channel", "inputs"],
         "additionalProperties": false
+      },
+      "CompactRoutingInputs": {
+        "properties": {
+          "inputs": {
+            "minItems": 2,
+            "maxItems": 2,
+            "prefixItems": [
+              {"properties": {"channel": {"const": "InA"}}},
+              {"properties": {"channel": {"const": "InB"}}}
+            ]
+          }
+        }
       },
       "RoutingCrosspoint": {
         "type": "object",
@@ -2470,7 +2773,8 @@
         "type": "object",
         "properties": {
           "settings_version": {"$ref": "#/components/schemas/SettingsVersion"},
-          "firmware": {"type": "string", "const": "FIR408 V0113P"},
+          "firmware": {"type": "string", "enum": ["DSP204 V0104", "DSP204 V0104P", "DSP206 V0104", "DSP206 V0104P", "FIR408 V0113P"]},
+          "global_bypass": {"type": "boolean", "description": "The compact channel-wide EQ bypass state, separate from each band bypass."},
           "channel": {"$ref": "#/components/schemas/ChannelId"},
           "bands": {
             "type": "array",
@@ -2482,9 +2786,26 @@
         },
         "required": ["firmware", "channel", "bands"],
         "additionalProperties": false,
-        "if": {"properties": {"channel": {"type": "string", "enum": ["InA", "InB", "InC", "InD"]}}},
-        "then": {"properties": {"bands": {"maxItems": 8}}},
-        "else": {"properties": {"bands": {"minItems": 9}}}
+        "allOf": [
+          {
+            "if": {"properties": {"channel": {"type": "string", "enum": ["InA", "InB", "InC", "InD"]}}},
+            "then": {"properties": {"bands": {"maxItems": 8}}},
+            "else": {"properties": {"bands": {"minItems": 9}}}
+          },
+          {
+            "if": {"properties": {"firmware": {"const": "FIR408 V0113P"}}},
+            "then": {"properties": {"global_bypass": false}},
+            "else": {"required": ["global_bypass"], "properties": {"settings_version": false}}
+          },
+          {
+            "if": {"properties": {"firmware": {"enum": ["DSP204 V0104", "DSP204 V0104P"]}}},
+            "then": {"properties": {"channel": {"enum": ["InA", "InB", "Out1", "Out2", "Out3", "Out4"]}}}
+          },
+          {
+            "if": {"properties": {"firmware": {"enum": ["DSP206 V0104", "DSP206 V0104P"]}}},
+            "then": {"properties": {"channel": {"enum": ["InA", "InB", "Out1", "Out2", "Out3", "Out4", "Out5", "Out6"]}}}
+          }
+        ]
       },
       "PeqBand": {
         "type": "object",
@@ -2505,13 +2826,13 @@
       "GateSettings": {
         "type": "object",
         "properties": {
-          "firmware": {"type": "string", "const": "FIR408 V0113P"},
+          "firmware": {"type": "string", "enum": ["FIR408 V0113P", "DSP204 V0104", "DSP204 V0104P", "DSP206 V0104", "DSP206 V0104P"]},
           "settings_version": {"$ref": "#/components/schemas/SettingsVersion"},
           "inputs": {
             "type": "array",
-            "minItems": 4,
+            "minItems": 2,
             "maxItems": 4,
-            "description": "Inputs InA through InD in channel order. Saved release and hold times can be below the write minimum of 10 ms.",
+            "description": "Physical inputs in channel order. Saved release and hold times can be below the write minimum of 10 ms.",
             "items": {
               "type": "object",
               "properties": {
@@ -2527,6 +2848,11 @@
           }
         },
         "required": ["firmware", "inputs"],
+        "if": {"properties": {"firmware": {"const": "FIR408 V0113P"}}},
+        "then": {"properties": {"inputs": {"minItems": 4}}},
+        "else": {"properties": {"settings_version": false, "inputs": {"maxItems": 2, "prefixItems": [
+          {"properties": {"channel": {"const": "InA"}}}, {"properties": {"channel": {"const": "InB"}}}
+        ]}}},
         "additionalProperties": false
       },
       "InputCompressorSettings": {
@@ -2562,41 +2888,67 @@
       "LimiterSettings": {
         "type": "object",
         "properties": {
-          "firmware": {"type": "string", "const": "FIR408 V0113P"},
+          "firmware": {"type": "string", "enum": ["FIR408 V0113P", "DSP204 V0104", "DSP204 V0104P", "DSP206 V0104", "DSP206 V0104P"]},
           "settings_version": {"$ref": "#/components/schemas/SettingsVersion"},
           "outputs": {
             "type": "array",
-            "minItems": 8,
+            "minItems": 4,
             "maxItems": 8,
-            "description": "Outputs Out1 through Out8 in channel order.",
-            "items": {
-              "type": "object",
-              "properties": {
-                "channel": {"type": "string", "pattern": "^Out[1-8]$"},
-                "threshold_db": {"type": "number", "minimum": -90, "maximum": 20, "multipleOf": 0.5},
-                "ratio": {"type": "integer", "minimum": 0, "maximum": 65535, "description": "Raw 16-bit ratio index. Indices 0 through 15 can be edited."},
-                "attack_ms": {"type": "integer", "minimum": 1, "maximum": 999},
-                "release_ms": {"type": "integer", "minimum": 10, "maximum": 3000},
-                "knee_db": {"type": "integer", "minimum": 0, "maximum": 65535, "description": "Raw 16-bit knee in dB. Values 0 through 12 can be edited."}
-              },
-              "required": ["channel", "threshold_db", "ratio", "attack_ms", "release_ms", "knee_db"],
-              "additionalProperties": false
-            }
+            "description": "Physical outputs in channel order.",
+            "items": {"$ref": "#/components/schemas/OutputDynamics"}
           }
         },
         "required": ["firmware", "outputs"],
+        "if": {"properties": {"firmware": {"const": "FIR408 V0113P"}}},
+        "then": {"properties": {"outputs": {"minItems": 8, "items": {"properties": {"release_ms": {"minimum": 10}}}}}},
+        "else": {
+          "$ref": "#/components/schemas/CompactDynamicsOutputCount",
+          "properties": {"settings_version": false, "outputs": {"items": {"properties": {"ratio": {"const": 15}}}}}
+        },
+        "additionalProperties": false
+      },
+      "OutputCompressorSettings": {
+        "type": "object",
+        "properties": {
+          "firmware": {"type": "string", "enum": ["DSP204 V0104", "DSP204 V0104P", "DSP206 V0104", "DSP206 V0104P"]},
+          "outputs": {
+            "type": "array",
+            "description": "Physical outputs in channel order.",
+            "items": {"$ref": "#/components/schemas/OutputDynamics"}
+          }
+        },
+        "required": ["firmware", "outputs"],
+        "$ref": "#/components/schemas/CompactDynamicsOutputCount",
+        "additionalProperties": false
+      },
+      "CompactDynamicsOutputCount": {
+        "if": {"properties": {"firmware": {"enum": ["DSP204 V0104", "DSP204 V0104P"]}}},
+        "then": {"properties": {"outputs": {"minItems": 4, "maxItems": 4, "items": {"properties": {"channel": {"pattern": "^Out[1-4]$"}}}}}},
+        "else": {"properties": {"outputs": {"minItems": 6, "maxItems": 6, "items": {"properties": {"channel": {"pattern": "^Out[1-6]$"}}}}}}
+      },
+      "OutputDynamics": {
+        "type": "object",
+        "properties": {
+          "channel": {"type": "string", "pattern": "^Out[1-8]$"},
+          "threshold_db": {"type": "number", "minimum": -90, "maximum": 20, "multipleOf": 0.5},
+          "ratio": {"type": "integer", "minimum": 0, "maximum": 65535, "description": "Stored ratio index, or the fixed index 15 for compact limiters. Selectable indices range from 0 to 15."},
+          "attack_ms": {"type": "integer", "minimum": 1, "maximum": 999},
+          "release_ms": {"type": "integer", "minimum": 1, "maximum": 3000},
+          "knee_db": {"type": "integer", "minimum": 0, "maximum": 65535, "description": "Stored 16-bit knee in dB. Values 0 through 12 can be edited."}
+        },
+        "required": ["channel", "threshold_db", "ratio", "attack_ms", "release_ms", "knee_db"],
         "additionalProperties": false
       },
       "Crossovers": {
         "type": "object",
         "properties": {
           "settings_version": {"$ref": "#/components/schemas/SettingsVersion"},
-          "firmware": {"type": "string", "enum": ["DSP408 V0104", "FIR408 V0113P"]},
+          "firmware": {"type": "string", "enum": ["DSP204 V0104", "DSP204 V0104P", "DSP206 V0104", "DSP206 V0104P", "DSP408 V0104", "FIR408 V0113P"]},
           "inputs": {
             "type": "array",
-            "minItems": 4,
+            "minItems": 2,
             "maxItems": 4,
-            "description": "DSP408 V0104 inputs InA through InD, in channel order.",
+            "description": "Physical inputs in channel order.",
             "items": {
               "type": "object",
               "properties": {
@@ -2610,16 +2962,32 @@
           },
           "outputs": {
             "type": "array",
-            "minItems": 8,
+            "minItems": 4,
             "maxItems": 8,
-            "description": "Outputs Out1 through Out8 in channel order.",
+            "description": "Physical outputs in channel order.",
             "items": {"$ref": "#/components/schemas/CrossoverOutput"}
           }
         },
         "required": ["firmware", "outputs"],
-        "if": {"properties": {"firmware": {"const": "DSP408 V0104"}}},
-        "then": {"required": ["inputs"], "properties": {"settings_version": false}},
-        "else": {"properties": {"inputs": false}},
+        "allOf": [
+          {
+            "if": {"properties": {"firmware": {"const": "FIR408 V0113P"}}},
+            "then": {"properties": {"inputs": false, "outputs": {"minItems": 8}}},
+            "else": {"required": ["inputs"], "properties": {"settings_version": false}}
+          },
+          {
+            "if": {"properties": {"firmware": {"const": "DSP408 V0104"}}},
+            "then": {"properties": {"inputs": {"minItems": 4}, "outputs": {"minItems": 8}}}
+          },
+          {
+            "if": {"properties": {"firmware": {"enum": ["DSP204 V0104", "DSP204 V0104P"]}}},
+            "then": {"properties": {"inputs": {"maxItems": 2}, "outputs": {"maxItems": 4}}}
+          },
+          {
+            "if": {"properties": {"firmware": {"enum": ["DSP206 V0104", "DSP206 V0104P"]}}},
+            "then": {"properties": {"inputs": {"maxItems": 2}, "outputs": {"minItems": 6, "maxItems": 6}}}
+          }
+        ],
         "additionalProperties": false
       },
       "CrossoverOutput": {
@@ -2639,7 +3007,16 @@
             "type": "object",
             "properties": {
               "ok": {"type": "boolean", "const": true},
-              "readback": {"$ref": "#/components/schemas/CrossoverOutput"}
+              "readback": {
+                "type": "object",
+                "properties": {
+                  "channel": {"$ref": "#/components/schemas/ChannelId"},
+                  "hp": {"$ref": "#/components/schemas/CrossoverFilter"},
+                  "lp": {"$ref": "#/components/schemas/CrossoverFilter"}
+                },
+                "required": ["channel", "hp", "lp"],
+                "additionalProperties": false
+              }
             },
             "required": ["ok", "readback"],
             "additionalProperties": false

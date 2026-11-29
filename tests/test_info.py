@@ -144,6 +144,25 @@ def fir408_blocks():
 BLOCKS = fir408_blocks()
 
 
+COMPACT_TONE_PROFILES = (
+    ("DSP204 V0104", 0x0E, 24, 12),
+    ("DSP204 V0104P", 0x0E, 24, 12),
+    ("DSP206 V0104", 0x12, 28, 16),
+    ("DSP206 V0104P", 0x12, 28, 16),
+)
+
+
+def compact_tone_frame(profile, source, selector):
+    _, index, size, offset = profile
+    data = bytearray([0xA5] * size)
+    struct.pack_into("<HH", data, offset, source, selector)
+    return configuration_frame(index, data)
+
+
+def compact_tone_request(source, selector):
+    return with_checksum(bytes.fromhex("10 02 00 01 03 39") + bytes([source, selector, 0x10, 0x03]))
+
+
 def compact_v0104_handshake(name):
     encoded = name.encode("ascii") + b" "
     identity = with_checksum(bytes.fromhex("10 02 01 00") + bytes([1 + len(encoded), 0x13]) +
@@ -204,6 +223,87 @@ def v0104_crossover_blocks():
                          (2 * channel) % 21, (2 * channel + 1) % 21)
     return {index: configuration_frame(index, data[50 * index:50 * (index + 1)])
             for index in V0104_CROSSOVER_INDICES}
+
+
+def compact_crossover_data(output_count):
+    size = 724 if output_count == 4 else 928
+    data = bytearray([0xA5]) * size
+    records = (142, 282, *(310 + 100 * i for i in range(output_count)))
+    link_words = (154, 294, *(394 + 100 * i for i in range(output_count)))
+    for selector, (record, link) in enumerate(zip(records, link_words, strict=True)):
+        struct.pack_into("<HHBB", data, record, 170 + selector, 300 - selector, selector, 20 - selector)
+        struct.pack_into("<H", data, link, 1 << (selector if selector < 2 else selector - 2))
+    return data
+
+
+def compact_crossover_frames(data, indices):
+    return tuple(configuration_frame(index, data[50 * index:50 * (index + 1)]) for index in indices)
+
+
+def compact_scalar_data(count):
+    data = compact_crossover_data(count)
+    data[2:16] = b"Compact Preset"
+    gains = (148, 288, *(388 + 100 * i for i in range(count)))
+    names = (16, 156, *(296 + 100 * i for i in range(count)))
+    for index, (gain, name) in enumerate(zip(gains, names, strict=True)):
+        struct.pack_into("<HHH", data, gain, 280 + index, index % 2, 96 * index + 1)
+        data[name:name + 8] = f"Ch{index + 1}".encode().ljust(8, b" ")
+    struct.pack_into("<HH", data, 696 + 100 * (count - 4), 0xA582, 0x5A92)
+    return data
+
+
+def compact_status_indices(count, names=True):
+    return (0, 2, 3, *range(5, 6 + 2 * count)) if names else (2, 3, *range(5, 6 + 2 * count, 2))
+
+
+def compact_scalar_request(command, selector, target):
+    value = bytes((target,)) if command == 0x35 else struct.pack("<H", target)
+    return with_checksum(bytes((0x10, 2, 0, 1, 2 + len(value), command, selector)) + value + b"\x10\x03")
+
+
+def compact_peq_data(output_count):
+    data = compact_scalar_data(output_count)
+    for selector in range(2 + output_count):
+        base = 94 + 140 * selector if selector < 2 else 316 + 100 * (selector - 2)
+        count = 8 if selector < 2 else 9
+        for band in range(count):
+            struct.pack_into("<HHBB", data, base + 6 * band, 120 + band, 170 + band, 10 + band, band)
+        struct.pack_into("<H", data, 700 + 100 * (output_count - 4) + 2 * selector,
+                         0xA080 if selector < 2 else 0x5002)
+    global_address = 718 if output_count == 4 else 922
+    struct.pack_into("<HH", data, global_address, 0xA501, 0x5A20)
+    return data
+
+
+def compact_peq_request(selector, band, gain, frequency, q, kind, bypass):
+    return with_checksum(bytes((0x10, 2, 0, 1, 10, 0x33, selector, band)) +
+                         struct.pack("<HHBBB", gain, frequency, q, kind, bypass) + b"\x10\x03")
+
+
+def compact_matrix_data(outputs):
+    data = compact_scalar_data(outputs)
+    for output in range(outputs):
+        struct.pack_into("<HHH", data, 304 + 100 * output, output % 4, 80 + output, 218 + output)
+    return data
+
+
+def compact_matrix_request(opcode, selector, *values):
+    return with_checksum(bytes((0x10, 2, 0, 1, 2 + len(values), opcode, selector, *values, 0x10, 3)))
+
+
+def compact_dynamics_data(outputs):
+    data = compact_scalar_data(outputs)
+    for channel in range(2):
+        struct.pack_into("<4H", data, 24 + 140 * channel, 0, 99, 199, 90 + 2 * channel)
+    for channel in range(outputs):
+        struct.pack_into("<9H", data, 370 + 100 * channel, channel, 49, 499, 2, 220 - channel,
+                         59, 599, 3, 180 - channel)
+    return data
+
+
+def compact_dynamics_request(opcode, selector, *values):
+    records = struct.pack(f"<{len(values)}H", *values)
+    return with_checksum(bytes((0x10, 2, 0, 1, 2 + len(records), opcode, selector)) + records + b"\x10\x03")
 
 
 def v0104_matrix_blocks():
@@ -645,10 +745,12 @@ class InfoTest(unittest.TestCase):
                     self.assertNotEqual(result.returncode, 0)
                     self.assertEqual(result.stdout, "")
 
-    def test_v0104p_meter_support_keeps_configuration_operations_disabled(self):
+    def test_v0104p_rejects_configuration_operations_outside_its_supported_scope(self):
         for name in ("DSP204 V0104P", "DSP206 V0104P", "DSP408 V0104P"):
-            for options in (("--dump",), ("--status",), ("--channel-status",),
-                            ("--presets",), ("--set-gain", "Out1", "-14")):
+            unsupported = (("--presets",), ("--set-phase", "Out1", "normal"))
+            if name == "DSP408 V0104P":
+                unsupported += (("--dump",), ("--status",), ("--channel-status",), ("--set-gain", "Out1", "-14"))
+            for options in unsupported:
                 with self.subTest(firmware=name, options=options):
                     result = self.exchange(compact_v0104_handshake(name), options=options, shutdown_reply=False)
                     self.assertNotEqual(result.returncode, 0)
@@ -914,6 +1016,36 @@ class InfoTest(unittest.TestCase):
                     self.assertIsInstance(row[field], Decimal, field)
                     self.assertEqual(str(row[field]), value, field)
 
+    def test_compact_channel_status_and_text_read_only_physical_channels(self):
+        for count, name in ((4, "DSP204 V0104"), (4, "DSP204 V0104P"),
+                            (6, "DSP206 V0104"), (6, "DSP206 V0104P")):
+            data = compact_scalar_data(count)
+            for option in ("--channel-status", "--status", "--channels"):
+                with self.subTest(firmware=name, option=option):
+                    indices = compact_status_indices(count, option != "--channels")
+                    requests = (*REQUESTS, *map(block_request, indices))
+                    responses = (*compact_v0104_handshake(name), *compact_crossover_frames(data, indices))
+                    if option == "--status":
+                        requests += (METER_REQUEST,)
+                        responses += (V0104_METER_RESPONSE,)
+                    result = self.exchange(responses, options=(option,), requests=requests)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    ids = ["InA", "InB", *(f"Out{i}" for i in range(1, count + 1))]
+                    if option == "--channels":
+                        self.assertEqual([line.split()[0] for line in result.stdout.splitlines()[1:]], ids)
+                        continue
+                    reply = json.loads(result.stdout)
+                    self.assertEqual(reply["preset_name"], "Compact Preset")
+                    self.assertEqual([row["id"] for row in reply["channels"]], ids)
+                    for index, row in enumerate(reply["channels"]):
+                        self.assertEqual(row["name"], f"Ch{index + 1}")
+                        self.assertAlmostEqual(row["gain_db"], index / 10)
+                        self.assertAlmostEqual(row["delay_ms"], index + 1 / 96, places=5)
+                        self.assertEqual(row["phase"], "inverted" if index % 2 else "normal")
+                        mask, bit = (0xA582, index) if index < 2 else (0x5A92, index - 2)
+                        self.assertEqual(row["muted"], bool(mask & (1 << bit)))
+                        self.assertEqual("level_db" in row, option == "--status")
+
     def test_v0104_status_reads_channel_settings_and_optional_meters(self):
         blocks = v0104_status_blocks()
         # Out1's compressor settings are already in the status block set.
@@ -1082,18 +1214,115 @@ class InfoTest(unittest.TestCase):
                 self.assertEqual(result.stdout, "")
                 self.assertIn(f"DSP block 0x{index:02X}: unexpected block reply length", result.stderr)
 
+    def test_compact_test_tone_reads_the_addressed_short_block_for_each_identity(self):
+        for profile in COMPACT_TONE_PROFILES:
+            firmware, index, _, _ = profile
+            with self.subTest(firmware=firmware):
+                result = self.exchange((*compact_v0104_handshake(firmware), compact_tone_frame(profile, 3, 2)),
+                                       options=("--test-tone-json",), requests=(*REQUESTS, block_request(index)))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(json.loads(result.stdout), {
+                    "firmware": firmware, "source": "sine", "source_raw": 3,
+                    "sine_selector_raw": 2, "sine_frequency_hz": 31.5,
+                })
+
+    def test_compact_test_tone_reads_corrupt_words_without_truncation(self):
+        profile = COMPACT_TONE_PROFILES[0]
+        result = self.exchange((*compact_v0104_handshake(profile[0]), compact_tone_frame(profile, 259, 258)),
+                               options=("--test-tone-json",), requests=(*REQUESTS, block_request(profile[1])))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout), {
+            "firmware": profile[0], "source": None, "source_raw": 259,
+            "sine_selector_raw": 258, "sine_frequency_hz": None,
+        })
+
+    def test_compact_test_tone_source_preserves_the_fresh_selector(self):
+        for profile in COMPACT_TONE_PROFILES:
+            firmware, index, _, _ = profile
+            read = block_request(index)
+            with self.subTest(firmware=firmware):
+                result = self.exchange((*compact_v0104_handshake(firmware), compact_tone_frame(profile, 3, 30),
+                                        ACK, compact_tone_frame(profile, 1, 30)),
+                                       options=("--set-test-tone-source-json", "pink"),
+                                       requests=(*REQUESTS, read, compact_tone_request(1, 30), read))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(json.loads(result.stdout)["readback"], {
+                    "firmware": firmware, "source": "pink", "source_raw": 1,
+                    "sine_selector_raw": 30, "sine_frequency_hz": 20000,
+                })
+
+    def test_compact_test_tone_explicit_sine_and_analog_recovery(self):
+        profile = COMPACT_TONE_PROFILES[-1]
+        handshake = compact_v0104_handshake(profile[0])
+        read = block_request(profile[1])
+        corrupt = compact_tone_frame(profile, 3, 279)
+        for options, before, source, selector in (
+            (("--set-test-tone-source-json", "analog"), (corrupt,), 0, 0),
+            (("--set-test-tone-sine-json", "17"), (), 3, 17),
+        ):
+            with self.subTest(options=options):
+                result = self.exchange((*handshake, *before, ACK, compact_tone_frame(profile, source, selector)),
+                                       options=options,
+                                       requests=(*REQUESTS, *((read,) if before else ()),
+                                                 compact_tone_request(source, selector), read))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(json.loads(result.stdout)["readback"]["sine_selector_raw"], selector)
+        result = self.exchange((*handshake, corrupt), options=("--set-test-tone-source", "white"),
+                               requests=(*REQUESTS, read), shutdown_reply=False)
+        self.assertEqual(result.returncode, 11, result.stderr)
+        self.assertFalse(result.stdout)
+
+    def test_compact_test_tone_requires_exact_ack_and_both_readback_words(self):
+        profile = COMPACT_TONE_PROFILES[2]
+        setup, write, read = compact_v0104_handshake(profile[0]), compact_tone_request(3, 17), block_request(profile[1])
+        bad_ack = with_checksum(bytes.fromhex("10 02 01 00 02 01 FF 10 03"))
+        wrong_header = with_checksum(bytes.fromhex("10 02 02 00 01 01 10 03"))
+        for ack, readback in (
+            (bad_ack, ()), (wrong_header, ()),
+            (ACK, (compact_tone_frame(profile, 0x103, 17),)),
+            (ACK, (compact_tone_frame(profile, 3, 0x111),)),
+            (ACK, (v0104_block_response(profile[1], 27),)),
+            (ACK, (v0104_block_response(profile[1] - 1, 28),)),
+            (ACK, (b"",)),
+        ):
+            with self.subTest(ack=ack.hex(), readback=readback):
+                result = self.exchange((*setup, ack, *readback), options=("--set-test-tone-sine-json", "17"),
+                                       requests=(*REQUESTS, write, *((read,) if readback else ())))
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertFalse(result.stdout)
+
+    def test_compact_test_tone_rejects_unverified_firmware_before_writing(self):
+        for handshake in (RESPONSES, V0104_RESPONSES, compact_v0104_handshake("DSP206 V0104X")):
+            with self.subTest(identity=handshake[1]):
+                result = self.exchange(handshake, options=("--set-test-tone-sine", "0"), shutdown_reply=False)
+                self.assertIn("require DSP204 or DSP206", result.stderr)
+                self.assertNotEqual(result.returncode, 0)
+
+    def test_compact_test_tone_rejects_invalid_arguments_before_connecting(self):
+        for options in (("--set-test-tone-source", "4"), ("--set-test-tone-source", "noise"),
+                        ("--set-test-tone-sine", "31"), ("--set-test-tone-sine", "-1"),
+                        ("--set-test-tone-sine", "1.5"), ("--set-test-tone-sine", "")):
+            with self.subTest(options=options):
+                result = subprocess.run(RUNNER + [*options, BIND, "1"], capture_output=True, text=True, timeout=5)
+                self.assertEqual(result.returncode, 2, result.stderr)
+
     def test_compact_v0104_dump_uses_the_detected_configuration_geometry(self):
-        for name, last, final_size in (("DSP204 V0104", 0x0E, 24), ("DSP206 V0104", 0x12, 28)):
+        for name, last, final_size in (("DSP204 V0104", 0x0E, 24), ("DSP206 V0104", 0x12, 28),
+                                       ("DSP204 V0104P", 0x0E, 24), ("DSP206 V0104P", 0x12, 28)):
             handshake = compact_v0104_handshake(name)
             requests = (*REQUESTS, *(block_request(index) for index in range(last + 1)))
             blocks = [v0104_block_response(index, 50) for index in range(last)]
             with self.subTest(firmware=name, final_size=final_size):
-                result = self.exchange((*handshake, *blocks, v0104_block_response(last, final_size)),
-                                       options=("--dump",), requests=requests)
+                last_block = bytearray(v0104_block_response(last, final_size))
+                source = 7 + final_size - 12  # Outer frame and block headers occupy seven bytes.
+                last_block[source:source + 4] = b"\x03\x00\x11\x00"
+                last_frame = with_checksum(last_block[:-1])
+                result = self.exchange((*handshake, *blocks, last_frame), options=("--dump",), requests=requests)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 dump = json.loads(result.stdout)
                 self.assertEqual(dump["summary"], {"blocks_total": last + 1})
                 self.assertEqual([block["len"] for block in dump["blocks"]], [55] * last + [5 + final_size])
+                self.assertEqual(bytes.fromhex(dump["blocks"][-1]["raw_hex"]), last_frame)
             with self.subTest(firmware=name, final_size=50):
                 result = self.exchange((*handshake, *blocks, v0104_block_response(last, 50)),
                                        options=("--dump",), requests=requests)
@@ -1561,6 +1790,57 @@ class InfoTest(unittest.TestCase):
             "Out8 Route InB InA 0.0 dB InB 0.0 dB InC 0.0 dB InD 0.0 dB",
         ])
 
+    def test_compact_dynamics_reads_each_physical_bank(self):
+        for firmware in ("DSP204 V0104", "DSP204 V0104P", "DSP206 V0104", "DSP206 V0104P"):
+            count = 4 if firmware.startswith("DSP204") else 6
+            data = compact_dynamics_data(count)
+            outputs = tuple(range(7, 7 + 2 * count, 2))
+            output_names = tuple(f"Out{index + 1}" for index in range(count))
+            for option, indices, key, channels, last in (
+                ("--gates-json", (0, 3), "inputs", ("InA", "InB"),
+                 {"threshold_db": -44.0, "attack_ms": 1, "release_ms": 100, "hold_ms": 200}),
+                ("--output-compressors-json", outputs, "outputs", output_names,
+                 {"threshold_db": 20 - (count - 1) / 2, "attack_ms": 50, "release_ms": 500,
+                  "ratio": count - 1, "knee_db": 2}),
+                ("--limiters-json", outputs, "outputs", output_names,
+                 {"threshold_db": -(count - 1) / 2, "attack_ms": 60, "release_ms": 600,
+                  "ratio": 15, "knee_db": 3}),
+            ):
+                with self.subTest(firmware=firmware, option=option):
+                    result = self.exchange((*compact_v0104_handshake(firmware), *compact_crossover_frames(data, indices)),
+                                           options=(option,), requests=(*REQUESTS, *map(block_request, indices)))
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    result = json.loads(result.stdout)
+                    self.assertEqual(result["firmware"], firmware)
+                    self.assertEqual([row["channel"] for row in result[key]], list(channels))
+                    self.assertEqual(result[key][-1], {"channel": channels[-1], **last})
+
+    def test_compact_matrix_lists_only_physical_crosspoints(self):
+        for model, count in ((204, 4), (206, 6)):
+            indices = tuple(range(6, 6 + 2 * count, 2))
+            data = compact_matrix_data(count)
+            for suffix in ("", "P"):
+                firmware = f"DSP{model} V0104{suffix}"
+                for option in ("--matrix", "--matrix-json"):
+                    with self.subTest(firmware=firmware, option=option):
+                        reply = self.exchange((*compact_v0104_handshake(firmware), *compact_crossover_frames(data, indices)),
+                                              options=(option,), requests=(*REQUESTS, *map(block_request, indices)))
+                        self.assertEqual(reply.returncode, 0, reply.stderr)
+                        channels = [f"Out{output + 1}" for output in range(count)]
+                        if option == "--matrix":
+                            self.assertEqual([line.split()[0] for line in reply.stdout.splitlines()[1:]], channels)
+                            self.assertNotIn("InC", reply.stdout)
+                            continue
+                        result = json.loads(reply.stdout)
+                        self.assertEqual(result["firmware"], firmware)
+                        self.assertEqual([row["channel"] for row in result["outputs"]], channels)
+                        for output, row in enumerate(result["outputs"]):
+                            self.assertEqual([point["channel"] for point in row["inputs"]], ["InA", "InB"])
+                            self.assertEqual([point["enabled"] for point in row["inputs"]],
+                                             [bool(output & bit) for bit in (1, 2)])
+                            self.assertEqual([point["gain_db"] for point in row["inputs"]],
+                                             [round((80 + output) / 10 - 28, 1), round((218 + output) / 10 - 28, 1)])
+
     def test_v0104_matrix_decodes_all_crosspoints_and_only_defined_route_bits(self):
         blocks = v0104_matrix_blocks()
         responses = (*V0104_RESPONSES, *blocks.values())
@@ -1678,6 +1958,48 @@ class InfoTest(unittest.TestCase):
                 )):
                     self.assertEqual(row[pass_name]["mode"], CROSSOVER_MODE_LABELS[(2 * channel + pass_index) % 21])
                     self.assertAlmostEqual(row[pass_name]["frequency_hz"], 1000 * 2 ** ((raw - 170) / 30), delta=0.005)
+
+    def test_compact_crossovers_read_only_physical_channels(self):
+        for model, count in ((204, 4), (206, 6)):
+            indices = (2, 5, *range(6, 6 + 2 * count, 2))
+            data = compact_crossover_data(count)
+            for suffix in ("", "P"):
+                identity = f"DSP{model} V0104{suffix}"
+                for option in ("--crossovers", "--crossovers-json"):
+                    with self.subTest(identity=identity, option=option):
+                        result = self.exchange((*compact_v0104_handshake(identity),
+                                                *compact_crossover_frames(data, indices)), options=(option,),
+                                               requests=(*REQUESTS, *map(block_request, indices)))
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        names = ("InA", "InB", *(f"Out{i}" for i in range(1, count + 1)))
+                        if option == "--crossovers":
+                            self.assertEqual([line.split()[0] for line in result.stdout.splitlines()[1:]],
+                                             [channel for channel in names for _ in range(2)])
+                            continue
+                        result = json.loads(result.stdout)
+                        self.assertEqual(result["firmware"], identity)
+                        self.assertEqual([row["channel"] for row in result["inputs"]], list(names[:2]))
+                        self.assertEqual([row["channel"] for row in result["outputs"]], list(names[2:]))
+                        for selector, row in enumerate(result["inputs"] + result["outputs"]):
+                            for key, raw, mode in (("hp", 170 + selector, selector),
+                                                   ("lp", 300 - selector, 20 - selector)):
+                                self.assertEqual(row[key]["mode"], CROSSOVER_MODE_LABELS[mode])
+                                self.assertAlmostEqual(row[key]["frequency_hz"],
+                                                       1000 * 2 ** ((raw - 170) / 30), delta=0.005)
+
+    def test_compact_crossover_rejects_short_block_or_invalid_last_mode(self):
+        indices = (2, 5, 6, 8, 10, 12)
+        data = compact_crossover_data(4)
+        data[615] = 21
+        for last, expected in ((configuration_frame(12, bytes(49)), "unexpected block reply length"),
+                               (compact_crossover_frames(data, (12,))[0], "invalid raw crossover value")):
+            with self.subTest(error=expected):
+                result = self.exchange((*compact_v0104_handshake("DSP204 V0104P"),
+                                        *compact_crossover_frames(data, indices[:-1]), last),
+                                       options=("--crossovers-json",), requests=(*REQUESTS, *map(block_request, indices)))
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual(result.stdout, "")
+                self.assertIn(expected, result.stderr)
 
     def test_v0104_crossover_reads_reject_invalid_mode_or_incomplete_split_block(self):
         blocks = v0104_crossover_blocks()
@@ -2349,6 +2671,65 @@ class InfoTest(unittest.TestCase):
                 with self.assertRaises(BlockingIOError):
                     server.accept()
 
+    def test_compact_crossover_writes_only_selected_pass_with_native_selector(self):
+        for identity, count, name, address, block, bank, request in (
+            ("DSP204 V0104", 4, "InB", 282, 5, (3, 5), bytes.fromhex("32 01 aa 00 14")),
+            ("DSP206 V0104P", 6, "Out6", 810, 16, (7, 9, 11, 13, 15, 17), bytes.fromhex("31 07 aa 00 14")),
+        ):
+            with self.subTest(firmware=identity):
+                hp = request[0] == 0x32
+                before = compact_crossover_data(count)
+                after = bytearray(before)
+                struct.pack_into("<H", after, address + (0 if hp else 2), 170)
+                after[address + (4 if hp else 5)] = 20
+                indices = (*bank, block) if block not in bank else bank
+                frames = (*compact_v0104_handshake(identity), *compact_crossover_frames(before, indices), ACK,
+                          *compact_crossover_frames(after, indices))
+                reads = tuple(map(block_request, indices))
+                result = self.exchange(frames, options=("--set-crossover-json", name, "hp" if hp else "lp", "1000", "lr48"),
+                                       requests=(*REQUESTS, *reads, with_checksum(b"\x10\x02\x00\x01\x05" + request + b"\x10\x03"), *reads))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                reply = json.loads(result.stdout)
+                self.assertEqual(reply["readback"]["channel"], name)
+                self.assertEqual(reply["readback"]["hp" if hp else "lp"], {"frequency_hz": 1000, "mode": "lr48"})
+
+    def test_compact_crossover_writes_require_independent_physical_channel(self):
+        identity = compact_v0104_handshake("DSP204 V0104P")
+        data = compact_crossover_data(4)
+        struct.pack_into("<H", data, 394, 3)
+        struct.pack_into("<H", data, 494, 0)
+        bank = (7, 9, 11, 13)
+        frames = (*identity, *compact_crossover_frames(data, bank))
+        for name in ("Out1", "Out2"):
+            with self.subTest(channel=name):
+                result = self.exchange(frames, options=("--set-crossover", name, "hp", "60", "lr24"),
+                                       requests=(*REQUESTS, *map(block_request, bank)))
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("independent", result.stderr)
+                self.assertEqual(result.stdout, "")
+        result = self.exchange(identity, options=("--set-crossover", "Out5", "hp", "60", "lr24"))
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn("physical channel", result.stderr)
+
+    def test_compact_crossover_write_detects_mismatched_companion_or_changed_links(self):
+        identity = compact_v0104_handshake("DSP204 V0104")
+        before = compact_crossover_data(4)
+        indices = (3, 5, 2)
+        reads = tuple(map(block_request, indices))
+        command = with_checksum(bytes.fromhex("10 02 00 01 05 32 00 AA 00 14 10 03"))
+        for offset in (147, 154):
+            with self.subTest(changed_offset=offset):
+                after = bytearray(before)
+                after[146] = 20
+                after[offset] ^= 1
+                result = self.exchange((*identity, *compact_crossover_frames(before, indices), ACK,
+                                        *compact_crossover_frames(after, indices)),
+                                       options=("--set-crossover", "InA", "hp", "1000", "lr48"),
+                                       requests=(*REQUESTS, *reads, command, *reads))
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn("readback", result.stderr)
+                self.assertEqual(result.stdout, "")
+
     def test_crossover_hp_write_preserves_q_in_the_split_out2_record(self):
         before = block_changed(0x0E, 3, 0x0B)
         after = block_fields(0x0E, (0, b"\x13"), (3, b"\x0B"))
@@ -2448,7 +2829,7 @@ class InfoTest(unittest.TestCase):
 
     def test_crossover_write_rejects_invalid_options_before_connecting(self):
         for options, error in (
-            (("InA", "hp", "40", "bw48"), r"channel|output"),
+            (("InC", "hp", "40", "bw48"), r"channel|output"),
             (("Out9", "hp", "40", "bw48"), r"channel|output"),
             (("Out2", "band", "40", "bw48"), r"hp|lp"),
             (("Out2", "hp", "40", "lr18"), r"[Mm]ode"),
@@ -2932,6 +3313,85 @@ class InfoTest(unittest.TestCase):
                       for band, (frequency, q, gain, kind) in enumerate(expected, start=1)),
                 ])
 
+    def test_compact_peq_reads_split_records_and_separate_global_bypass(self):
+        cases = (("DSP204 V0104", 4, "InB", (4, 5, 14), 8, False),
+                 ("DSP204 V0104P", 4, "Out4", (12, 13, 14), 9, False),
+                 ("DSP206 V0104", 6, "InA", (1, 2, 18), 8, True),
+                 ("DSP206 V0104P", 6, "Out6", (16, 17, 18), 9, True))
+        for firmware, outputs, channel, indices, count, global_bypass in cases:
+            with self.subTest(firmware=firmware, channel=channel):
+                data = compact_peq_data(outputs)
+                result = self.exchange((*compact_v0104_handshake(firmware), *compact_crossover_frames(data, indices)),
+                                       options=("--peq-json", channel), requests=(*REQUESTS, *map(block_request, indices)))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                reply = json.loads(result.stdout)
+                self.assertEqual((reply["firmware"], reply["channel"], reply["global_bypass"]),
+                                 (firmware, channel, global_bypass))
+                self.assertEqual([row["band"] for row in reply["bands"]], list(range(1, count + 1)))
+                self.assertEqual([row["bypass"] for row in reply["bands"]],
+                                 [index == (7 if count == 8 else 1) for index in range(count)])
+                self.assertEqual([row["type"] for row in reply["bands"]],
+                                 ["peak", "low-shelf", "high-shelf", "lp6", "lp12", "hp6", "hp12", "allpass1", "allpass2"][:count])
+                self.assertAlmostEqual(reply["bands"][0]["q"], 0.698931, places=6)
+                self.assertEqual(reply["bands"][0]["frequency_hz"], 1000)
+
+    def test_compact_peq_write_requires_independent_physical_channel_and_exact_ack(self):
+        identity = compact_v0104_handshake("DSP204 V0104P")
+        options = ("--set-peq", "Out4", "9", "1000", "0.71", "12", "allpass2", "on")
+        before = compact_peq_data(4)
+        indices = (7, 9, 11, 13, 12, 13, 14)
+        reads = tuple(map(block_request, indices))
+        command = compact_peq_request(5, 8, 240, 170, 10, 8, 1)
+        after = bytearray(before)
+        struct.pack_into("<HHBB", after, 664, 240, 170, 10, 8)
+        struct.pack_into("<H", after, 710, 0x5102)
+        for outcome in ("confirmed", "ack", "other-band", "other-mask-bit", "global-mask", "link"):
+            with self.subTest(outcome=outcome):
+                result_data = bytearray(after)
+                address = {"other-band": 658, "other-mask-bit": 710, "global-mask": 719, "link": 394}.get(outcome)
+                if address is not None:
+                    result_data[address] ^= 1
+                bad_ack = with_checksum(bytes.fromhex("10 02 01 00 02 01 00 10 03"))
+                replies = (*identity, *compact_crossover_frames(before, indices), bad_ack if outcome == "ack" else ACK)
+                requests = (*REQUESTS, *reads, command)
+                if outcome != "ack":
+                    replies += compact_crossover_frames(result_data, indices)
+                    requests += reads
+                result = self.exchange(replies, options=options, requests=requests)
+                if outcome == "confirmed":
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertIn("ACK and readback confirmed", result.stdout)
+                else:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("ACK is missing or invalid" if outcome == "ack" else "readback", result.stderr)
+                    self.assertEqual(result.stdout, "")
+        struct.pack_into("<H", before, 394, 9)
+        struct.pack_into("<H", before, 694, 0)
+        result = self.exchange((*identity, *compact_crossover_frames(before, indices[:4])),
+                               options=options, requests=(*REQUESTS, *reads[:4]))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("independent", result.stderr)
+        for command in (("--peq-json", "InC"), ("--peq", "Out5"), (options[0], "Out5", *options[2:])):
+            result = self.exchange(identity, options=command)
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertIn("physical channel", result.stderr)
+
+    def test_compact_peq_gain_truncates_signed_tenths_like_original_editor(self):
+        identity = compact_v0104_handshake("DSP206 V0104P")
+        before = compact_peq_data(6)
+        indices = (7, 9, 11, 13, 15, 17, 16, 17, 18)
+        reads = tuple(map(block_request, indices))
+        for gain_db, gain_raw in (("3.19", 151), ("-3.19", 89), ("0.1", 121), ("-0.1", 119), ("0.7", 127)):
+            with self.subTest(gain=gain_db):
+                after = bytearray(before)
+                struct.pack_into("<HHBB", after, 864, gain_raw, 170, 10, 0)
+                command = compact_peq_request(7, 8, gain_raw, 170, 10, 0, 0)
+                replies = (*identity, *compact_crossover_frames(before, indices), ACK,
+                           *compact_crossover_frames(after, indices))
+                options = ("--set-peq", "Out6", "9", "1000", "0.71", gain_db, "peak", "off")
+                result = self.exchange(replies, options=options, requests=(*REQUESTS, *reads, command, *reads))
+                self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_peq_write_encodes_quantized_values_and_verifies_split_input_band(self):
         first = block_fields(0x01, (48, bytes.fromhex("59 00")))
         second = block_fields(0x02, (0, bytes.fromhex("04 01 13 01")))
@@ -3011,7 +3471,7 @@ class InfoTest(unittest.TestCase):
                 self.assertIn("readback", result.stderr)
                 self.assertEqual(result.stdout, "")
 
-    def test_peq_commands_require_fir408_v0113p(self):
+    def test_peq_commands_require_supported_firmware(self):
         identity = with_checksum(bytes.fromhex("10 02 01 00 0E 13") + b"FIR408 V0114P\x10\x03")
         for options in (("--peq", "InA"), INA_PEQ4_OPTIONS):
             with self.subTest(options=options):
@@ -3072,6 +3532,176 @@ class InfoTest(unittest.TestCase):
         self.assertIn("readback", result.stderr)
         self.assertEqual(result.stdout, "")
 
+    def test_compact_matrix_writes_allow_linked_channels_but_confirm_one_row(self):
+        data = compact_matrix_data(4)
+        struct.pack_into("<H", data, 394, 9)  # Out1 owns a link group containing Out4.
+        struct.pack_into("<H", data, 694, 0)
+        handshake = compact_v0104_handshake("DSP204 V0104P")
+        indices = (7, 9, 11, 13, 12)
+        reads = tuple(map(block_request, indices))
+        cases = (
+            (("--set-route", "Out4", "InB"), compact_matrix_request(0x3A, 5, 2), 604, 2, "Route InB"),
+            (("--set-matrix-gain", "Out4", "InA", "-6.29"), compact_matrix_request(0x41, 5, 0, 218, 0), 606, 218, "-6.2 dB"),
+            (("--set-matrix-gain", "Out4", "InB", "-20.4"), compact_matrix_request(0x41, 5, 1, 80, 0), 608, 80, "-20.0 dB"),
+            (("--set-matrix-gain", "Out4", "InB", "-20.9"), compact_matrix_request(0x41, 5, 1, 79, 0), 608, 79, "-20.5 dB"),
+        )
+        for options, command, address, target, text in cases:
+            with self.subTest(options=options):
+                changed = bytearray(data)
+                struct.pack_into("<H", changed, address, target)
+                reply = self.exchange((*handshake, *compact_crossover_frames(data, indices), ACK,
+                                       *compact_crossover_frames(changed, indices)), options=options,
+                                      requests=(*REQUESTS, *reads, command, *reads))
+                self.assertEqual(reply.returncode, 0, reply.stderr)
+                self.assertIn(text, reply.stdout)
+                self.assertIn("ACK and readback confirmed", reply.stdout)
+
+    def test_compact_dynamics_writes_exact_dense_records_and_confirms_readback(self):
+        firmware = "DSP206 V0104P"
+        handshake = compact_v0104_handshake(firmware)
+        data = compact_dynamics_data(6)
+        outputs = (7, 9, 11, 13, 15, 17, 17)
+        for args, indices, opcode, selector, offset, values, text in (
+            (("--set-gate", "InB", "-45.5", "11", "200", "99"), (3, 5, 3),
+             0x3E, 1, 164, (10, 199, 98, 89), "InB Gate Threshold -45.5 dB"),
+            (("--set-output-compressor", "Out6", "-12.5", "9", "62", "527", "4"), outputs,
+             0x30, 7, 870, (9, 61, 526, 4, 155), "Out6 Output Compressor Threshold -12.5 dB Ratio 9"),
+            (("--set-limiter", "Out6", "-11.0", "15", "57", "497", "5"), outputs,
+             0x3F, 7, 880, (56, 496, 5, 158), "Out6 Limiter Threshold -11.0 dB Ratio 15"),
+        ):
+            with self.subTest(args=args):
+                changed = bytearray(data)
+                struct.pack_into(f"<{len(values)}H", changed, offset, *values)
+                reads = tuple(map(block_request, indices))
+                command = compact_dynamics_request(opcode, selector, *values)
+                reply = self.exchange((*handshake, *compact_crossover_frames(data, indices), ACK,
+                                       *compact_crossover_frames(changed, indices)), options=args,
+                                      requests=(*REQUESTS, *reads, command, *reads))
+                self.assertEqual(reply.returncode, 0, reply.stderr)
+                self.assertIn(text, reply.stdout)
+                self.assertIn("ACK and readback confirmed", reply.stdout)
+
+    def test_compact_dynamics_rejects_linked_bank_and_nonphysical_targets_before_writing(self):
+        handshake = compact_v0104_handshake("DSP204 V0104")
+        ordinary_operation = ("--set-input-compressor", "InB", "-43", "1", "88", "101", "3", "1000", "0")
+        for args, status in ((("--set-gate", "InC", "-43", "88", "101", "102"), 2),
+                             (("--set-output-compressor", "Out5", "-43", "1", "88", "101", "3"), 2),
+                             (("--set-limiter", "Out4", "-43", "1", "88", "101", "3"), 2),
+                             (ordinary_operation, 1)):
+            with self.subTest(args=args):
+                reply = self.exchange(handshake, options=args, requests=REQUESTS)
+                self.assertEqual(reply.returncode, status, reply.stderr)
+                self.assertEqual(reply.stdout, "")
+
+        for identity in (RESPONSES, V0104_RESPONSES, compact_v0104_handshake("DSP206 V0104X")):
+            for args in (("--output-compressors-json",), ("--set-output-compressor", "Out1", "-43", "1", "88", "101", "3")):
+                with self.subTest(args=args, identity=identity[1]):
+                    reply = self.exchange(identity, options=args, requests=REQUESTS)
+                    self.assertEqual(reply.returncode, 1, reply.stderr)
+                    self.assertIn("require DSP204 or DSP206", reply.stderr)
+                    self.assertEqual(reply.stdout, "")
+
+        data = compact_dynamics_data(4)
+        struct.pack_into("<H", data, 394, 9)
+        struct.pack_into("<H", data, 694, 0)
+        indices = (7, 9, 11, 13)
+        for channel in ("Out1", "Out4"):
+            args = ("--set-limiter", channel, "-43", "15", "88", "101", "3")
+            reply = self.exchange((*handshake, *compact_crossover_frames(data, indices)), options=args,
+                                  requests=(*REQUESTS, *map(block_request, indices)))
+            self.assertEqual(reply.returncode, 8, reply.stderr)
+            self.assertIn("independent", reply.stderr)
+
+    def test_compact_dynamics_rejects_unexpected_companion_and_link_changes(self):
+        handshake = compact_v0104_handshake("DSP204 V0104P")
+        data = compact_dynamics_data(4)
+        indices = (7, 9, 11, 13, 13)
+        reads = tuple(map(block_request, indices))
+        args = ("--set-output-compressor", "Out4", "-12.5", "9", "62", "527", "4")
+        command = compact_dynamics_request(0x30, 5, 9, 61, 526, 4, 155)
+        for changed_word in (670, 680, 394):
+            with self.subTest(changed_word=changed_word):
+                changed = bytearray(data)
+                struct.pack_into("<5H", changed, 670, 9, 61, 526, 4, 155)
+                changed[changed_word] ^= 1
+                reply = self.exchange((*handshake, *compact_crossover_frames(data, indices), ACK,
+                                       *compact_crossover_frames(changed, indices)), options=args,
+                                      requests=(*REQUESTS, *reads, command, *reads))
+                self.assertEqual(reply.returncode, 1, reply.stderr)
+                self.assertIn("readback", reply.stderr)
+                self.assertEqual(reply.stdout, "")
+
+    def test_compact_matrix_rejects_nonphysical_and_unknown_inputs_before_writing(self):
+        name = "DSP206 V0104"
+        handshake = compact_v0104_handshake(name)
+        cases = (("--set-route", "Out7", "InA"), ("--set-route", "Out6", "InA+InC"),
+                 ("--set-matrix-gain", "Out6", "InC", "-6"))
+        for options in cases:
+            with self.subTest(options=options):
+                result = self.exchange(handshake, options=options)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn("physical", result.stderr)
+        indices = (7, 9, 11, 13, 15, 17, 16)
+        data = compact_matrix_data(6)
+        for changed_address, changed in ((804, 0x8001), (808, 281)):
+            altered = bytearray(data)
+            struct.pack_into("<H", altered, changed_address, changed)
+            result = self.exchange((*handshake, *compact_crossover_frames(altered, indices)),
+                                   options=("--set-route", "Out6", "InA"),
+                                   requests=(*REQUESTS, *map(block_request, indices)))
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(result.stdout, "")
+
+    def test_compact_matrix_preserves_uninterpreted_output_links(self):
+        data = compact_matrix_data(4)
+        struct.pack_into("<H", data, 694, 0x8120)
+        changed = bytearray(data)
+        struct.pack_into("<H", changed, 604, 1)
+        indices = (7, 9, 11, 13, 12)
+        reads = tuple(map(block_request, indices))
+        command = compact_matrix_request(0x3A, 5, 1)
+        reply = self.exchange((*compact_v0104_handshake("DSP204 V0104"), *compact_crossover_frames(data, indices),
+                               ACK, *compact_crossover_frames(changed, indices)),
+                              options=("--set-route", "Out4", "InA"), requests=(*REQUESTS, *reads, command, *reads))
+        self.assertEqual(reply.returncode, 0, reply.stderr)
+        self.assertIn("ACK and readback confirmed", reply.stdout)
+
+    def test_compact_matrix_rejects_unknown_rows_without_partial_read(self):
+        identity = compact_v0104_handshake("DSP204 V0104P")
+        indices = (6, 8, 10, 12)
+        for address, word in ((604, 0x8001), (608, 281)):
+            with self.subTest(address=address):
+                data = compact_matrix_data(4)
+                struct.pack_into("<H", data, address, word)
+                reply = self.exchange((*identity, *compact_crossover_frames(data, indices)),
+                                      options=("--matrix-json",), requests=(*REQUESTS, *map(block_request, indices)))
+                self.assertEqual(reply.returncode, 1)
+                self.assertIn("invalid raw", reply.stderr)
+                self.assertEqual(reply.stdout, "")
+
+    def test_compact_matrix_requires_exact_ack_and_unchanged_companion_data(self):
+        data = compact_matrix_data(6)
+        setup = compact_v0104_handshake("DSP206 V0104P")
+        options = ("--set-matrix-gain", "Out6", "InB", "-6.29")
+        indices = (7, 9, 11, 13, 15, 17, 16)
+        reads = tuple(map(block_request, indices))
+        command = compact_matrix_request(0x41, 7, 1, 218, 0)
+        malformed_ack = with_checksum(bytes.fromhex("10 02 01 00 02 01 00 10 03"))
+        for address in (None, 804, 806, 808, 894):
+            with self.subTest(address=address):
+                changed = bytearray(data)
+                struct.pack_into("<H", changed, 808, 218)
+                replies = (*setup, *compact_crossover_frames(data, indices), ACK if address else malformed_ack)
+                requests = (*REQUESTS, *reads, command)
+                if address:
+                    changed[address] ^= 1
+                    replies += compact_crossover_frames(changed, indices)
+                    requests += reads
+                result = self.exchange(replies, options=options, requests=requests)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("readback" if address else "ACK is missing or invalid", result.stderr)
+                self.assertEqual(result.stdout, "")
+
     def test_matrix_gain_rounds_and_reads_out3_ind_from_block_10(self):
         result = self.exchange(
             (*RESPONSES, ACK, block_fields(0x10, (0, b"\x17\x01"))),
@@ -3127,6 +3757,78 @@ class InfoTest(unittest.TestCase):
                 self.assertEqual(result.stdout, "")
                 with self.assertRaises(BlockingIOError):
                     server.accept()
+
+    def test_compact_scalar_writes_use_dense_selectors_and_verified_readback(self):
+        cases = (
+            ("DSP204 V0104", 4, "gain", "Out4", "0.1", 0x34, 5, 281, 688, 281, "gain_db", 0.1),
+            ("DSP206 V0104P", 6, "delay", "Out6", "1.01", 0x38, 7, 96, 892, 96, "delay_ms", 1.0),
+            ("DSP204 V0104P", 4, "mute", "Out4", "on", 0x35, 5, 1, 698, 0x5A9A, "muted", True),
+            ("DSP204 V0104", 4, "mute", "InB", "off", 0x35, 1, 0, 696, 0xA580, "muted", False),
+            ("DSP206 V0104", 6, "delay", "InA", "1.01", 0x38, 0, 96, 152, 96, "delay_ms", 1.0),
+        )
+        for identity, count, op, channel, value, opcode, selector, raw, address, expected, key, result in cases:
+            with self.subTest(identity=identity, operation=op, channel=channel):
+                before = compact_scalar_data(count)
+                after = bytearray(before)
+                struct.pack_into("<H", after, address, expected)
+                indices = (3, 5, address // 50) if channel.startswith("In") else tuple(range(7, 6 + 2 * count, 2))
+                reads = tuple(map(block_request, indices))
+                responses = (*compact_v0104_handshake(identity), *compact_crossover_frames(before, indices), ACK,
+                             *compact_crossover_frames(after, indices))
+                request = compact_scalar_request(opcode, selector, raw)
+                reply = self.exchange(responses, options=(f"--set-{op}-json", channel, value),
+                                      requests=(*REQUESTS, *reads, request, *reads))
+                self.assertEqual(reply.returncode, 0, reply.stderr)
+                self.assertEqual(json.loads(reply.stdout), {"ok": True, "readback": {"id": channel, key: result}})
+
+    def test_compact_scalar_write_rejects_linked_or_nonexistent_targets(self):
+        firmware = compact_v0104_handshake("DSP204 V0104")
+        before = compact_scalar_data(4)
+        struct.pack_into("<H", before, 394, 3)
+        struct.pack_into("<H", before, 494, 0)
+        indices = (7, 9, 11, 13)
+        for channel in ("Out1", "Out2", "Out5", "InC"):
+            with self.subTest(channel=channel):
+                reads = indices if channel in ("Out1", "Out2") else ()
+                result = self.exchange((*firmware, *compact_crossover_frames(before, reads)),
+                                       options=("--set-mute", channel, "on"),
+                                       requests=(*REQUESTS, *map(block_request, reads)))
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("independent" if reads else "physical channel", result.stderr)
+                self.assertEqual(result.stdout, "")
+
+    def test_compact_scalar_checks_other_owners_in_the_target_bank(self):
+        firmware = compact_v0104_handshake("DSP206 V0104P")
+        before = compact_scalar_data(6)
+        struct.pack_into("<H", before, 394, 3)  # Out2 still claims ownership of the same bit.
+        indices = (7, 9, 11, 13, 15, 17)
+        result = self.exchange((*firmware, *compact_crossover_frames(before, indices)),
+                               options=("--set-gain", "Out6", "0.1"), requests=(*REQUESTS, *map(block_request, indices)))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("independent", result.stderr)
+        self.assertEqual(result.stdout, "")
+
+    def test_compact_mute_requires_exact_ack_and_preserves_other_bits_and_links(self):
+        firmware = compact_v0104_handshake("DSP204 V0104")
+        before = compact_scalar_data(4)
+        indices = (7, 9, 11, 13)
+        reads = tuple(map(block_request, indices))
+        request = compact_scalar_request(0x35, 5, 1)
+        bad_ack = with_checksum(bytes.fromhex("10 02 01 00 02 01 00 10 03"))
+        for outcome in ("ack", "companion", "links"):
+            with self.subTest(outcome=outcome):
+                after = bytearray(before)
+                struct.pack_into("<H", after, 698, 0xDA9A if outcome == "companion" else 0x5A9A)
+                if outcome == "links":
+                    struct.pack_into("<H", after, 394, 3)
+                result = self.exchange((*firmware, *compact_crossover_frames(before, indices),
+                                        bad_ack if outcome == "ack" else ACK,
+                                        *(() if outcome == "ack" else compact_crossover_frames(after, indices))),
+                                       options=("--set-mute", "Out4", "on"),
+                                       requests=(*REQUESTS, *reads, request, *(() if outcome == "ack" else reads)))
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("ACK is missing or invalid" if outcome == "ack" else "readback", result.stderr)
+                self.assertEqual(result.stdout, "")
 
     def test_gain_sends_rounded_value_and_verifies_ack_then_requested_block(self):
         block = block_changed(28, 24, 139)

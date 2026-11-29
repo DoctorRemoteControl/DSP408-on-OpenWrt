@@ -7,6 +7,10 @@ initLanguage();
 const inputIds = ["InA", "InB", "InC", "InD"];
 const outputIds = ["Out1", "Out2", "Out3", "Out4", "Out5", "Out6", "Out7", "Out8"];
 const miniFirmware = new Set(["4x4MINI V010", "4x4MINIPRO V010"]);
+const compactOutputCounts = new Map([
+  ["DSP204 V0104", 4], ["DSP204 V0104P", 4],
+  ["DSP206 V0104", 6], ["DSP206 V0104P", 6],
+]);
 const minimumLevel = -60;
 const maximumLevel = 40;
 const levelFormat = new Intl.NumberFormat(locale, {
@@ -30,6 +34,12 @@ const outputs = document.querySelector("#outputs");
 const inputIndicators = document.querySelector("#input-indicators");
 const inputSignal = document.querySelector("#input-signal");
 const inputClip = document.querySelector("#input-clip");
+const crossoverPanel = document.querySelector("#compact-crossovers");
+const crossoverButton = document.querySelector("#read-crossovers");
+const crossoverFeedback = document.querySelector("#crossover-feedback");
+const crossoverTable = document.querySelector("#compact-crossover-table");
+const cutoffFormat = new Intl.NumberFormat(locale, { maximumFractionDigits: 2 });
+let crossoverFirmware;
 let levelLeds;
 
 function createChannels(ids, container) {
@@ -98,11 +108,7 @@ function formatIndicator(value) {
 
 function renderSample(sample, recordedAt) {
   const date = new Date(recordedAt);
-  const outputCounts = {
-    "DSP204 V0104": 4, "DSP204 V0104P": 4,
-    "DSP206 V0104": 6, "DSP206 V0104P": 6,
-  };
-  const compactOutputs = Object.hasOwn(outputCounts, sample?.firmware) ? outputCounts[sample.firmware] : null;
+  const compactOutputs = compactOutputCounts.get(sample?.firmware);
   const mini = miniFirmware.has(sample?.firmware);
   const physicalInputs = compactOutputs ? inputIds.slice(0, 2) : inputIds;
   const physicalOutputs = outputIds.slice(0, mini ? 4 : compactOutputs ?? outputIds.length);
@@ -134,6 +140,13 @@ function renderSample(sample, recordedAt) {
     inputSignal.textContent = formatIndicator(sample.input_signal);
     inputClip.textContent = formatIndicator(sample.input_clip);
   }
+  const identity = compactOutputs ? sample.firmware : undefined;
+  if (identity !== crossoverFirmware) {
+    crossoverTable.hidden = true;
+    crossoverFeedback.textContent = "";
+    crossoverFirmware = identity;
+  }
+  crossoverPanel.hidden = !crossoverFirmware;
   firmware.textContent = `Firmware ${sample.firmware}`;
   lastReading.dateTime = recordedAt;
   lastReading.textContent = timeFormat.format(date);
@@ -153,6 +166,66 @@ async function readJson(url, options) {
   }
   return data;
 }
+
+function crossoverRows(data, identity) {
+  if (data?.firmware !== identity) {
+    throw new Error(t("DSP firmware does not match the last device status reading"));
+  }
+  const filterText = (filter, id) => {
+    const mode = filter?.mode;
+    if (!Number.isFinite(filter?.frequency_hz) || filter.frequency_hz <= 0 ||
+        !/^(bypass|bw(?:6|12|18|24|30|36|42|48)|bs(?:6|12|18|24|30|36|42|48)|lr(?:12|24|36|48))$/.test(mode)) {
+      throw new Error(t("Invalid crossover settings for {0}", id));
+    }
+    const label = mode === "bypass" ? t("Bypass") : mode.toUpperCase();
+    return `${cutoffFormat.format(filter.frequency_hz)} Hz · ${label}`;
+  };
+  const rows = [];
+  for (const [group, ids] of [[data.inputs, inputIds.slice(0, 2)],
+                              [data.outputs, outputIds.slice(0, compactOutputCounts.get(identity))]]) {
+    for (const [index, id] of ids.entries()) {
+      const channel = group?.[index];
+      if (!Array.isArray(group) || group.length !== ids.length || channel?.channel !== id) {
+        throw new Error(t("Missing crossover settings for {0}", id));
+      }
+      const row = document.createElement("tr");
+      const heading = document.createElement("th");
+      heading.scope = "row";
+      heading.textContent = id;
+      row.append(heading);
+      for (const pass of ["hp", "lp"]) {
+        const cell = document.createElement("td");
+        cell.textContent = filterText(channel[pass], id);
+        row.append(cell);
+      }
+      rows.push(row);
+    }
+  }
+  return rows;
+}
+
+crossoverButton.addEventListener("click", async () => {
+  const identity = crossoverFirmware;
+  if (!identity || crossoverButton.disabled) return;
+  crossoverButton.disabled = true;
+  crossoverFeedback.textContent = t("Reading crossovers…");
+  try {
+    const data = await readJson("./cgi-bin/dsp/v1/crossovers-json", {
+      method: "GET",
+      headers: { "X-HTTP-Method-Override": "GET" },
+    });
+    if (identity !== crossoverFirmware) return;
+    crossoverTable.tBodies[0].replaceChildren(...crossoverRows(data, identity));
+    crossoverTable.hidden = false;
+    crossoverFeedback.textContent = "";
+  } catch (error) {
+    if (identity !== crossoverFirmware) return;
+    crossoverTable.hidden = true;
+    crossoverFeedback.textContent = error.message;
+  } finally {
+    crossoverButton.disabled = false;
+  }
+});
 
 readButton.addEventListener("click", async () => {
   if (readButton.disabled) return;

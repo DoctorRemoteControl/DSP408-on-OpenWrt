@@ -2223,3 +2223,16 @@ html:lang(de) #view-overview[data-meters-stale] .level::before { content: "Zulet
   .header-layout { grid-template-columns: auto minmax(0, 1fr) minmax(0, auto) auto; }
   .header-layout .connection, .header-layout .language-picker { grid-column: auto; grid-row: auto; }
 }
+
+#compact-crossovers {
+  margin-block: 1.25rem;
+}
+
+#compact-crossover-table {
+  border-collapse: collapse;
+  text-align: left;
+}
+
+#compact-crossover-table :is(th, td) {
+  padding: 0.4rem 1rem 0.4rem 0;
+}

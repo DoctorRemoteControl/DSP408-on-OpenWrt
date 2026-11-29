@@ -32,7 +32,6 @@ enum {
     FIR_MODE_OFFSET = 586, MUTE_INPUTS_OFFSET = 32, MUTE_OUTPUTS_OFFSET = 34,
     V0104_INPUT_MUTE_ADDRESS = 0x580, V0104_OUTPUT_MUTE_ADDRESS = 0x582,
     V0104_OUTPUT_RATIO_ADDRESS = 0x28e, V0104_OUTPUT_RECORD_STRIDE = 104,
-    COMPACT_OUTPUT_RATIO_ADDRESS = 0x172, COMPACT_OUTPUT_RECORD_STRIDE = 100,
     V0104_OUTPUT_LIMITER_THRESHOLD_OFFSET = 16, V0104_LIMITER_THRESHOLD_OFF = 220,
     METER_COMPRESSOR_MASK = 40, METER_LIMITER_MASK = 41, V0104_METER_BYTES = 42,
     MINI_OUTPUT_COUNT = 4, MINI_RATIO_ADDRESS = 0xaa, MINI_OUTPUT_STRIDE = 74,
@@ -651,8 +650,10 @@ int read_presets(struct session *session, const char *name, bool json)
     return 0;
 }
 
-static unsigned channel_name_address(unsigned channel, bool v0104)
+static unsigned channel_name_address(unsigned channel, bool v0104, const struct compact_dsp_profile *compact)
 {
+    if (compact)
+        return channel < OUT_1 ? 16 + 140 * channel : 296 + 100 * (channel - OUT_1);
     if (v0104)
         return channel < OUT_1 ? 16 + 140 * channel : 576 + 104 * (channel - OUT_1);
     return channel < OUT_1 ? 16 + 138 * channel : 568 + 108 * (channel - OUT_1);
@@ -666,7 +667,7 @@ static unsigned v0104_gain_address(unsigned channel)
 
 static const char *query_name(struct session *session, unsigned channel, uint8_t record[CHANNEL_NAME_SIZE])
 {
-    return query_record(session, channel_name_address(channel, false), record, CHANNEL_NAME_SIZE);
+    return query_record(session, channel_name_address(channel, false, NULL), record, CHANNEL_NAME_SIZE);
 }
 
 int read_names(struct session *session, const char *name)
@@ -788,60 +789,101 @@ static int read_fir_channels(struct session *session, struct channel_state state
     return 0;
 }
 
-static uint32_t status_blocks(bool v0104, bool include_names)
+static unsigned status_channel_count(const struct compact_dsp_profile *compact)
 {
-    uint32_t blocks = v0104 ? field_blocks(V0104_INPUT_MUTE_ADDRESS, 4)
-                            : (UINT32_C(1) << IN_A_DELAY_BLOCK) | (UINT32_C(1) << MUTE_BLOCK);
+    return compact ? COMPACT_INPUT_COUNT + compact->output_count : CHANNEL_COUNT;
+}
+
+static unsigned status_channel(unsigned index, const struct compact_dsp_profile *compact)
+{
+    return compact && index >= COMPACT_INPUT_COUNT ? OUT_1 + index - COMPACT_INPUT_COUNT : index;
+}
+
+static unsigned compact_mute_address(const struct compact_dsp_profile *compact, bool input)
+{
+    // Both banks follow the final output's link word.
+    return compact_link_address(OUT_1 + compact->output_count - 1) + (input ? 2 : 4);
+}
+
+static uint32_t status_blocks(bool v0104, bool include_names, const struct compact_dsp_profile *compact)
+{
+    uint32_t blocks;
+    if (compact)
+        blocks = field_blocks(compact_mute_address(compact, true), 4);
+    else if (v0104)
+        blocks = field_blocks(V0104_INPUT_MUTE_ADDRESS, 4);
+    else
+        blocks = (UINT32_C(1) << IN_A_DELAY_BLOCK) | (UINT32_C(1) << MUTE_BLOCK);
     if (include_names)
         blocks |= field_blocks(ACTIVE_PRESET_NAME_OFFSET, PRESET_NAME_SIZE);
-    for (unsigned channel = 0; channel < CHANNEL_COUNT; channel++) {
-        blocks |= v0104 ? field_blocks(v0104_gain_address(channel), DELAY_OFFSET + 2)
-                        : UINT32_C(1) << fir_gain[channel].block;
+    for (unsigned index = 0; index < status_channel_count(compact); index++) {
+        unsigned channel = status_channel(index, compact);
+        if (v0104) {
+            unsigned address = compact ? compact_gain_address(channel) : v0104_gain_address(channel);
+            blocks |= field_blocks(address, DELAY_OFFSET + 2);
+        } else {
+            blocks |= UINT32_C(1) << fir_gain[channel].block;
+        }
         if (include_names)
-            blocks |= field_blocks(channel_name_address(channel, v0104), CHANNEL_NAME_SIZE);
+            blocks |= field_blocks(channel_name_address(channel, v0104, compact), CHANNEL_NAME_SIZE);
     }
     return blocks;
 }
 
-static int read_status_blocks(struct session *session, uint32_t blocks, uint8_t *config, bool v0104)
+static int read_status_blocks(struct session *session, uint32_t blocks, uint8_t *config, bool v0104,
+                              const struct compact_dsp_profile *compact)
 {
-    unsigned block_count = v0104 ? V0104_BLOCK_COUNT : FIR_BLOCK_COUNT;
+    unsigned block_count = compact ? compact->block_count : v0104 ? V0104_BLOCK_COUNT : FIR_BLOCK_COUNT;
     for (unsigned block = 0; block < block_count; block++) {
         if ((blocks & (UINT32_C(1) << block)) == 0)
             continue;
-        const char *error = v0104 ? query_v0104_block(session, (uint8_t)block)
-                                  : query_block(session, (uint8_t)block);
+        const char *error;
+        unsigned size;
+        if (compact) {
+            error = query_compact_block(session, (uint8_t)block, compact);
+            size = compact_configuration_block_size(block, compact);
+        } else {
+            error = v0104 ? query_v0104_block(session, (uint8_t)block) : query_block(session, (uint8_t)block);
+            size = configuration_block_size(block, v0104);
+        }
         if (error != NULL) {
             fprintf(stderr, "DSP status block 0x%02X: %s\n", block, error);
             return 1;
         }
-        size_t size = configuration_block_size(block, v0104);
         memcpy(config + block * BLOCK_DATA_SIZE, session->response + HEADER_SIZE + 2, size);
     }
     return 0;
 }
 
-static bool configuration_mute(const uint8_t *config, unsigned channel, bool v0104)
+static bool configuration_mute(const uint8_t *config, unsigned channel, bool v0104,
+                               const struct compact_dsp_profile *compact)
 {
     if (!v0104)
         return mute_raw(config + MUTE_BLOCK * BLOCK_DATA_SIZE, channel);
-    if (channel < OUT_1)
-        return (read_u16(config + V0104_INPUT_MUTE_ADDRESS) & (1u << channel)) != 0;
-    return (read_u16(config + V0104_OUTPUT_MUTE_ADDRESS) & (1u << (channel - OUT_1))) != 0;
+    bool input = channel < OUT_1;
+    unsigned address = compact ? compact_mute_address(compact, input)
+                               : input ? V0104_INPUT_MUTE_ADDRESS : V0104_OUTPUT_MUTE_ADDRESS;
+    return (read_u16(config + address) & (1u << (input ? channel : channel - OUT_1))) != 0;
 }
 
-static bool decode_configuration(const uint8_t *config, struct channel_state state[CHANNEL_COUNT], bool v0104)
+static bool decode_configuration(const uint8_t *config, struct channel_state state[CHANNEL_COUNT], bool v0104,
+                                 const struct compact_dsp_profile *compact)
 {
-    for (unsigned channel = 0; channel < CHANNEL_COUNT; channel++) {
-        struct block_location location = fir_gain[channel];
-        unsigned delay_block = channel == IN_A ? IN_A_DELAY_BLOCK : location.block;
-        unsigned gain_address = v0104 ? v0104_gain_address(channel)
-                                     : (unsigned)location.block * BLOCK_DATA_SIZE + location.offset;
-        unsigned delay_address = v0104 ? gain_address + DELAY_OFFSET
-                                      : delay_block * BLOCK_DATA_SIZE + delay_offset(channel);
+    for (unsigned index = 0; index < status_channel_count(compact); index++) {
+        unsigned channel = status_channel(index, compact);
+        unsigned gain_address, delay_address;
+        if (v0104) {
+            gain_address = compact ? compact_gain_address(channel) : v0104_gain_address(channel);
+            delay_address = gain_address + DELAY_OFFSET;
+        } else {
+            struct block_location location = fir_gain[channel];
+            unsigned delay_block = channel == IN_A ? IN_A_DELAY_BLOCK : location.block;
+            gain_address = (unsigned)location.block * BLOCK_DATA_SIZE + location.offset;
+            delay_address = delay_block * BLOCK_DATA_SIZE + delay_offset(channel);
+        }
         if (!decode_channel_state(channel, config + gain_address, config + delay_address, &state[channel], v0104))
             return false;
-        state[channel].muted = configuration_mute(config, channel, v0104);
+        state[channel].muted = configuration_mute(config, channel, v0104, compact);
     }
     return true;
 }
@@ -849,27 +891,30 @@ static bool decode_configuration(const uint8_t *config, struct channel_state sta
 int read_channels(struct session *session, const char *name)
 {
     struct channel_state state[CHANNEL_COUNT];
-    if (strcasecmp(name, dsp408_v0104_firmware) == 0) {
+    const struct compact_dsp_profile *compact = compact_dsp_profile_for(name);
+    if (compact || strcasecmp(name, dsp408_v0104_firmware) == 0) {
         uint8_t config[V0104_CONFIG_SIZE];
-        if (read_status_blocks(session, status_blocks(true, false), config, true) != 0 ||
-            !decode_configuration(config, state, true))
+        if (read_status_blocks(session, status_blocks(true, false, compact), config, true, compact) != 0 ||
+            !decode_configuration(config, state, true, compact))
             return 1;
     } else if (read_fir_channels(session, state) != 0) {
         return 1;
     }
 
     printf("DSP: %s\n", name);
-    for (unsigned channel = 0; channel < CHANNEL_COUNT; channel++)
+    for (unsigned index = 0; index < status_channel_count(compact); index++) {
+        unsigned channel = status_channel(index, compact);
         printf("%-4s Gain %6.1f dB  Delay %.3f ms  Phase %s  Mute %s\n",
                channels[channel], gain_db(state[channel].gain), delay_ms(state[channel].delay),
                phase_state(state[channel].phase), mute_state(state[channel].muted));
+    }
     return 0;
 }
 
 bool dsp_configuration_valid(const uint8_t config[FIR_CONFIG_SIZE])
 {
     struct channel_state state[CHANNEL_COUNT];
-    return decode_configuration(config, state, false);
+    return decode_configuration(config, state, false, NULL);
 }
 
 static void write_status_json(FILE *out, const char *name, const uint8_t *config,
@@ -878,6 +923,7 @@ static void write_status_json(FILE *out, const char *name, const uint8_t *config
 {
     enum meter_scale scale = meter_scale_for(name);
     bool v0104 = scale == METER_V0104;
+    const struct compact_dsp_profile *compact = compact_dsp_profile_for(name);
     char preset[PRESET_NAME_SIZE + 1];
     decode_name(preset, config + ACTIVE_PRESET_NAME_OFFSET, PRESET_NAME_SIZE);
     fputs("{\"firmware\":", out);
@@ -885,9 +931,10 @@ static void write_status_json(FILE *out, const char *name, const uint8_t *config
     fputs(",\"preset_name\":", out);
     write_json_string(out, preset);
     fputs(",\"channels\":[", out);
-    for (unsigned channel = 0; channel < CHANNEL_COUNT; channel++) {
+    for (unsigned index = 0; index < status_channel_count(compact); index++) {
+        unsigned channel = status_channel(index, compact);
         char label[CHANNEL_NAME_SIZE + 1];
-        decode_name(label, config + channel_name_address(channel, v0104), CHANNEL_NAME_SIZE);
+        decode_name(label, config + channel_name_address(channel, v0104, compact), CHANNEL_NAME_SIZE);
         const char *muted = state[channel].muted ? "true" : "false";
         fprintf(out, "%s{\"id\":", channel == 0 ? "" : ",");
         write_json_string(out, channels[channel]);
@@ -920,7 +967,7 @@ int write_cached_status_json(FILE *out, const struct dsp_cache *cache)
         struct tm utc;
         if ((int64_t)when != seconds || gmtime_r(&when, &utc) == NULL ||
             strftime(timestamp, sizeof(timestamp), "%Y-%m-%dT%H:%M:%S", &utc) != sizeof(timestamp) - 1 ||
-            !decode_configuration(cache->config, state, false))
+            !decode_configuration(cache->config, state, false, NULL))
             return 1;
     }
 
@@ -940,7 +987,7 @@ int write_cached_status_json(FILE *out, const struct dsp_cache *cache)
 int write_metered_status_json(FILE *out, const struct dsp_cache *cache, const uint8_t *meters)
 {
     struct channel_state state[CHANNEL_COUNT];
-    if (!decode_configuration(cache->config, state, false))
+    if (!decode_configuration(cache->config, state, false, NULL))
         return 1;
     write_status_json(out, supported_firmware, cache->config, state, meters, fir408_enabled_limiters(cache->config), NULL);
     fputc('\n', out);
@@ -951,10 +998,11 @@ int read_status(struct session *session, const char *name, bool include_meters)
 {
     uint8_t config[FIR_CONFIG_SIZE];
     struct channel_state state[CHANNEL_COUNT];
-    bool v0104 = strcasecmp(name, dsp408_v0104_firmware) == 0;
-    uint32_t blocks = status_blocks(v0104, true);
-    if (read_status_blocks(session, blocks, config, v0104) != 0 ||
-        !decode_configuration(config, state, v0104))
+    const struct compact_dsp_profile *compact = compact_dsp_profile_for(name);
+    bool v0104 = compact || strcasecmp(name, dsp408_v0104_firmware) == 0;
+    uint32_t blocks = status_blocks(v0104, true, compact);
+    if (read_status_blocks(session, blocks, config, v0104, compact) != 0 ||
+        !decode_configuration(config, state, v0104, compact))
         return 1;
 
     const uint8_t *meters = NULL;
@@ -968,7 +1016,7 @@ int read_status(struct session *session, const char *name, bool include_meters)
         }
         meters = session->response + 2;
         if (v0104) {
-            read_v0104_meter_dynamics(session, NULL, copy, config, blocks, dynamics);
+            read_v0104_meter_dynamics(session, compact, copy, config, blocks, dynamics);
             meters = copy;
         }
     }
@@ -997,10 +1045,31 @@ static void print_route(unsigned mask)
     }
 }
 
-static void print_matrix_row_json(unsigned channel, unsigned route, const unsigned gains[IN_D + 1])
+enum { COMPACT_MATRIX_ROW_SIZE = 2 + 2 * COMPACT_INPUT_COUNT,
+       COMPACT_ROUTE_MASK_MAX = (1u << COMPACT_INPUT_COUNT) - 1 };
+
+static const char *query_compact_matrix_row(struct session *session, const struct compact_dsp_profile *compact,
+                                            unsigned channel, uint8_t row[COMPACT_MATRIX_ROW_SIZE])
+{
+    unsigned address = channel_name_address(channel, true, compact) + CHANNEL_NAME_SIZE;
+    return query_compact_record(session, compact, address, row, COMPACT_MATRIX_ROW_SIZE);
+}
+
+static bool valid_compact_matrix_row(unsigned channel, const uint8_t row[COMPACT_MATRIX_ROW_SIZE])
+{
+    if (!check_raw(channel, SET_ROUTE, read_u16(row), COMPACT_ROUTE_MASK_MAX))
+        return false;
+    for (unsigned source = 0; source < COMPACT_INPUT_COUNT; source++) {
+        if (!check_raw(channel, SET_MATRIX_GAIN, read_u16(row + 2 + 2 * source), MATRIX_GAIN_RAW_MAX))
+            return false;
+    }
+    return true;
+}
+
+static void print_matrix_row_json(unsigned channel, unsigned route, const unsigned *gains, unsigned input_count)
 {
     printf("%s{\"channel\":\"%s\",\"inputs\":[", channel == OUT_1 ? "" : ",", channels[channel]);
-    for (unsigned input = IN_A; input <= IN_D; input++) {
+    for (unsigned input = IN_A; input < input_count; input++) {
         printf("%s{\"channel\":\"%s\",\"enabled\":%s,\"gain_db\":%.1f}",
                input == IN_A ? "" : ",", channels[input], route & (1u << input) ? "true" : "false",
                gain_db(gains[input]));
@@ -1013,14 +1082,31 @@ int read_matrix(struct session *session, const char *name, bool json)
     struct {
         unsigned route, gain[IN_D + 1];
     } state[OUT_8 - OUT_1 + 1];
+    const struct compact_dsp_profile *compact = compact_dsp_profile_for(name);
+    unsigned input_count = compact ? COMPACT_INPUT_COUNT : IN_D + 1;
+    unsigned output_count = compact ? compact->output_count : OUTPUT_COUNT;
     bool v0104 = strcasecmp(name, dsp408_v0104_firmware) == 0;
     const uint8_t *data = session->response + HEADER_SIZE + 2;
-    for (unsigned channel = OUT_1; channel <= OUT_8; channel++) {
-        unsigned row = channel - OUT_1;
+    for (unsigned row = 0; row < output_count; row++) {
+        unsigned channel = OUT_1 + row;
+        if (compact) {
+            uint8_t record[COMPACT_MATRIX_ROW_SIZE];
+            const char *error = query_compact_matrix_row(session, compact, channel, record);
+            if (error != NULL) {
+                fprintf(stderr, "DSP matrix %s: %s\n", channels[channel], error);
+                return 1;
+            }
+            if (!valid_compact_matrix_row(channel, record))
+                return 1;
+            state[row].route = read_u16(record);
+            for (unsigned input = 0; input < input_count; input++)
+                state[row].gain[input] = read_u16(record + 2 + 2 * input);
+            continue;
+        }
         struct block_location route = fir_route[row];
         if (v0104) {
             // The V0104 route word follows the eight-byte output name.
-            unsigned address = channel_name_address(channel, true) + CHANNEL_NAME_SIZE;
+            unsigned address = channel_name_address(channel, true, NULL) + CHANNEL_NAME_SIZE;
             route = (struct block_location) { address / BLOCK_DATA_SIZE, address % BLOCK_DATA_SIZE };
         }
         uint8_t block = route.block;
@@ -1034,7 +1120,7 @@ int read_matrix(struct session *session, const char *name, bool json)
             return 1;
         state[row].route = mask & ROUTE_MASK_MAX;
 
-        for (unsigned input = IN_A; input <= IN_D; input++) {
+        for (unsigned input = IN_A; input < input_count; input++) {
             struct block_location gain = matrix_gain_location(route, input);
             if (gain.block != block) {
                 block = gain.block;
@@ -1052,15 +1138,15 @@ int read_matrix(struct session *session, const char *name, bool json)
     }
 
     printf(json ? "{\"firmware\":\"%s\",\"outputs\":[" : "DSP: %s\n", name);
-    for (unsigned channel = OUT_1; channel <= OUT_8; channel++) {
-        unsigned row = channel - OUT_1;
+    for (unsigned row = 0; row < output_count; row++) {
+        unsigned channel = OUT_1 + row;
         if (json) {
-            print_matrix_row_json(channel, state[row].route, state[row].gain);
+            print_matrix_row_json(channel, state[row].route, state[row].gain, input_count);
             continue;
         }
         printf("%s Route ", channels[channel]);
         print_route(state[row].route);
-        for (unsigned input = IN_A; input <= IN_D; input++)
+        for (unsigned input = IN_A; input < input_count; input++)
             printf("  %s %.1f dB", channels[input], gain_db(state[row].gain[input]));
         putchar('\n');
     }
@@ -1143,6 +1229,159 @@ static void print_setting_readback(enum mode mode, unsigned channel, unsigned va
     puts("}}");
 }
 
+static void print_setting_confirmation(enum mode mode, unsigned channel, unsigned input, unsigned actual, bool json)
+{
+    if (json)
+        print_setting_readback(mode, channel, actual);
+    else if (mode == SET_MUTE)
+        printf("%s Mute %s (ACK and readback confirmed)\n", channels[channel], mute_state(actual));
+    else if (mode == SET_DELAY)
+        printf("%s Delay %.3f ms (ACK and readback confirmed)\n", channels[channel], delay_ms(actual));
+    else if (mode == SET_PHASE)
+        printf("%s Phase %s (ACK and readback confirmed)\n", channels[channel], phase_state(actual));
+    else if (mode == SET_FIR_MODE)
+        printf("%s FIR/IIR %s (ACK and readback confirmed)\n", channels[channel], fir_mode_names[actual]);
+    else if (mode == SET_ROUTE) {
+        printf("%s Route ", channels[channel]);
+        print_route(actual);
+        puts(" (ACK and readback confirmed)");
+    } else if (mode == SET_MATRIX_GAIN)
+        printf("%s %s Matrix-Gain %.1f dB (ACK and readback confirmed)\n",
+               channels[channel], channels[input], gain_db(actual));
+    else
+        printf("%s Gain %.1f dB (ACK and readback confirmed)\n", channels[channel], gain_db(actual));
+}
+
+static const char *query_compact_scalar_word(struct session *session, const struct compact_dsp_profile *compact,
+                                             unsigned address, unsigned last_link_channel, unsigned *value)
+{
+    unsigned block = address / BLOCK_DATA_SIZE;
+    // The last link query may already have fetched the target word.
+    if (block != compact_link_address(last_link_channel) / BLOCK_DATA_SIZE) {
+        const char *error = query_compact_block(session, (uint8_t)block, compact);
+        if (error != NULL)
+            return error;
+    }
+    *value = read_u16(session->response + HEADER_SIZE + 2 + address % BLOCK_DATA_SIZE);
+    return NULL;
+}
+
+int write_compact_scalar(struct session *session, const struct compact_dsp_profile *compact,
+                         enum mode mode, unsigned channel, unsigned target, bool json)
+{
+    bool input = channel < OUT_1;
+    unsigned first = input ? IN_A : OUT_1;
+    unsigned count = input ? COMPACT_INPUT_COUNT : compact->output_count;
+    unsigned index = channel - first;
+    if (index >= count) {
+        fputs("Scalar writes require a physical channel on this DSP.\n", stderr);
+        return 2;
+    }
+    const char *name = settings[mode].name;
+    uint16_t links[OUTPUT_COUNT], actual_links[OUTPUT_COUNT];
+    const char *error = query_compact_links(session, compact, first, count, links);
+    if (error != NULL) {
+        fprintf(stderr, "%s %s: could not verify channel links (%s).\n", channels[channel], name, error);
+        return 1;
+    }
+    if (!compact_link_bank_valid(links, count) || !compact_channel_independent(links, count, index)) {
+        fprintf(stderr, "%s %s: writes require a confirmed independent channel.\n", channels[channel], name);
+        return COMPACT_CHANNEL_LINKED;
+    }
+
+    unsigned address = compact_gain_address(channel);
+    if (mode == SET_MUTE)
+        address = compact_mute_address(compact, input);
+    else if (mode == SET_DELAY)
+        address += DELAY_OFFSET;
+    unsigned last_link_channel = first + count - 1;
+    unsigned previous;
+    error = query_compact_scalar_word(session, compact, address, last_link_channel, &previous);
+    if (error != NULL) {
+        fprintf(stderr, "%s %s: could not read the previous setting (%s).\n", channels[channel], name, error);
+        return 1;
+    }
+    if (mode != SET_MUTE && !check_raw(channel, mode, previous, mode == SET_GAIN ? GAIN_RAW_MAX : DELAY_RAW_MAX))
+        return 1;
+
+    unsigned bit = 1u << index;
+    unsigned expected = mode == SET_MUTE ? (previous & ~bit) | (target ? bit : 0) : target;
+    uint8_t body[4] = {settings[mode].command, (uint8_t)(input ? index : COMPACT_INPUT_COUNT + index)};
+    write_u16(body + 2, target);
+    if (!write_ack(session, mode, channel, body))
+        return 1;
+
+    unsigned actual;
+    error = query_compact_links(session, compact, first, count, actual_links);
+    if (error == NULL)
+        error = query_compact_scalar_word(session, compact, address, last_link_channel, &actual);
+    if (error != NULL) {
+        fprintf(stderr, "%s %s: DSP ACK received. The readback failed (%s).\n", channels[channel], name, error);
+        return 1;
+    }
+    if (actual != expected || memcmp(links, actual_links, count * sizeof(links[0])) != 0) {
+        fprintf(stderr, "%s %s: DSP ACK received. The readback did not confirm the setting and links.\n",
+                channels[channel], name);
+        return 1;
+    }
+    print_setting_confirmation(mode, channel, 0, target, json);
+    return 0;
+}
+
+int write_compact_matrix(struct session *session, const struct compact_dsp_profile *compact,
+                         enum mode mode, unsigned channel, unsigned input, unsigned target)
+{
+    if (channel < OUT_1 || channel - OUT_1 >= compact->output_count) {
+        fputs("Matrix writes require a physical output on this DSP.\n", stderr);
+        return 2;
+    }
+    bool route = mode == SET_ROUTE;
+    if (route ? target > COMPACT_ROUTE_MASK_MAX : input >= COMPACT_INPUT_COUNT || target > MATRIX_GAIN_RAW_MAX) {
+        fputs("Matrix writes require physical inputs and a valid value.\n", stderr);
+        return 2;
+    }
+    const char *name = settings[mode].name;
+    unsigned count = compact->output_count;
+    uint16_t links[OUTPUT_COUNT], after_links[OUTPUT_COUNT];
+    const char *error = query_compact_links(session, compact, OUT_1, count, links);
+    if (error != NULL) {
+        fprintf(stderr, "%s %s: could not verify output links (%s).\n", channels[channel], name, error);
+        return 1;
+    }
+    // The native matrix setters address one row directly, including on linked outputs.
+    uint8_t before[COMPACT_MATRIX_ROW_SIZE], after[COMPACT_MATRIX_ROW_SIZE];
+    error = query_compact_matrix_row(session, compact, channel, before);
+    if (error != NULL) {
+        fprintf(stderr, "%s %s: could not read the previous matrix row (%s).\n", channels[channel], name, error);
+        return 1;
+    }
+    if (!valid_compact_matrix_row(channel, before))
+        return COMPACT_MATRIX_UNSUPPORTED;
+
+    unsigned selector = COMPACT_INPUT_COUNT + channel - OUT_1;
+    uint8_t body[5] = {settings[mode].command, (uint8_t)selector, (uint8_t)(route ? target : input)};
+    if (!route)
+        write_u16(body + 3, target);
+    if (!write_ack(session, mode, channel, body))
+        return 1;
+
+    error = query_compact_links(session, compact, OUT_1, count, after_links);
+    if (error == NULL)
+        error = query_compact_matrix_row(session, compact, channel, after);
+    if (error != NULL) {
+        fprintf(stderr, "%s %s: DSP ACK received. The readback failed (%s).\n", channels[channel], name, error);
+        return 1;
+    }
+    write_u16(before + (route ? 0 : 2 + 2 * input), target);
+    if (memcmp(before, after, sizeof(before)) != 0 || memcmp(links, after_links, count * sizeof(links[0])) != 0) {
+        fprintf(stderr, "%s %s: DSP ACK received. The readback did not confirm the matrix row and links.\n",
+                channels[channel], name);
+        return 1;
+    }
+    print_setting_confirmation(mode, channel, input, target, false);
+    return 0;
+}
+
 int write_setting(struct session *session, enum mode mode, unsigned channel,
                   unsigned input, unsigned target, bool json)
 {
@@ -1192,24 +1431,6 @@ int write_setting(struct session *session, enum mode mode, unsigned channel,
         return 1;
     }
 
-    if (json)
-        print_setting_readback(mode, channel, actual);
-    else if (mode == SET_MUTE)
-        printf("%s Mute %s (ACK and readback confirmed)\n", channels[channel], mute_state(actual));
-    else if (mode == SET_DELAY)
-        printf("%s Delay %.3f ms (ACK and readback confirmed)\n", channels[channel], delay_ms(actual));
-    else if (mode == SET_PHASE)
-        printf("%s Phase %s (ACK and readback confirmed)\n", channels[channel], phase_state(actual));
-    else if (mode == SET_FIR_MODE)
-        printf("%s FIR/IIR %s (ACK and readback confirmed)\n", channels[channel], fir_mode_names[actual]);
-    else if (mode == SET_ROUTE) {
-        printf("%s Route ", channels[channel]);
-        print_route(actual);
-        puts(" (ACK and readback confirmed)");
-    } else if (mode == SET_MATRIX_GAIN)
-        printf("%s %s Matrix-Gain %.1f dB (ACK and readback confirmed)\n",
-               channels[channel], channels[input], gain_db(actual));
-    else
-        printf("%s Gain %.1f dB (ACK and readback confirmed)\n", channels[channel], gain_db(actual));
+    print_setting_confirmation(mode, channel, input, actual, json);
     return 0;
 }

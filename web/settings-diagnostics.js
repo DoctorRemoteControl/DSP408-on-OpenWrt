@@ -1,6 +1,6 @@
 import { t } from "./i18n.js";
-import { appendButton, controlCard, element, feedback, firTapCount, makeField, numberField,
-  status } from "./settings-fields.js";
+import { appendButton, button, controlCard, displayDecimal, element, feedback, firTapCount,
+  makeField, numberField, readOnlyValues, selectField, status } from "./settings-fields.js";
 import { mountPresetControls } from "./settings-presets.js";
 
 export const firWindowField = numberField(t("Window number"), 0, 39, 1);
@@ -21,6 +21,116 @@ export function formatFirBackup(data, channel) {
   };
 }
 
+const testToneSources = [
+  ["analog", t("Analog input")], ["pink", t("Pink noise")], ["white", t("White noise")], ["sine", t("Sine")],
+];
+const sineFrequencies = [
+  20, 25, 31.5, 40, 50, 63, 80, 100, 125, 160, 200, 250, 315, 400, 500, 630,
+  800, 1000, 1250, 1600, 2000, 2500, 3150, 4000, 5000, 6300, 8000, 10000, 12500, 16000, 20000,
+];
+const frequencyLabel = (frequency) => `${displayDecimal(frequency)} Hz`;
+const compactToneFirmware = (firmware) => /^DSP20[46] V0104P?$/.test(firmware);
+const rawWord = (value) => Number.isInteger(value) && value >= 0 && value <= 65535;
+export const testToneSourceField = selectField(t("Test-tone source"), testToneSources);
+export const testToneSineField = selectField(t("Sine frequency"),
+  sineFrequencies.map((frequency, selector) => [String(selector), frequencyLabel(frequency)]));
+
+export function checkedTestTone(data) {
+  if (!compactToneFirmware(data?.firmware) || !rawWord(data.source_raw) || !rawWord(data.sine_selector_raw) ||
+      data.source !== (testToneSources[data.source_raw]?.[0] ?? null) ||
+      data.sine_frequency_hz !== (sineFrequencies[data.sine_selector_raw] ?? null)) {
+    throw new Error(t("Invalid test-tone response from the DSP"));
+  }
+  return data;
+}
+
+function mountTestTone(grid, device, settings, run) {
+  const panel = controlCard(grid, t("Test tone"));
+  const actions = element("div", "settings-actions");
+  const readings = element("div");
+  const display = readOnlyValues(readings, [
+    { label: t("Active source") }, { label: t("Stored sine frequency") },
+  ], []);
+  const result = status(panel);
+  panel.insertBefore(actions, result);
+  panel.insertBefore(readings, result);
+
+  let current;
+  const read = appendButton(actions, t("Read test tone"), () => {
+    run(result, t("Reading from the DSP…"), async () => {
+      setCurrent(undefined);
+      const reading = checkedTestTone(await settings.settingRead("test-tone"));
+      setCurrent(reading);
+    });
+  });
+
+  function addControl(operation, spec, label) {
+    const form = element("form", "settings-fields");
+    const { label: fieldLabel, field } = makeField(spec);
+    const submit = button(label, "submit");
+    const formActions = element("div", "settings-actions");
+    formActions.append(submit);
+    form.append(fieldLabel, formActions);
+    panel.insertBefore(form, result);
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const value = field.value;
+      if (field.disabled || !field.reportValidity() || !current) return;
+      const firmware = current.firmware;
+      run(result, t("Sending change…"), async () => {
+        setCurrent(undefined);
+        const reply = await device.request(device.operationUrl(operation), {
+          method: "POST",
+          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          body: new URLSearchParams({ value }),
+        });
+        const actual = checkedTestTone(reply?.readback);
+        const matches = operation === "test-tone-source" ? actual.source === value
+          : actual.source === "sine" && actual.sine_selector_raw === Number(value);
+        if (reply.ok !== true || actual.firmware !== firmware || !matches)
+          throw new Error(t("The response did not confirm the change"));
+        setCurrent(actual);
+        feedback(result, "success", t("Change confirmed"));
+      });
+    });
+    return { form, field, submit };
+  }
+
+  const source = addControl("test-tone-source", testToneSourceField, t("Apply source"));
+  const sine = addControl("test-tone-sine", testToneSineField, t("Start sine"));
+
+  function setCurrent(value) {
+    current = value;
+    if (current) {
+      const frequency = current.sine_frequency_hz;
+      display([
+        testToneSources[current.source_raw]?.[1] ?? t("Unknown ({0})", current.source_raw),
+        frequency === null ? t("Unknown ({0})", current.sine_selector_raw) : frequencyLabel(frequency),
+      ]);
+      source.field.value = frequency === null ? "analog" : current.source ?? "";
+      sine.field.value = frequency === null ? "" : String(current.sine_selector_raw);
+    }
+    sync();
+  }
+
+  function sync() {
+    const known = Boolean(current);
+    const writingEnabled = device.liveWrites || !device.liveConsole;
+    readings.hidden = !known;
+    read.disabled = device.busy;
+    for (const { form, field, submit } of [source, sine]) {
+      form.hidden = !known || !writingEnabled;
+      field.disabled = submit.disabled = !known || !writingEnabled || device.busy;
+    }
+    for (const option of source.field.options) {
+      option.disabled = option.value === "" || (current?.sine_frequency_hz === null && option.value !== "analog");
+    }
+  }
+
+  sync();
+  return sync;
+}
+
 export function createDiagnosticsView(device, settings, diagnosticControls) {
   const { cachedSettings, queueTask } = device;
   const { beginView, onStatusUpdate, readStructured, readText, sameView, settingRead } = settings;
@@ -39,6 +149,7 @@ export function createDiagnosticsView(device, settings, diagnosticControls) {
     const reportsPanel = cachedSettings ? null : controlCard(grid, t("Device status"));
     const firPanel = controlCard(grid, t("FIR coefficients"));
     const dumpPanel = controlCard(grid, t("Configuration"));
+    const syncTestTone = mountTestTone(grid, device, settings, run);
     diagnosticControls.append(grid);
 
     function syncControls() {
@@ -48,6 +159,7 @@ export function createDiagnosticsView(device, settings, diagnosticControls) {
         for (const control of panel?.querySelectorAll("button") ?? []) control.disabled = busy;
       }
       renderPresets(busy);
+      syncTestTone();
     }
 
     function run(result, message, work) {

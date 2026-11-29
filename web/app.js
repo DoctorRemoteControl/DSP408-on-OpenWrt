@@ -314,7 +314,9 @@ function request(url, options, meterIsCurrent, timeoutMs = requestTimeoutMs) {
   }
   const send = () => {
     if (meterIsCurrent && !meterIsCurrent()) return;
-    if (method === "POST" && !writableStatus()) {
+    // The direct generator has its own firmware check and fresh readback.
+    const toneWrite = url === operationUrl("test-tone-source") || url === operationUrl("test-tone-sine");
+    if (method === "POST" && !toneWrite && !writableStatus()) {
       throw new Error(t("Channel settings are not ready"));
     }
     return fetchDsp(url, options, meterIsCurrent ? liveMeterTimeoutMs : timeoutMs);
