@@ -266,6 +266,67 @@ class UsbTransportTests(unittest.TestCase):
         self.assertEqual(output, "")
         self.assertIn("DSP channel Out4: invalid raw Gain value 401", error)
 
+    def test_mini_usb_reads_all_eight_channel_names_over_cli_and_http(self):
+        config = bytearray(480)
+        labels = (b'Main L  ', b' A|B\0XYZ', b'HF "A"\\ ', b"01234567",
+                  b"Left    ", b"\xe4\x1bABC\0\0\0", bytes(8), b"Sub 4   ")
+        for address, label in zip((16, 40, 64, 88, 112, 186, 260, 334), labels, strict=True):
+            config[address:address + 8] = label
+        expected_names = ["InA Name Main L  ", "InB Name  A|B", 'InC Name HF "A"\\ ',
+                          "InD Name 01234567", "Out1 Name Left    ", "Out2 Name ??ABC",
+                          "Out3 Name ", "Out4 Name Sub 4   "]
+        reads = [(block_request(index), [configuration_frame(index, config[index * 50:(index + 1) * 50])])
+                 for index in (0, 1, 2, 3, 5, 6)]
+        for firmware in ("4x4MINI V010", "4x4MINIPRO V010"):
+            with self.subTest(firmware=firmware):
+                exchanges = handshake(mini_handshake(firmware)) + reads
+                status, output, error = self.run_usb(("--names",), exchanges)
+                self.assertEqual(status, 0, error)
+                self.assertEqual(output.splitlines(), [f"DSP: {firmware}", *expected_names])
+                response = self.cgi("/v1/names", exchanges=exchanges)
+                self.assertEqual(response, {"text": output})
+                validate_response("get", "names", 200, response)
+
+    def test_mini_usb_reads_matrix_assignments_without_crosspoint_gains(self):
+        config = bytearray(480)
+        for address, word in ((120, 0xA5F0), (194, 0xA501), (268, 0xA50A), (342, 0xA50F)):
+            pack_into("<H", config, address, word)
+        reads = [(block_request(index), [configuration_frame(index, config[index * 50:(index + 1) * 50])])
+                 for index in (2, 3, 5, 6)]
+        for firmware in ("4x4MINI V010", "4x4MINIPRO V010"):
+            with self.subTest(firmware=firmware):
+                exchanges = handshake(mini_handshake(firmware)) + reads
+                status, output, error = self.run_usb(("--matrix",), exchanges)
+                self.assertEqual(status, 0, error)
+                self.assertEqual(output.splitlines(), [f"DSP: {firmware}", "Out1 Route off",
+                                                       "Out2 Route InA", "Out3 Route InB+InD",
+                                                       "Out4 Route InA+InB+InC+InD"])
+                self.assertEqual(self.cgi("/v1/matrix", exchanges=exchanges), {"text": output})
+                status, output, error = self.run_usb(("--matrix-json",), exchanges)
+                self.assertEqual(status, 0, error)
+                matrix = json.loads(output)
+                expected = {"firmware": firmware, "outputs": [
+                    {"channel": f"Out{index}", "inputs": [
+                        {"channel": name, "enabled": name in active, "gain_db": None}
+                        for name in ("InA", "InB", "InC", "InD")
+                    ]} for index, active in enumerate(((), ("InA",), ("InB", "InD"),
+                                                       ("InA", "InB", "InC", "InD")), start=1)
+                ]}
+                self.assertEqual(matrix, expected)
+                self.assertEqual(self.cgi("/v1/matrix-json", exchanges=exchanges), matrix)
+                validate_response("get", "matrix-json", 200, matrix)
+
+    def test_mini_usb_rejects_truncated_routing_and_names_without_partial_output(self):
+        setup = handshake(mini_handshake("4x4MINIPRO V010"))
+        for mode, blocks in (("--names", (0, 1, 2, 3, 5, 6)), ("--matrix-json", (2, 3, 5, 6))):
+            with self.subTest(mode=mode):
+                reads = [(block_request(index), [configuration_frame(index, bytes(49 if index == 6 else 50))])
+                         for index in blocks]
+                status, output, error = self.run_usb((mode,), setup + reads)
+                self.assertEqual(status, 1, error)
+                self.assertEqual(output, "")
+                self.assertIn("DSP block 0x06: unexpected block reply length", error)
+
     def test_mini_usb_profiles_reject_unsupported_channel_status(self):
         exchanges = handshake(mini_handshake("4x4MINIPRO V010"))
         for command in ("--status", "--channel-status"):
@@ -401,7 +462,7 @@ class UsbTransportTests(unittest.TestCase):
         self.assertFalse(result["write_enabled"])
         self.assertEqual(result["write"], {})
         self.assertEqual(set(result["read"]), {
-            "capabilities", "status", "channel-status", "channels", "matrix", "matrix-json",
+            "capabilities", "status", "channel-status", "channels", "names", "matrix", "matrix-json",
             "dump", "meters", "clip", "live-meters", "crossovers", "crossovers-json",
             "gates", "gates-json", "limiters", "limiters-json", "output-compressors", "output-compressors-json", "test-tone",
         })

@@ -35,7 +35,7 @@ and these addresses are covered in the [installation guide](docs/installation.md
 | DSP204 and DSP206 V0104 | Identification, meters, raw dumps, channel status, routing, crossovers, parametric EQ and dynamics. Checked routing and crosspoint gain writes. Gain, mute, delay, crossover, EQ band and dynamics writes require independent channels. | Identification, meters, raw dumps and crossover reads. |
 | DSP204 and DSP206 V0104P | Identification, meters, raw dumps, channel status, routing, crossovers, parametric EQ and dynamics. Checked routing and crosspoint gain writes. Gain, mute, delay, crossover, EQ band and dynamics writes require independent channels. | Identification, meters and crossover reads. |
 | DSP408 V0104P | Identification, native editor levels, CLIP, panel LIMIT, crossovers, input gates, output compressors, output limiters and stored test tone. | The same read-only operations. |
-| `4x4MINI V010` and `4x4MINIPRO V010` | — | Identification, meters, raw dumps, gain, polarity, mute and output delay for four inputs and four outputs. |
+| `4x4MINI V010` and `4x4MINIPRO V010` | — | Identification, meters, raw dumps, channel names, four-by-four routing, gain, polarity, mute and output delay. |
 
 The persistent C50 console and `dspctl` are designed for FIR408 V0113P.
 Use the [operation reference](docs/reference.md) and the `capabilities`
@@ -67,9 +67,10 @@ the global test-tone source and sine frequency.
 [Command reference](docs/reference.md#run-on-the-archer-c50)
 
 The optional [USB HID build](docs/usb.md) exposes Mini and Mini Pro
-meter readings through the CLI, USB HTTP API and Live Meters view.
-The [Mini metering reference](docs/mini-usb-meters.md) describes the editor
-level scale, shared input signal and CLIP, and output LIMIT indicators.
+meter readings through the CLI, USB HTTP API and Live Meters view. The CLI
+and USB HTTP API also read the stored channel names and routing assignments.
+The [Mini USB reference](docs/mini-usb-meters.md) describes the configuration
+fields, editor level scale and device indicators.
 
 ## Control a FIR408 over SSH
 

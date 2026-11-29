@@ -141,16 +141,24 @@ static int run(struct session *session, const struct dsp_loan *loan, enum mode m
         return run_compact_test_tone(session, compact, mode, target, json);
     }
 #ifdef DSP408_ENABLE_USB
-    const char *mini = session->usb && (meter_read || mode == DUMP || mode == CHANNELS) ? mini_firmware_for(name) : NULL;
-    if (mini) {
+    const char *mini = session->usb ? mini_firmware_for(name) : NULL;
+    if (mini && (meter_read || mode == DUMP || mode == CHANNELS || mode == NAMES || mode == MATRIX)) {
         if (reset_deadline(session) != 0)
             return 1;
         if (mode == DUMP)
             return dump_configuration(session, handshake_frames, mini);
         if (mode == CHANNELS)
             return read_channels(session, mini);
+        if (mode == NAMES)
+            return read_names(session, mini);
+        if (mode == MATRIX)
+            return read_matrix(session, mini, json);
         return mode == METERS_JSON ? write_meters_json(session, mini, stdout, UINT8_MAX, NULL)
                                    : read_meters(session, mini, mode == CLIP);
+    }
+    if (session->usb && mode == NAMES) {
+        fputs("USB name reads require 4x4MINI V010 or 4x4MINIPRO V010.\n", stderr);
+        return 1;
     }
     if (session->usb && mode != IDENTIFY && strcmp(name, supported_firmware) != 0 &&
         strcmp(name, dsp408_v0104_firmware) != 0 && !compact_read && !v0104p_read && !v0115p_meter_read) {
@@ -707,7 +715,7 @@ int run_dsp_command(int argc, char **argv, const struct dsp_loan *loan, struct d
                 argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0],
                 argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0], argv[0]);
 #ifdef DSP408_ENABLE_USB
-        fprintf(output, "USB: %s [--dump | --meters | --meters-json | --clip | --channels | --status | "
+        fprintf(output, "USB: %s [--dump | --meters | --meters-json | --clip | --channels | --names | --status | "
                         "--channel-status | --matrix | --matrix-json | --crossovers | --crossovers-json | "
                         "--gates | --gates-json | --output-compressors | --output-compressors-json | "
                         "--limiters | --limiters-json | --test-tone | --test-tone-json] "
@@ -728,7 +736,7 @@ int run_dsp_command(int argc, char **argv, const struct dsp_loan *loan, struct d
         }
         switch (mode) {
         case IDENTIFY: case DUMP: case METERS: case METERS_JSON: case CLIP:
-        case CHANNELS: case STATUS: case CHANNEL_STATUS: case MATRIX: case CROSSOVERS:
+        case CHANNELS: case NAMES: case STATUS: case CHANNEL_STATUS: case MATRIX: case CROSSOVERS:
         case GATES: case LIMITERS: case OUTPUT_COMPRESSORS: case TEST_TONE:
             usb_device = argv[address_arg + 1];
             break;

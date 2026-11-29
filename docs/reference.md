@@ -356,12 +356,15 @@ dsp408-info --cgi --usb-device <device> <origin> <lock-file> [meter-socket]
 dsp408-info --meterd --usb-device <device> <lock-file> <meter-socket>
 ```
 
-The API index reports `write_enabled: false` and lists the available GET
-routes. Use `status`, `channel-status`, `channels`, `matrix`,
-`matrix-json`, `dump` and `meters` to read settings or levels. `clip`
-uses the FIR408 clip format. `capabilities` returns empty write channel
-lists and disables preset writes and FIR import. Read the connected
-firmware from a DSP response such as `channel-status`.
+The API index reports `write_enabled: false` and lists the GET routes
+for the USB transport across supported firmware. Use `status`,
+`channel-status`, `channels`, `matrix`, `matrix-json`, `dump` and `meters`
+to read settings or levels on supported firmware. `names` supports Mini
+and Mini Pro, whose matrix
+reports input assignments with `null` crosspoint gains in JSON.
+`clip` reports the clip state for the connected firmware.
+`capabilities` returns empty write channel lists and disables preset
+writes and FIR import. Read the connected firmware from `/v1/meters`.
 
 Preset directory, FIR-specific detail, Wi-Fi uplink, `cached-status`
 and `refresh-status` routes are outside the USB API. The stock Archer

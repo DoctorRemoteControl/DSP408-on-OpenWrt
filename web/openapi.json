@@ -338,6 +338,7 @@
         "operationId": "getChannelNames",
         "tags": ["Channels"],
         "summary": "Read channel names as text",
+        "description": "USB Mini and Mini Pro V010 return four input and four output names. FIR408 V0113P returns four input and eight output names on LAN.",
         "parameters": [{"$ref": "#/components/parameters/GetHeader"}],
         "responses": {
           "200": {
@@ -356,8 +357,8 @@
       "get": {
         "operationId": "getRoutingMatrix",
         "tags": ["Routing"],
-        "summary": "Read routing and crosspoint levels for the matrix",
-        "description": "DSP204 and DSP206 V0104 and V0104P support direct LAN reads using their physical inputs and outputs.",
+        "summary": "Read routing assignments and available crosspoint levels as text",
+        "description": "DSP204 and DSP206 V0104 and V0104P support direct LAN reads using their physical inputs and outputs. USB Mini and Mini Pro V010 return the assignments for their four outputs.",
         "parameters": [{"$ref": "#/components/parameters/GetHeader"}],
         "responses": {
           "200": {
@@ -1923,12 +1924,16 @@
       "get": {
         "operationId": "getRoutingCrosspoints",
         "tags": ["Routing"],
-        "summary": "Read routing and stored levels for the physical matrix crosspoints",
+        "summary": "Read routing assignments and available crosspoint levels",
+        "description": "USB Mini and Mini Pro V010 report four by four assignments with null crosspoint gains.",
         "parameters": [{"$ref": "#/components/parameters/GetHeader"}],
         "responses": {
           "200": {
             "description": "Current state or requested device data.",
-            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/RoutingMatrix"}}}
+            "content": {"application/json": {"schema": {"oneOf": [
+              {"$ref": "#/components/schemas/RoutingMatrix"},
+              {"$ref": "#/components/schemas/MiniRoutingMatrix"}
+            ]}}}
           },
           "400": {"$ref": "#/components/responses/BadRequest"},
           "401": {"$ref": "#/components/responses/Unauthorized"},
@@ -2779,6 +2784,44 @@
           }
         },
         "required": ["channel", "enabled", "gain_db"],
+        "additionalProperties": false
+      },
+      "MiniRoutingMatrix": {
+        "type": "object",
+        "required": ["firmware", "outputs"],
+        "properties": {
+          "firmware": {"type": "string", "enum": ["4x4MINI V010", "4x4MINIPRO V010"]},
+          "outputs": {
+            "type": "array",
+            "minItems": 4,
+            "maxItems": 4,
+            "description": "Physical outputs in channel order.",
+            "items": {
+              "type": "object",
+              "required": ["channel", "inputs"],
+              "properties": {
+                "channel": {"type": "string", "enum": ["Out1", "Out2", "Out3", "Out4"]},
+                "inputs": {
+                  "type": "array",
+                  "minItems": 4,
+                  "maxItems": 4,
+                  "description": "Physical inputs in channel order.",
+                  "items": {
+                    "type": "object",
+                    "required": ["channel", "enabled", "gain_db"],
+                    "properties": {
+                      "channel": {"type": "string", "enum": ["InA", "InB", "InC", "InD"]},
+                      "enabled": {"type": "boolean"},
+                      "gain_db": {"type": "null", "description": "Crosspoint gain is unavailable for this profile."}
+                    },
+                    "additionalProperties": false
+                  }
+                }
+              },
+              "additionalProperties": false
+            }
+          }
+        },
         "additionalProperties": false
       },
       "PeqBands": {

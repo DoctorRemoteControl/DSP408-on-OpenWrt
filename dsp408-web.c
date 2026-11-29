@@ -70,7 +70,7 @@ static const struct read_operation {
     { "presets", "--presets", 0, CACHED_PRESETS_TEXT },
     { "presets-json", "--presets-json", 0, CACHED_PRESETS },
     { "active-preset-slot", "--active-preset-slot", 0, JSON },
-    { "names", "--names", 0, CACHED_TEXT },
+    { "names", "--names", 0, CACHED_TEXT | USB_READ },
     { "channels", "--channels", 0, CACHED_TEXT | USB_READ },
     { "clip", "--clip", 0, TEXT | USB_READ },
     { "peq", "--peq", HAS_CHANNEL, CACHED_TEXT },

@@ -43,11 +43,25 @@ decoded gain, mute, polarity and output delay. This operation reads
 only blocks 0, 1, 2, 3, 5, 6 and 8. Inputs report delay as `n/a`.
 Output delay uses 48 steps per millisecond.
 
+`--names` or `GET /v1/names` reads the eight stored channel names from
+blocks 0, 1, 2, 3, 5 and 6. Names end at the first NUL byte and preserve
+leading and trailing spaces. The Windows editors interpret non-ASCII
+bytes using the system ANSI code page. The CLI and API show bytes
+outside printable ASCII as `?`. The dump retains the exact name bytes.
+
+`--matrix` and `--matrix-json` or the corresponding `/v1/matrix` and
+`/v1/matrix-json` endpoints read routing from blocks 2, 3, 5 and 6.
+Bits 0 through 3 select InA through InD, and a set bit connects the
+input. Text lists the connected inputs. JSON reports `enabled` for
+each crosspoint with `gain_db` set to `null` on these models.
+
 All offsets below are zero-based within the 480 configuration data
 bytes. Each bank uses channel indices `i = 0…3`.
 
 | Field | Input offset | Output offset |
 | --- | ---: | ---: |
+| Name, eight bytes | `16 + 24 × i` | `112 + 74 × i` |
+| Routing, low four bits of a little-endian U16 | — | `120 + 74 × i` |
 | Gain, little-endian U16 | `34 + 24 × i` | `178 + 74 × i` |
 | Polarity, nonzero little-endian U16 means inverted | `36 + 24 × i` | `180 + 74 × i` |
 | Delay, little-endian U16 | — | `182 + 74 × i` |

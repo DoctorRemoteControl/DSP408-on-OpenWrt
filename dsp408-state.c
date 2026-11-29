@@ -669,8 +669,56 @@ static const char *query_name(struct session *session, unsigned channel, uint8_t
     return query_record(session, channel_name_address(channel, false, NULL), record, CHANNEL_NAME_SIZE);
 }
 
+#ifdef DSP408_ENABLE_USB
+enum { MINI_INPUT_STRIDE = 24, MINI_CHANNEL_COUNT = OUT_1 + MINI_OUTPUT_COUNT };
+
+static unsigned mini_name_address(unsigned channel)
+{
+    return channel < OUT_1 ? 16 + MINI_INPUT_STRIDE * channel : 112 + MINI_OUTPUT_STRIDE * (channel - OUT_1);
+}
+
+static int read_mini_config_blocks(struct session *session, const uint8_t *blocks, size_t block_count,
+                                   uint8_t config[MINI_CONFIG_SIZE])
+{
+    for (size_t i = 0; i < block_count; i++) {
+        unsigned block = blocks[i];
+        const char *error = query_mini_block(session, (uint8_t)block);
+        if (error != NULL) {
+            fprintf(stderr, "DSP block 0x%02X: %s\n", block, error);
+            return 1;
+        }
+        memcpy(config + block * BLOCK_DATA_SIZE, session->response + HEADER_SIZE + 2,
+               session->response[4] - 2);
+    }
+    return 0;
+}
+
+static int read_mini_names(struct session *session, const char *name)
+{
+    static const uint8_t blocks[] = {0, 1, 2, 3, 5, 6};
+    uint8_t config[MINI_CONFIG_SIZE];
+    if (read_mini_config_blocks(session, blocks, sizeof(blocks), config) != 0)
+        return 1;
+
+    printf("DSP: %s\n", name);
+    for (unsigned channel = 0; channel < MINI_CHANNEL_COUNT; channel++) {
+        const uint8_t *label = config + mini_name_address(channel);
+        printf("%s Name ", channels[channel]);
+        // The editor stops at NUL, keeps spaces and uses its Windows ANSI code page.
+        for (unsigned i = 0; i < CHANNEL_NAME_SIZE && label[i] != 0; i++)
+            putchar(printable_ascii(label[i]) ? label[i] : '?');
+        putchar('\n');
+    }
+    return 0;
+}
+#endif
+
 int read_names(struct session *session, const char *name)
 {
+#ifdef DSP408_ENABLE_USB
+    if (session->usb && mini_firmware_for(name))
+        return read_mini_names(session, name);
+#endif
     char names[CHANNEL_COUNT][CHANNEL_NAME_SIZE + 1];
     for (unsigned channel = 0; channel < CHANNEL_COUNT; channel++) {
         uint8_t record[CHANNEL_NAME_SIZE];
@@ -891,28 +939,19 @@ static bool decode_configuration(const uint8_t *config, struct channel_state sta
 static int read_mini_channels(struct session *session, const char *name)
 {
     enum {
-        INPUT_GAIN_ADDRESS = 34, INPUT_STRIDE = 24, OUTPUT_GAIN_ADDRESS = 178,
-        INPUT_MUTE_ADDRESS = 408, OUTPUT_MUTE_ADDRESS = 410, OUTPUT_DELAY_STEPS_PER_MS = 48,
-        MINI_CHANNEL_COUNT = OUT_1 + MINI_OUTPUT_COUNT
+        INPUT_GAIN_ADDRESS = 34, OUTPUT_GAIN_ADDRESS = 178,
+        INPUT_MUTE_ADDRESS = 408, OUTPUT_MUTE_ADDRESS = 410, OUTPUT_DELAY_STEPS_PER_MS = 48
     };
     static const uint8_t blocks[] = {0, 1, 2, 3, 5, 6, 8};
     uint8_t config[MINI_CONFIG_SIZE];
-    for (size_t i = 0; i < sizeof(blocks) / sizeof(blocks[0]); i++) {
-        unsigned block = blocks[i];
-        const char *error = query_mini_block(session, (uint8_t)block);
-        if (error != NULL) {
-            fprintf(stderr, "DSP block 0x%02X: %s\n", block, error);
-            return 1;
-        }
-        memcpy(config + block * BLOCK_DATA_SIZE, session->response + HEADER_SIZE + 2,
-               session->response[4] - 2);
-    }
+    if (read_mini_config_blocks(session, blocks, sizeof(blocks), config) != 0)
+        return 1;
 
     struct channel_state state[MINI_CHANNEL_COUNT];
     for (unsigned channel = 0; channel < MINI_CHANNEL_COUNT; channel++) {
         bool input = channel < OUT_1;
         unsigned index = input ? channel : channel - OUT_1;
-        unsigned address = input ? INPUT_GAIN_ADDRESS + INPUT_STRIDE * index
+        unsigned address = input ? INPUT_GAIN_ADDRESS + MINI_INPUT_STRIDE * index
                                  : OUTPUT_GAIN_ADDRESS + MINI_OUTPUT_STRIDE * index;
         unsigned mask = read_u16(config + (input ? INPUT_MUTE_ADDRESS : OUTPUT_MUTE_ADDRESS));
         state[channel] = (struct channel_state) {
@@ -1124,15 +1163,47 @@ static void print_matrix_row_json(unsigned channel, unsigned route, const unsign
 {
     printf("%s{\"channel\":\"%s\",\"inputs\":[", channel == OUT_1 ? "" : ",", channels[channel]);
     for (unsigned input = IN_A; input < input_count; input++) {
-        printf("%s{\"channel\":\"%s\",\"enabled\":%s,\"gain_db\":%.1f}",
-               input == IN_A ? "" : ",", channels[input], route & (1u << input) ? "true" : "false",
-               gain_db(gains[input]));
+        printf("%s{\"channel\":\"%s\",\"enabled\":%s,\"gain_db\":",
+               input == IN_A ? "" : ",", channels[input], route & (1u << input) ? "true" : "false");
+        if (gains)
+            printf("%.1f}", gain_db(gains[input]));
+        else
+            fputs("null}", stdout);
     }
     fputs("]}", stdout);
 }
 
+#ifdef DSP408_ENABLE_USB
+static int read_mini_matrix(struct session *session, const char *name, bool json)
+{
+    static const uint8_t blocks[] = {2, 3, 5, 6};
+    uint8_t config[MINI_CONFIG_SIZE];
+    if (read_mini_config_blocks(session, blocks, sizeof(blocks), config) != 0)
+        return 1;
+
+    printf(json ? "{\"firmware\":\"%s\",\"outputs\":[" : "DSP: %s\n", name);
+    for (unsigned channel = OUT_1; channel < MINI_CHANNEL_COUNT; channel++) {
+        unsigned route = read_u16(config + mini_name_address(channel) + CHANNEL_NAME_SIZE) & ROUTE_MASK_MAX;
+        if (json) {
+            print_matrix_row_json(channel, route, NULL, IN_D + 1);
+            continue;
+        }
+        printf("%s Route ", channels[channel]);
+        print_route(route);
+        putchar('\n');
+    }
+    if (json)
+        puts("]}");
+    return 0;
+}
+#endif
+
 int read_matrix(struct session *session, const char *name, bool json)
 {
+#ifdef DSP408_ENABLE_USB
+    if (session->usb && mini_firmware_for(name))
+        return read_mini_matrix(session, name, json);
+#endif
     struct {
         unsigned route, gain[IN_D + 1];
     } state[OUT_8 - OUT_1 + 1];
