@@ -20,7 +20,7 @@ from test_info import (
     compact_crossover_data, compact_crossover_frames, compact_v0104_handshake,
     configuration_frame, preset_flags_response, preset_request, preset_response, v0104_crossover_blocks,
     v0104p_settings_exchanges, V0104P_SETTINGS_INDICES,
-    FIR408_LINK_HANDSHAKES, fir408_link_exchanges, v0104_link_exchanges,
+    COMPACT_LINK_PROFILES, FIR408_LINK_HANDSHAKES, compact_link_exchanges, fir408_link_exchanges, v0104_link_exchanges,
     DSP408_TONE_BLOCK, V0104_TONE_READING, V0104P_TONE_HANDSHAKE, V0104P_TONE_READING, with_checksum,
 )
 
@@ -123,9 +123,10 @@ class UsbTransportTests(unittest.TestCase):
         self.assertEqual(tuple(bytes.fromhex(block["raw_hex"]) for block in blocks), V0104_BLOCKS)
 
     def test_link_groups_over_usb_cli_and_cgi(self):
-        for firmware in ("DSP408 V0104", *FIR408_LINK_HANDSHAKES):
+        for firmware in ("DSP408 V0104", "DSP408 V0104P", *FIR408_LINK_HANDSHAKES):
             with self.subTest(firmware=firmware):
-                frames = v0104_link_exchanges() if firmware == "DSP408 V0104" else fir408_link_exchanges(firmware)
+                frames = (fir408_link_exchanges(firmware) if firmware in FIR408_LINK_HANDSHAKES
+                          else v0104_link_exchanges(firmware=firmware))
                 exchanges = [(request, [reply]) for request, reply in frames]
                 status, out, err = self.run_usb(("--links-json",), exchanges)
                 self.assertEqual(status, 0, err)
@@ -133,6 +134,20 @@ class UsbTransportTests(unittest.TestCase):
                 self.assertEqual(result["firmware"], firmware)
                 self.assertEqual(result["inputs"][-1]["owner"], "InA")
                 self.assertEqual(result["outputs"][-1]["members"], ["Out2", "Out8"])
+                self.assertEqual(self.cgi("/v1/links-json", exchanges=exchanges), result)
+                validate_response("get", "links-json", 200, result)
+
+    def test_compact_link_groups_over_usb_cli_and_cgi(self):
+        for firmware, count in COMPACT_LINK_PROFILES.items():
+            with self.subTest(firmware=firmware):
+                exchanges = [(request, [reply]) for request, reply in compact_link_exchanges(firmware)]
+                status, out, err = self.run_usb(("--links-json",), exchanges)
+                self.assertEqual(status, 0, err)
+                result = json.loads(out)
+                self.assertEqual(result["firmware"], firmware)
+                self.assertEqual([row["channel"] for row in result["inputs"]], ["InA", "InB"])
+                self.assertEqual(len(result["outputs"]), count)
+                self.assertEqual(result["outputs"][-1]["members"], ["Out2", f"Out{count}"])
                 self.assertEqual(self.cgi("/v1/links-json", exchanges=exchanges), result)
                 validate_response("get", "links-json", 200, result)
 

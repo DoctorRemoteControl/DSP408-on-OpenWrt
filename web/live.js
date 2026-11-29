@@ -9,10 +9,12 @@ initLanguage();
 const inputIds = ["InA", "InB", "InC", "InD"];
 const outputIds = ["Out1", "Out2", "Out3", "Out4", "Out5", "Out6", "Out7", "Out8"];
 const miniFirmware = new Set(["4x4MINI V010", "4x4MINIPRO V010"]);
-const channelLinkFirmware = new Set([dsp408V0104, "FIR408 V0113P", "FIR408 V0115P"]);
 const compactOutputCounts = new Map([
   ["DSP204 V0104", 4], ["DSP204 V0104P", 4],
   ["DSP206 V0104", 6], ["DSP206 V0104P", 6],
+]);
+const channelLinkFirmware = new Set([
+  dsp408V0104, dsp408V0104P, "FIR408 V0113P", "FIR408 V0115P", ...compactOutputCounts.keys(),
 ]);
 const minimumLevel = -60;
 const maximumLevel = 40;
@@ -308,7 +310,10 @@ linksButton.addEventListener("click", async () => {
     const data = await readSettings("links-json");
     if (revision !== settingsRevision) return;
     checkSettingsFirmware(data, identity);
-    linksTable.tBodies[0].replaceChildren(...linkBankRows(data.inputs, inputIds), ...linkBankRows(data.outputs, outputIds));
+    const compactOutputs = compactOutputCounts.get(identity);
+    const inputs = compactOutputs ? inputIds.slice(0, 2) : inputIds;
+    const outputs = outputIds.slice(0, compactOutputs ?? outputIds.length);
+    linksTable.tBodies[0].replaceChildren(...linkBankRows(data.inputs, inputs), ...linkBankRows(data.outputs, outputs));
     linksTable.hidden = false;
     linksFeedback.textContent = "";
   } catch (error) {

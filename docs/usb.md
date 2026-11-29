@@ -53,6 +53,8 @@ test-tone reads. Use
 on DSP408 V0104P, use `--gates`, `--output-compressors`, `--limiters`, or their
 `-json` forms. Use `--test-tone` or `--test-tone-json` to read the source
 and stored sine selector on DSP408 V0104 or V0104P.
+Use `--links-json` to read channel link groups on DSP204, DSP206 and DSP408
+V0104 and V0104P, and FIR408 V0113P and V0115P.
 
 The exact Mini firmware identities `4x4MINI V010` and
 `4x4MINIPRO V010` support identification, metering and configuration reads.

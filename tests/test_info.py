@@ -274,15 +274,30 @@ def link_exchanges(handshake, data, positions, words):
               for index in indices)]
 
 
-def v0104_link_exchanges(words=LINK_WORDS, *, short_final=False):
+def v0104_link_exchanges(words=LINK_WORDS, *, short_final=False, firmware="DSP408 V0104"):
     data = v0104_crossover_data()
     if short_final:
         del data[-1]
-    return link_exchanges(V0104_RESPONSES, data, V0104_LINK_POSITIONS, words)
+    handshake = V0104P_TONE_HANDSHAKE if firmware == "DSP408 V0104P" else V0104_RESPONSES
+    return link_exchanges(handshake, data, V0104_LINK_POSITIONS, words)
 
 
 def fir408_link_exchanges(firmware, words=LINK_WORDS):
     return link_exchanges(FIR408_LINK_HANDSHAKES[firmware], configuration_bytes(), FIR408_LINK_POSITIONS, words)
+
+
+COMPACT_LINK_PROFILES = {
+    "DSP204 V0104": 4, "DSP204 V0104P": 4, "DSP206 V0104": 6, "DSP206 V0104P": 6,
+}
+
+
+def compact_link_exchanges(firmware, inputs=(3, 0), outputs=None):
+    count = COMPACT_LINK_PROFILES[firmware]
+    if outputs is None:
+        outputs = (1, 10, 4, 0) if count == 4 else (1, 34, 4, 8, 16, 0)
+    positions = (154, 294, 394, 494, 594, 694, 794, 894)[:2 + count]
+    data = bytearray([0xA5]) * (724 if count == 4 else 928)
+    return link_exchanges(compact_v0104_handshake(firmware), data, positions, inputs + outputs)
 
 
 def v0104_crossover_edit_exchange(channel, pass_index, frequency, mode, failure=None):
@@ -2248,9 +2263,10 @@ class InfoTest(unittest.TestCase):
                     self.assertAlmostEqual(row[pass_name]["frequency_hz"], 1000 * 2 ** ((raw - 170) / 30), delta=0.005)
 
     def test_link_groups_include_the_owner_and_followers_in_both_banks(self):
-        for firmware in ("DSP408 V0104", *FIR408_LINK_HANDSHAKES):
+        for firmware in ("DSP408 V0104", "DSP408 V0104P", *FIR408_LINK_HANDSHAKES):
             with self.subTest(firmware=firmware):
-                exchanges = v0104_link_exchanges() if firmware == "DSP408 V0104" else fir408_link_exchanges(firmware)
+                exchanges = (fir408_link_exchanges(firmware) if firmware in FIR408_LINK_HANDSHAKES
+                             else v0104_link_exchanges(firmware=firmware))
                 requests, replies = zip(*exchanges, strict=True)
                 result = self.exchange(replies, options=("--links-json",), requests=requests)
                 self.assertEqual(result.returncode, 0, result.stderr)
@@ -2263,6 +2279,34 @@ class InfoTest(unittest.TestCase):
                         if channel in members else {"channel": channel, "state": "independent", "owner": None, "members": []}
                         for channel in ids
                     ])
+
+    def test_compact_link_groups_cover_only_the_physical_banks(self):
+        for firmware, count in COMPACT_LINK_PROFILES.items():
+            with self.subTest(firmware=firmware):
+                requests, replies = zip(*compact_link_exchanges(firmware), strict=True)
+                result = self.exchange(replies, options=("--links-json",), requests=requests)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                groups = json.loads(result.stdout)
+                self.assertEqual(groups["firmware"], firmware)
+                for bank, ids, members in (("inputs", ["InA", "InB"], ["InA", "InB"]),
+                                           ("outputs", [f"Out{i}" for i in range(1, count + 1)],
+                                            ["Out2", f"Out{count}"])):
+                    self.assertEqual(groups[bank], [
+                        {"channel": channel, "state": "linked", "owner": members[0], "members": members}
+                        if channel in members else {"channel": channel, "state": "independent", "owner": None, "members": []}
+                        for channel in ids
+                    ])
+
+    def test_compact_link_groups_reject_invalid_words_in_their_own_bank(self):
+        for bank, words in (("inputs", {"inputs": (3, 2)}), ("outputs", {"outputs": (1, 266, 4, 0)})):
+            with self.subTest(bank=bank):
+                requests, replies = zip(*compact_link_exchanges("DSP204 V0104P", **words), strict=True)
+                result = self.exchange(replies, options=("--links-json",), requests=requests)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                groups = json.loads(result.stdout)
+                self.assertTrue(all(row["state"] == "unknown" and row["owner"] is None and row["members"] == []
+                                    for row in groups[bank]))
+                self.assertEqual(groups["outputs" if bank == "inputs" else "inputs"][-1]["state"], "linked")
 
     def test_v0104_invalid_link_bank_does_not_hide_the_valid_bank(self):
         inputs, outputs = (9, 2, 4, 0), (1, 130, 4, 8, 16, 32, 64, 0)
@@ -2284,11 +2328,13 @@ class InfoTest(unittest.TestCase):
                 self.assertEqual({row["state"] for row in confirmed}, {"linked", "independent"})
 
     def test_v0104_link_groups_reject_the_shortened_final_block(self):
-        requests, replies = zip(*v0104_link_exchanges(short_final=True), strict=True)
-        result = self.exchange(replies, options=("--links-json",), requests=requests)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(result.stdout, "")
-        self.assertIn("unexpected block reply length", result.stderr)
+        for firmware in ("DSP408 V0104", "DSP408 V0104P"):
+            with self.subTest(firmware=firmware):
+                requests, replies = zip(*v0104_link_exchanges(short_final=True, firmware=firmware), strict=True)
+                result = self.exchange(replies, options=("--links-json",), requests=requests)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(result.stdout, "")
+                self.assertIn("unexpected block reply length", result.stderr)
 
     def test_fir408_invalid_link_bank_preserves_independent_channels_in_the_other_bank(self):
         words = (9, 2, 4, 8, 1, 2, 4, 8, 16, 32, 64, 128)
@@ -2311,13 +2357,13 @@ class InfoTest(unittest.TestCase):
                     self.assertIn("Channel links:", result.stderr)
 
     def test_link_groups_reject_other_firmware_before_reading_settings(self):
-        for firmware in ("DSP408 V0104P", "DSP408 V0104X", "dsp408 v0104", "DSP206 V0104",
+        for firmware in ("DSP408 V0104PX", "DSP408 V0104X", "dsp408 v0104", "DSP206 V0104X", "dsp204 v0104p",
                          "FIR408 V0114P", "FIR408 V0115", "FIR408 V0115PX", "fir408 v0113p"):
             with self.subTest(firmware=firmware):
                 result = self.exchange(compact_v0104_handshake(firmware), options=("--links-json",))
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual(result.stdout, "")
-                self.assertIn("require DSP408 V0104", result.stderr)
+                self.assertIn("Channel link reads require", result.stderr)
 
     def test_compact_crossovers_read_only_physical_channels(self):
         for model, count in ((204, 4), (206, 6)):

@@ -32,7 +32,9 @@ from test_info import (ACK, COMPACT_TONE_PROFILES, compact_tone_frame, compact_t
                        compact_matrix_data, compact_matrix_request, compact_peq_data, compact_peq_request,
                        compact_status_indices, compact_v0104_handshake,
                        preset_write_request, v0104_crossover_blocks, v0104_crossover_edit_exchange,
-                       FIR_OUTPUT_LINK_BLOCKS, FIR408_LINK_HANDSHAKES, configuration_frame, fir408_link_exchanges, v0104_link_exchanges,
+                       COMPACT_LINK_PROFILES, FIR_OUTPUT_LINK_BLOCKS, FIR408_LINK_HANDSHAKES,
+                       compact_link_exchanges, configuration_frame,
+                       fir408_link_exchanges, v0104_link_exchanges,
                        v0104_matrix_blocks, v0104_preset_catalog, v0104_preset_requests,
                        v0104_status_blocks, v0104p_settings_exchanges, V0104P_SETTINGS_INDICES,
                        DSP408_TONE_BLOCK, V0104_TONE_READING, V0104P_TONE_HANDSHAKE, V0104P_TONE_READING,
@@ -1142,15 +1144,18 @@ esac
 
     def test_v0104_link_group_http_schema_and_statuses(self):
         path = "/v1/links-json"
-        result = self.request(v0104_link_exchanges(), path_info=path)
-        reply = self.assert_api_response("get", "links-json", result, 200)
-        self.assertEqual(reply["inputs"][-1], {"channel": "InD", "state": "linked", "owner": "InA",
-                                              "members": ["InA", "InD"]})
-        self.assertEqual(reply["outputs"][-1], {"channel": "Out8", "state": "linked", "owner": "Out2",
-                                               "members": ["Out2", "Out8"]})
-        result = self.request(v0104_link_exchanges(short_final=True), path_info=path)
-        self.assert_api_response("get", "links-json", result, 502)
-        other = list(zip(REQUESTS, compact_v0104_handshake("DSP408 V0104P"), strict=True))
+        for firmware in ("DSP408 V0104", "DSP408 V0104P"):
+            with self.subTest(firmware=firmware):
+                result = self.request(v0104_link_exchanges(firmware=firmware), path_info=path)
+                reply = self.assert_api_response("get", "links-json", result, 200)
+                self.assertEqual(reply["firmware"], firmware)
+                self.assertEqual(reply["inputs"][-1], {"channel": "InD", "state": "linked", "owner": "InA",
+                                                      "members": ["InA", "InD"]})
+                self.assertEqual(reply["outputs"][-1], {"channel": "Out8", "state": "linked", "owner": "Out2",
+                                                       "members": ["Out2", "Out8"]})
+                result = self.request(v0104_link_exchanges(short_final=True, firmware=firmware), path_info=path)
+                self.assert_api_response("get", "links-json", result, 502)
+        other = list(zip(REQUESTS, compact_v0104_handshake("DSP408 V0104PX"), strict=True))
         self.assert_api_response("get", "links-json", self.request(other, path_info=path), 409)
 
     def test_fir408_link_group_http_schema_and_statuses(self):
@@ -1165,6 +1170,21 @@ esac
                 self.assertEqual(reply["outputs"][-1]["members"], ["Out2", "Out8"])
                 invalid = [*frames[:-1], (frames[-1][0], configuration_frame(0x1C, bytes(48)))]
                 self.assert_api_response("get", "links-json", self.request(invalid, path_info=path), 502)
+
+    def test_compact_link_group_http_schema_and_statuses(self):
+        path = "/v1/links-json"
+        for firmware, count in COMPACT_LINK_PROFILES.items():
+            with self.subTest(firmware=firmware):
+                frames = compact_link_exchanges(firmware)
+                reply = self.assert_api_response("get", "links-json", self.request(frames, path_info=path), 200)
+                self.assertEqual(reply["firmware"], firmware)
+                self.assertEqual(reply["inputs"][-1]["members"], ["InA", "InB"])
+                self.assertEqual(reply["outputs"][-1]["members"], ["Out2", f"Out{count}"])
+                with self.assertRaises(AssertionError):
+                    validate_response("get", "links-json", 200, {**reply, "outputs": reply["outputs"][:-1]})
+                final_index = 13 if count == 4 else 17
+                malformed = [*frames[:-1], (frames[-1][0], configuration_frame(final_index, bytes(49)))]
+                self.assert_api_response("get", "links-json", self.request(malformed, path_info=path), 502)
 
     def test_v0104p_http_settings_return_the_exact_profile_and_channel_banks(self):
         groups = {"crossovers": ["inputs", "outputs"], "gates": ["inputs"],

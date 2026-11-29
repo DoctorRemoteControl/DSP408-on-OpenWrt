@@ -686,7 +686,7 @@
       "get": {
         "operationId": "getChannelLinks",
         "tags": ["System"],
-        "summary": "Read both channel link banks on DSP408 V0104, FIR408 V0113P and FIR408 V0115P",
+        "summary": "Read channel links on DSP204, DSP206 and DSP408 V0104 and V0104P, and FIR408 V0113P and V0115P",
         "description": "Reads from the synchronized FIR408 V0113P configuration on a persistent router, or directly over LAN or USB. A complete bank with invalid link words is returned as unknown. A missing or malformed DSP block fails the request.",
         "parameters": [{"$ref": "#/components/parameters/GetHeader"}],
         "responses": {
@@ -3299,11 +3299,25 @@
         "type": "object",
         "properties": {
           "settings_version": {"$ref": "#/components/schemas/SettingsVersion"},
-          "firmware": {"type": "string", "enum": ["DSP408 V0104", "FIR408 V0113P", "FIR408 V0115P"]},
-          "inputs": {"type": "array", "minItems": 4, "maxItems": 4, "items": {"$ref": "#/components/schemas/ChannelLink"}},
-          "outputs": {"type": "array", "minItems": 8, "maxItems": 8, "items": {"$ref": "#/components/schemas/ChannelLink"}}
+          "firmware": {"type": "string", "enum": ["DSP204 V0104", "DSP204 V0104P", "DSP206 V0104", "DSP206 V0104P", "DSP408 V0104", "DSP408 V0104P", "FIR408 V0113P", "FIR408 V0115P"]},
+          "inputs": {"type": "array", "items": {"$ref": "#/components/schemas/ChannelLink"}},
+          "outputs": {"type": "array", "items": {"$ref": "#/components/schemas/ChannelLink"}}
         },
         "required": ["firmware", "inputs", "outputs"],
+        "allOf": [
+          {
+            "if": {"properties": {"firmware": {"enum": ["DSP204 V0104", "DSP204 V0104P"]}}},
+            "then": {"properties": {"inputs": {"minItems": 2, "maxItems": 2}, "outputs": {"minItems": 4, "maxItems": 4}}}
+          },
+          {
+            "if": {"properties": {"firmware": {"enum": ["DSP206 V0104", "DSP206 V0104P"]}}},
+            "then": {"properties": {"inputs": {"minItems": 2, "maxItems": 2}, "outputs": {"minItems": 6, "maxItems": 6}}}
+          },
+          {
+            "if": {"properties": {"firmware": {"enum": ["DSP408 V0104", "DSP408 V0104P", "FIR408 V0113P", "FIR408 V0115P"]}}},
+            "then": {"properties": {"inputs": {"minItems": 4, "maxItems": 4}, "outputs": {"minItems": 8, "maxItems": 8}}}
+          }
+        ],
         "additionalProperties": false
       },
       "ChannelLink": {

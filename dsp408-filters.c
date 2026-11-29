@@ -814,7 +814,8 @@ int write_compact_crossover(struct session *session, const struct compact_dsp_pr
     return print_crossover_write(channel, pass, actual, json);
 }
 
-const char link_read_firmware_error[] = "Channel link reads require DSP408 V0104, FIR408 V0113P or FIR408 V0115P.";
+const char link_read_firmware_error[] = "Channel link reads require DSP204, DSP206 or DSP408 V0104 or V0104P, "
+                                        "or FIR408 V0113P or V0115P.";
 
 static const char *query_link_bank(struct session *session, bool classic_v0104,
                                   unsigned first, unsigned count, uint16_t *links)
@@ -870,8 +871,10 @@ static void print_link_bank(unsigned first, unsigned count, const uint16_t *link
 
 int read_channel_links(struct session *session, const char *firmware)
 {
-    bool classic_v0104 = strcmp(firmware, dsp408_v0104_firmware) == 0;
-    if (!classic_v0104 && strcmp(firmware, supported_firmware) != 0 &&
+    const struct compact_dsp_profile *compact = compact_dsp_profile_for(firmware);
+    bool classic_v0104 = strcmp(firmware, dsp408_v0104_firmware) == 0 ||
+                         strcmp(firmware, dsp408_v0104p_firmware) == 0;
+    if (!compact && !classic_v0104 && strcmp(firmware, supported_firmware) != 0 &&
         strcmp(firmware, fir408_v0115p_firmware) != 0) {
         fprintf(stderr, "%s\n", link_read_firmware_error);
         return LINK_READ_UNSUPPORTED;
@@ -880,17 +883,22 @@ int read_channel_links(struct session *session, const char *firmware)
         return 1;
 
     uint16_t inputs[OUT_1], outputs[OUTPUT_COUNT];
-    const char *error = query_link_bank(session, classic_v0104, IN_A, OUT_1, inputs);
-    if (error == NULL)
-        error = query_link_bank(session, classic_v0104, OUT_1, OUTPUT_COUNT, outputs);
+    unsigned input_count = compact ? COMPACT_INPUT_COUNT : OUT_1;
+    unsigned output_count = compact ? compact->output_count : OUTPUT_COUNT;
+    const char *error = compact ? query_compact_links(session, compact, IN_A, input_count, inputs)
+                                : query_link_bank(session, classic_v0104, IN_A, input_count, inputs);
+    if (error == NULL) {
+        error = compact ? query_compact_links(session, compact, OUT_1, output_count, outputs)
+                        : query_link_bank(session, classic_v0104, OUT_1, output_count, outputs);
+    }
     if (error != NULL) {
         fprintf(stderr, "Channel links: %s\n", error);
         return 1;
     }
     printf("{\"firmware\":\"%s\",\"inputs\":[", firmware);
-    print_link_bank(IN_A, OUT_1, inputs);
+    print_link_bank(IN_A, input_count, inputs);
     fputs("],\"outputs\":[", stdout);
-    print_link_bank(OUT_1, OUTPUT_COUNT, outputs);
+    print_link_bank(OUT_1, output_count, outputs);
     puts("]}");
     return 0;
 }

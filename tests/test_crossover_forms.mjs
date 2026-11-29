@@ -432,12 +432,15 @@ test("standalone live meters read crossover settings and recognize supported cha
     outputs: linkedRows(outputs, ["Out2", "Out8"]) };
   let linkReply = () => Response.json(links);
   let meterIdentity = firmware;
+  let meterChannels = sample.channels;
   const fetch = t.mock.method(globalThis, "fetch", async (url, options) => {
     if (url === "./initial-meters.json") return Response.json(sample);
     assert.equal(options.method, "GET");
     assert.equal(options.headers["X-HTTP-Method-Override"], "GET");
     if (url === "./cgi-bin/dsp/v1/links-json") return linkReply();
-    if (url === "./cgi-bin/dsp/v1/meters") return Response.json({ ...sample, firmware: meterIdentity });
+    if (url === "./cgi-bin/dsp/v1/meters") {
+      return Response.json({ ...sample, firmware: meterIdentity, channels: meterChannels });
+    }
     assert.equal(url, "./cgi-bin/dsp/v1/crossovers-json");
     return Response.json({ firmware, inputs: inputs.map(pair), outputs: outputs.map(pair) });
   });
@@ -481,7 +484,7 @@ test("standalone live meters read crossover settings and recognize supported cha
   assert.deepEqual(linkTexts("InB"), [translate("Unknown"), "—", "—"]);
   assert.deepEqual(linkTexts("Out8"), [translate("Unknown"), "—", "—"]);
 
-  meterIdentity = "DSP408 V0104P";
+  meterIdentity = "DSP408 V0104PX";
   let finishLinkRead;
   linkReply = () => new Promise((resolve) => { finishLinkRead = resolve; });
   const pending = element("read-links").fire("click");
@@ -509,6 +512,37 @@ test("standalone live meters read crossover settings and recognize supported cha
     assert.equal(linkTable.hidden, false);
     assert.deepEqual(linkTexts("InD"), [translate("Linked"), "InA", "InA, InD"]);
     assert.deepEqual(linkTexts("Out8"), [translate("Linked"), "Out2", "Out2, Out8"]);
+  }
+
+  meterIdentity = "DSP408 V0104P";
+  links = { ...links, firmware: meterIdentity };
+  await element("read-meters").fire("click");
+  assert.equal(element("live-links").hidden, false);
+  await element("read-links").fire("click");
+  assert.equal(linkTable.hidden, false);
+  assert.deepEqual(linkTexts("Out8"), [translate("Linked"), "Out2", "Out2, Out8"]);
+
+  for (const [compactFirmware, count] of [
+    ["DSP204 V0104", 4], ["DSP204 V0104P", 4], ["DSP206 V0104", 6], ["DSP206 V0104P", 6],
+  ]) {
+    const compactInputs = inputs.slice(0, 2);
+    const compactOutputs = outputs.slice(0, count);
+    const ids = [...compactInputs, ...compactOutputs];
+    const members = ["Out2", `Out${count}`];
+    meterIdentity = compactFirmware;
+    meterChannels = sample.channels.filter(({ id }) => ids.includes(id));
+    links = { firmware: compactFirmware, inputs: linkedRows(compactInputs, compactInputs),
+      outputs: linkedRows(compactOutputs, members) };
+    await element("read-meters").fire("click");
+    assert.equal(element("live-links").hidden, false);
+    assert.equal(linkTable.hidden, true);
+    await element("read-links").fire("click");
+    assert.equal(linkTable.hidden, false);
+    assert.deepEqual(linkBody.children.map((row) => row.children[0].textContent), ids);
+    assert.deepEqual(linkBody.children[1].children.slice(1).map((cell) => cell.textContent),
+      [translate("Linked"), "InA", "InA, InB"]);
+    assert.deepEqual(linkBody.children.at(-1).children.slice(1).map((cell) => cell.textContent),
+      [translate("Linked"), "Out2", members.join(", ")]);
   }
 });
 

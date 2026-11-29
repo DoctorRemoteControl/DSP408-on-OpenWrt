@@ -137,7 +137,7 @@ export const settingsMessages = {
   "Group members": "Gruppenmitglieder",
   "Linked": "Verknüpft",
   "Independent": "Unabhängig",
-  "Channel link reads require DSP408 V0104, FIR408 V0113P or FIR408 V0115P.": "Zum Lesen der Kanalverknüpfungen ist DSP408 V0104, FIR408 V0113P oder FIR408 V0115P erforderlich.",
+  "Channel link reads require DSP204, DSP206 or DSP408 V0104 or V0104P, or FIR408 V0113P or V0115P.": "Zum Lesen der Kanalverknüpfungen ist ein DSP204, DSP206 oder DSP408 mit V0104 oder V0104P oder ein FIR408 mit V0113P oder V0115P erforderlich.",
   "Channel link reads require a direct LAN or USB connection.": "Zum Lesen der Kanalverknüpfungen ist eine direkte LAN- oder USB-Verbindung erforderlich.",
   "Window number": "Fensternummer",
   "Invalid FIR backup for {0}": "Ungültige FIR-Sicherung für {0}",
