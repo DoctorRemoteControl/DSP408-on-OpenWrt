@@ -27,8 +27,8 @@ export function status(parent, className = "control-feedback") {
 }
 
 export function feedback(node, state, message) {
-  node.dataset.state = state;
-  node.textContent = message;
+  if (node.dataset.state !== state) node.dataset.state = state;
+  if (node.textContent !== message) node.textContent = message;
 }
 
 export function button(label, type = "button") {

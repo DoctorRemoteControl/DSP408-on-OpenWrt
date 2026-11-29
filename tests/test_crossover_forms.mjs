@@ -396,6 +396,14 @@ test("an offline settings workspace explains the wait and recovers with the same
   const result = panel.querySelector(".control-feedback");
   assert.equal(result.textContent, device.cachedError);
   assert.equal(reads, 0);
+  let announcements = 0;
+  let message = result.textContent;
+  Object.defineProperty(result, "textContent", {
+    get() { return message; },
+    set(value) { message = value; announcements++; },
+  });
+  sync();
+  assert.equal(announcements, 0, "the same outage should only be announced once");
   device.cachedReady = true;
   sync();
   await new Promise(setImmediate);
