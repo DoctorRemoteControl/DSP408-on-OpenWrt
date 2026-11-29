@@ -1,8 +1,10 @@
 # DSP408 on OpenWrt
 
 Control a t.racks FIR408 V0113P from a phone, over SSH, or through an HTTP
-API. The OpenWrt service keeps one Ethernet session to the DSP and shares
-its synchronized settings with the web console, `dspctl` and the API.
+API. The Archer C50 v6 deployment keeps one Ethernet session to the DSP and
+shares its synchronized settings with the web console, `dspctl` and the API.
+The 4x4 Mini and 4x4 Mini Pro with V010 firmware use USB HID on a Linux or
+OpenWrt host with a USB host port and hidraw support.
 
 ## Get started
 
@@ -10,8 +12,8 @@ its synchronized settings with the web console, `dspctl` and the API.
 | --- | --- |
 | Archer C50 v6 and an Ethernet FIR408 | [Install the persistent service](docs/installation.md) for the phone console, SSH and HTTP API. |
 | A supported LAN DSP for channel link edits | [Install the LAN link editor](docs/installation.md#install-the-lan-channel-link-editor) or use the direct CLI. [Firmware and workflow](docs/channel-links.md#lan) |
-| A Linux PC or an OpenWrt host with USB | [Find the HID device and build the USB CLI](docs/usb.md). This covers both 4x4 Mini models. |
-| A Linux PC without a DSP attached | Run `make mini-preview` to try both Mini models and their preset workflows in your browser. [Simulator guide](docs/mini-usb-meters.md#try-presets-in-the-local-simulator) |
+| A 4x4 Mini or Mini Pro attached over USB | [Build and run the USB CLI](#mini-and-mini-pro-over-usb) on the USB host. |
+| A Linux PC without a DSP attached | Run `make mini-preview` to try both Mini models and their preset workflows in a local browser simulator. [Simulator guide](docs/mini-usb-meters.md#try-presets-in-the-local-simulator) |
 
 ### FIR408 on the Archer C50
 
@@ -24,8 +26,25 @@ The reference setup uses an Archer C50 (EU) v6 with OpenWrt 25.12.6
 (`ramips/mt76x8`). The first-install script expects the router at
 `192.168.0.2` and one DSP at `192.168.0.166:9761`. The phone and router
 communicate over the local network, including when an Internet uplink is
-unavailable. The Archer C50 v6 uses Ethernet for the DSP connection.
+unavailable.
 [Phone access and certificates](docs/installation.md#open-the-console-on-a-phone-or-computer)
+
+### Mini and Mini Pro over USB
+
+On the USB host, find the device node with the
+[HID discovery utility](docs/usb.md#identify-the-usb-device). From the
+repository root, build the direct CLI and read the eight channel levels.
+Replace `/dev/hidraw6` with your device node.
+
+```sh
+make USB=1
+./build/usb/dsp408-info --meters-json --usb-device /dev/hidraw6
+```
+
+The CLI also reads stored settings and supports verified preset recall and
+checked link edits. The USB CGI and **Live Meters** view provide reads.
+The local browser preview stores preset changes in memory.
+[USB commands](docs/usb.md) · [Checked USB link edits](docs/channel-links.md#mini-and-mini-pro-over-usb)
 
 <a name="firmware-support-over-ethernet"></a>
 
@@ -39,7 +58,7 @@ unavailable. The Archer C50 v6 uses Ethernet for the DSP connection.
 | DSP204 and DSP206 V0104 | Identification, meters, raw dumps, channel status, routing, crossovers, link groups, parametric EQ and dynamics. Checked link, routing and crosspoint gain edits. Gain, mute, delay, crossover, EQ and dynamics edits require independent channels. | Identification, meters, raw dumps, crossovers and link groups. |
 | DSP204 and DSP206 V0104P | Same LAN operations as DSP204 and DSP206 V0104. | Identification, meters, crossovers and link groups. |
 | DSP408 V0104P | Identification, native editor levels, CLIP, panel LIMIT, crossovers, link groups, input gates, output compressors, output limiters and stored test tone. Checked link edits. | Read-only access to the same settings. |
-| `4x4MINI V010` and `4x4MINIPRO V010` | — | Meters, configuration dumps, channel names and settings, routing, crossovers, EQ, dynamics, stored test tone, link groups and preset reads. The CLI also supports [preset recall](docs/usb.md#recall-a-mini-preset-from-the-shell) and [checked link edits](docs/channel-links.md#mini-and-mini-pro-over-usb). |
+| `4x4MINI V010` and `4x4MINIPRO V010` | USB HID connection required | Meters, configuration dumps, channel names and settings, routing, crossovers, EQ, dynamics, stored test tone, link groups and preset reads. The CLI also supports [preset recall](docs/usb.md#recall-a-mini-preset-from-the-shell) and [checked link edits](docs/channel-links.md#mini-and-mini-pro-over-usb). |
 
 The persistent settings cache targets the configured FIR408 V0113P.
 The link editor installation, direct CLI and standalone **Live Meters**
@@ -91,7 +110,9 @@ make test
 ```
 
 The tests use bundled Ethernet and USB simulators. GitHub Actions runs
-the same suite without a router or DSP. [Verify workflow](.github/workflows/verify.yml)
+the same suite without a router or DSP. Mini USB readback was also checked
+with replies from both firmware profiles in emulation.
+[Verify workflow](.github/workflows/verify.yml) · [Mini verification evidence](docs/protocol.md#mini-and-mini-pro-usb-verification)
 
 - [Cross-compile for the Archer C50 v6](docs/reference.md#build-for-the-archer-c50-v6)
 - [Build and apply a C50 update](docs/installation.md#build-an-update-or-update-the-installed-service)
