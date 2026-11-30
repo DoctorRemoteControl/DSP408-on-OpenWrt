@@ -99,6 +99,8 @@ printf '%s\\n' "$PATH_INFO" "$@"
         script = procd_script(str(self.base), "192.0.2.1", 8080, 8443, "192.0.2.8", 9761, devices=DEVICES)
         for name in ("httpd.auth", "server.crt", "server.key"):
             (self.base / name).write_text("fixture")
+        credential = ":dsp:$6$fixture$digest"
+        (self.base / "httpd.auth").write_text(f"/{credential}\n")
         subprocess.run(["sh", "-n"], input=script, text=True, check=True)
         start = '''
 procd_open_instance() { printf '%s\\n' "$1"; }
@@ -116,7 +118,13 @@ start_service
         commands = subprocess.check_output(["sh", "-c", script + start], text=True)
         listener = commands.split("standalone\n", 1)[1]
         self.assertIn("-p 192.0.2.1:80 -s 192.0.2.1:443", listener)
-        self.assertIn(f"-q -I devices.html -c {self.base}/httpd.auth", listener)
+        auth = self.base / "standalone-httpd.auth"
+        self.assertIn(f"-q -I devices.html -c {auth}", listener)
+        self.assertEqual(auth.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(auth.read_text().splitlines(), [
+            f"{path}{credential}" for path in ("/devices.html", "/index.html", "/live.html",
+                                               "/wlan.html", "/initial-status.json", "/cgi-bin")
+        ])
 
     def test_packaged_multi_device_page_uses_the_host_adapter(self):
         files = console_files(b"binary", 8443)

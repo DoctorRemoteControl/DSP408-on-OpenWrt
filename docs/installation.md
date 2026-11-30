@@ -229,6 +229,12 @@ the listener. When LuCI occupies them, stop and disable its stock
 `uhttpd` service. Keep the `uhttpd` executable, which the DSP408 service
 uses to serve its own console. Use SSH for router maintenance.
 
+The standalone listener checks the login for HTML pages, the stored
+status and CGI requests. JavaScript, styles and icons load without
+revalidating the password on each request. An ECDSA P-256 server key
+also reduces the TLS handshake time on the C50. The same CA can sign
+an updated server certificate.
+
 ## Monitor and control several DSPs
 
 Pass `--devices /path/to/dsp408-devices.json` to the service installer to

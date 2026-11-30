@@ -322,7 +322,21 @@ start_service() {{
     start_listener https 30 -c "$base/httpd.auth" -r DSP408 \\
         -C "$base/server.crt" -K "$base/server.key" -s {listen}:{https_port}
     if [ -f "$base/standalone-web" ]; then
-        start_listener standalone 30 -q -I devices.html -c "$base/httpd.auth" -r DSP408 \\
+        standalone_auth={runtime}/standalone-httpd.auth
+        # Keep the pages and CGI protected while the browser loads static code and styles.
+        (umask 077
+         awk -F: '$1 == "/" && $2 == "dsp" && NF == 3 && $3 ~ /^[$][^[:space:]]+$/ {{
+             credential = substr($0, 2)
+             print "/devices.html" credential
+             print "/index.html" credential
+             print "/live.html" credential
+             print "/wlan.html" credential
+             print "/initial-status.json" credential
+             print "/cgi-bin" credential
+             found++
+         }} END {{ if (found != 1) exit 1 }}' "$base/httpd.auth" > "$standalone_auth"
+        ) || return 1
+        start_listener standalone 30 -q -I devices.html -c "$standalone_auth" -r DSP408 \\
             -C "$base/server.crt" -K "$base/server.key" -p {listen}:80 -s {listen}:443
     fi
 }}
