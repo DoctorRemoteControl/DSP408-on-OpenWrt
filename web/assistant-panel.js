@@ -2,6 +2,13 @@ import { t } from "./i18n.js";
 import { createCrossoverPlot } from "./settings-crossover-plot.js";
 import { displayDecimal, element } from "./settings-fields.js";
 
+const keySourceMessages = {
+  none: "No OpenAI API key configured.",
+  session: "Using a key for this session.",
+  saved: "Using the key saved on the companion computer.",
+  environment: "Using the companion’s OPENAI_API_KEY environment variable.",
+};
+
 const publicToolErrors = new Set([
   "unavailable", "read_only", "linked_or_fir", "stale", "invalid_arguments", "proposal_pending", "device_error",
 ]);
@@ -43,6 +50,7 @@ async function request(connection, endpoint, payload, timeoutMs = 15000) {
       const message = response.status === 401 && endpoint !== "chat" ? t("Check the pairing token.") :
         response.status === 409 && endpoint === "attach" ? t("Another console is already paired.") :
         response.status === 409 && endpoint !== "chat" ? t("The companion session has ended.") :
+        response.status === 503 && endpoint === "settings" ? t("The companion could not access its credential store. Try again or use a session key.") :
         endpoint === "chat" ? t("Chat failed. Check your model, API key and companion connection.") :
         t("The companion rejected the request (HTTP {0}).", response.status);
       throw new Error(message);
@@ -64,26 +72,130 @@ function filterText(filter, measured = true) {
 }
 
 export function mountAssistant({ device }) {
-  const panel = document.getElementById("assistant-panel");
-  if (!panel) return;
-  const get = id => panel.querySelector("#assistant-" + id);
+  const get = id => document.getElementById("assistant-" + id);
+  const tab = document.getElementById("nav-assistant");
+  if (!document.getElementById("view-assistant") || !get("settings")) return;
   const pairing = get("pairing"), pair = get("pair"), disconnect = get("disconnect");
   const address = get("address"), token = get("token"), key = get("key");
   const badge = get("badge"), connectionStatus = get("connection"), readback = get("readback");
   const chat = get("chat"), compose = get("compose"), send = get("send"), message = get("message");
   const log = get("messages"), chatStatus = get("chat-status"), review = get("review");
+  const model = get("model");
+  const keyForm = get("key-form"), keyStatus = get("key-status"), keySave = get("key-save"), refresh = get("key-refresh");
+  const remember = get("remember"), replace = get("key-replace"), remove = get("key-remove"), cancel = get("key-cancel");
   const allowed = (globalThis.origin !== "null" && secureOrigin(location)) ||
     (location.protocol === "file:" && Boolean(globalThis.dsp408));
   let current, pending, pollTimer;
-  panel.hidden = false;
+
+  function showKeyRefresh() {
+    refresh.hidden = !current?.session || Boolean(key.value);
+  }
 
   function renderConnection() {
     address.disabled = token.disabled = pair.disabled = !allowed || Boolean(current);
     pair.hidden = Boolean(current);
     disconnect.hidden = !current;
-    chat.hidden = key.disabled = !current?.session;
-    badge.textContent = pending ? t("Review change") : current?.session ? t("Paired") : "";
+    disconnect.disabled = !current?.session;
+
+    const status = current?.keyStatus;
+    const hasKey = Boolean(status && status.key_source !== "none");
+    const editing = Boolean(status && (!hasKey || current.editKey));
+    const busy = Boolean(current?.updatingKey || current?.sending);
+    get("key-editor").hidden = !editing;
+    key.disabled = !editing || busy;
+    remember.disabled = !editing || !status?.can_remember || busy;
+    get("remember-field").hidden = !status?.can_remember;
+    keySave.disabled = key.disabled;
+    keySave.textContent = remember.checked ? t("Save on companion computer") : t("Use for this session");
+    replace.hidden = !hasKey || editing;
+    replace.disabled = remove.disabled = cancel.disabled = refresh.disabled = busy;
+    showKeyRefresh();
+    remove.hidden = replace.hidden || status?.key_source === "environment";
+    cancel.hidden = !hasKey;
+    keyStatus.textContent = current?.updatingKey === "status" ? t("Checking key status …") :
+      current?.keyError || (status ? t(keySourceMessages[status.key_source]) :
+      current?.session ? t("Checking key status …") : t("Pair the companion to configure chat."));
+    chat.hidden = !hasKey;
+    const modelReady = Boolean(model.value.trim());
+    send.disabled = !hasKey || !modelReady || busy;
+    get("setup").hidden = hasKey && modelReady;
+    const hint = get("chat-hint");
+    if (!allowed) hint.textContent = t("Open this console over HTTPS or on loopback to pair a companion.");
+    else if (!current) hint.textContent = t("Pair the companion in device settings to use the assistant.");
+    else if (!current.session) hint.textContent = t("Pairing …");
+    else if (!status) hint.textContent = current.keyError || t("Checking key status …");
+    else if (hasKey && !modelReady) hint.textContent = t("Enter an OpenAI model in device settings to chat.");
+    else hint.textContent = hasKey ? t("Paired with {0}", current.origin) :
+      t("MCP is paired. Add an OpenAI API key in device settings to chat.");
+    const reviewLabel = t("Review change");
+    badge.textContent = pending ? reviewLabel : current?.session ? t("Paired") : "";
+    tab.toggleAttribute("data-pending", Boolean(pending));
+    if (pending) {
+      tab.setAttribute("aria-description", reviewLabel);
+      tab.title = reviewLabel;
+    } else {
+      tab.removeAttribute("aria-description");
+      tab.removeAttribute("title");
+    }
   }
+
+  async function updateKey(connection, command) {
+    if (!connection?.session || connection.updatingKey || connection.sending) return;
+    connection.updatingKey = command.action;
+    connection.keyError = "";
+    renderConnection();
+    try {
+      const status = await request(connection, "settings", { session: connection.session, ...command });
+      if (current !== connection) return;
+      if (!status || !Object.hasOwn(keySourceMessages, status.key_source) ||
+          typeof status.can_remember !== "boolean" || typeof status.has_saved_key !== "boolean")
+        throw new Error(t("Invalid companion response."));
+      connection.keyStatus = status;
+      connection.editKey = false;
+      key.value = "";
+      remember.checked = false;
+    } catch (error) {
+      if (current === connection) connection.keyError = error.message;
+    } finally {
+      if (current === connection) {
+        connection.updatingKey = undefined;
+        renderConnection();
+      }
+    }
+  }
+
+  keyForm.addEventListener("submit", event => {
+    event.preventDefault();
+    const value = key.value.trim();
+    if (!value || key.disabled) return;
+    const scope = current.keyStatus.can_remember && remember.checked ? "saved" : "session";
+    void updateKey(current, { action: "set", scope, key: value });
+  });
+  key.addEventListener("input", showKeyRefresh);
+  refresh.addEventListener("click", () => {
+    if (!key.value) void updateKey(current, { action: "status" });
+  });
+  model.addEventListener("input", renderConnection);
+  remember.addEventListener("change", renderConnection);
+  replace.addEventListener("click", () => {
+    if (!current?.keyStatus || replace.disabled) return;
+    current.editKey = true;
+    renderConnection();
+    key.focus();
+  });
+  cancel.addEventListener("click", () => {
+    if (!current || cancel.disabled) return;
+    current.editKey = false;
+    current.keyError = "";
+    key.value = "";
+    remember.checked = false;
+    renderConnection();
+    replace.focus();
+  });
+  remove.addEventListener("click", () => {
+    const scope = current?.keyStatus?.key_source;
+    if (scope === "session" || scope === "saved") void updateKey(current, { action: "remove", scope });
+  });
 
   function clearReview() {
     pending = undefined;
@@ -105,7 +217,7 @@ export function mountAssistant({ device }) {
     if (previous) previous.token = "";
     token.value = key.value = message.value = "";
     log.replaceChildren();
-    send.disabled = false;
+    remember.checked = false;
     readback.textContent = chatStatus.textContent = "";
     clearReview();
     connectionStatus.textContent = reason;
@@ -174,7 +286,7 @@ export function mountAssistant({ device }) {
       if (typeof response?.session !== "string" || !response.session) throw new Error(t("Invalid companion response."));
       connection.session = response.session;
       connectionStatus.textContent = t("Paired with {0}", origin);
-      renderConnection();
+      void updateKey(connection, { action: "status" });
       void poll(connection);
     } catch (error) { if (current === connection) endSession(error.message); }
   });
@@ -214,21 +326,27 @@ export function mountAssistant({ device }) {
 
   compose.addEventListener("submit", async event => {
     event.preventDefault();
-    const connection = current, question = message.value.trim(), model = get("model").value.trim();
-    if (!connection?.session || send.disabled || !question || !model) return;
-    send.disabled = true;
+    const connection = current, question = message.value.trim(), modelName = model.value.trim();
+    if (!connection?.session || send.disabled || !question || !modelName) return;
+    connection.sending = true;
+    renderConnection();
     appendMessage(t("You"), question);
     message.value = "";
     chatStatus.textContent = t("Waiting for OpenAI …");
     try {
-      const response = await request(connection, "chat", { session: connection.session, key: key.value.trim(), model, message: question }, 180000);
+      const response = await request(connection, "chat", { session: connection.session, model: modelName, message: question }, 180000);
       if (current !== connection) return;
       if (typeof response?.text !== "string") throw new Error(t("Invalid companion response."));
       appendMessage("OpenAI", response.text);
       chatStatus.textContent = "";
     } catch (error) {
       if (current === connection) chatStatus.textContent = error.message;
-    } finally { if (current === connection) send.disabled = false; }
+    } finally {
+      if (current === connection) {
+        connection.sending = false;
+        renderConnection();
+      }
+    }
   });
 
   renderConnection();

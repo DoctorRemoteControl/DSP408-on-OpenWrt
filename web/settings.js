@@ -31,6 +31,7 @@ export function mountSettings(device) {
   if (device.host) {
     document.querySelector(".diagnostic-links").hidden = true;
   }
+  const utilityViews = new Set(["presets", "diagnostics", "assistant"]);
   const channelViews = new Set(["channel", "eq", "crossover", "dynamics"]);
   const channelControls = document.querySelector("#channel-controls");
   const routingControls = document.querySelector("#routing-controls");
@@ -133,7 +134,7 @@ export function mountSettings(device) {
     const onlyLinks = device.linkEditorOnly;
     const inChannel = group !== "common";
     const view = device.activeView;
-    const utility = view === "presets" || view === "diagnostics";
+    const utility = utilityViews.has(view);
     const channel = channelSelection.value;
     const channels = [...inputIds, ...outputIds];
     if (device.host) presets.disabled = !device.canRead("active-preset-slot") && !device.canRead("presets-json") &&
@@ -145,7 +146,8 @@ export function mountSettings(device) {
     document.querySelector("#nav-routing").hidden = device.host ? !outputIds.some(id => device.canRead("matrix-json", id)) :
       !routerFir(device) && device.firmware !== "DSP408 V0104";
     document.querySelector("#nav-geq").hidden = !device.host || !inputIds.some(id => device.canRead("geq-json", id));
-    document.querySelector("#nav-diagnostics").hidden = !hasDiagnostics(device);
+    document.querySelector("#assistant-settings").hidden = onlyLinks;
+    document.querySelector("#nav-diagnostics").hidden = onlyLinks && !hasDiagnostics(device);
     const linksOnly = document.querySelector("#nav-links-only");
     linksOnly.hidden = !onlyLinks || !liveWrites;
     markCurrent(linksOnly, view === "channel" && onlyLinks);
@@ -274,7 +276,11 @@ export function mountSettings(device) {
     renderedView = undefined;
     const token = beginView();
     const root = viewRoots[name];
-    if (!root) return;
+    if (!root || (name === "diagnostics" && !hasDiagnostics(device))) {
+      renderedView = name;
+      afterRender?.();
+      return;
+    }
     if (!loadedViews.has(name)) {
       root.replaceChildren();
       feedback(status(root), "pending", t("Loading view…"));
@@ -331,7 +337,7 @@ export function mountSettings(device) {
     }
     viewRoots[device.activeView]?.closest("dialog[open]")?.close();
     group = bank;
-    if (next !== "presets" && next !== "diagnostics") groups[bank].view = next;
+    if (!utilityViews.has(next)) groups[bank].view = next;
     if (channel) groups[bank].channel = channel;
     if (next === "dynamics") groups[bank].processor = processor;
     if (next === "crossover") crossoverSelection.channel = channel;
@@ -375,6 +381,15 @@ export function mountSettings(device) {
     tab.addEventListener("click", () => openView(tab.dataset.view, { bank: channelTools.contains(tab) ? group : "common", processor: tab.dataset.processor }));
   }
   document.querySelector("#nav-links-only").addEventListener("click", () => openView("channel", { bank: "inputs" }));
+  document.querySelector("#assistant-setup").addEventListener("click", () => {
+    if (openView("diagnostics", { bank: "common" })) {
+      document.querySelector("#assistant-settings").open = true;
+      document.querySelector("#assistant-settings-heading").focus();
+    }
+  });
+  document.querySelector("#assistant-back").addEventListener("click", () => {
+    if (openView("assistant", { bank: "common" })) document.querySelector("#assistant-heading").focus();
+  });
   presets.addEventListener("click", () => {
     openView("presets", { bank: "common", afterRender: () => presetControls.querySelector("#presets-panel")?.focus({ preventScroll: true }) });
   });

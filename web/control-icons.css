@@ -34,6 +34,7 @@
 [data-icon="import"] { --icon-column: 0; --icon-row: 4; }
 [data-icon="export"] { --icon-column: 1; --icon-row: 4; }
 [data-icon="power"] { --icon-column: 2; --icon-row: 4; }
+[data-icon="assistant"] { --icon-column: 4; --icon-row: 4; }
 [data-icon="gain"] { --icon-column: 3; --icon-row: 4; }
 
 :is(button, a, span)[data-icon] {
@@ -83,6 +84,9 @@ button.icon-only[data-icon] {
 @media (max-width: 36rem) {
   .view-nav .view-tabs button[data-icon] { --icon-size: 1.15rem; gap: .25rem; padding-inline: .32rem; }
   .view-nav .context-tabs button[data-icon] { --icon-size: 1.15rem; gap: .3rem; }
+}
+@media (max-width: 28rem) {
+  .view-nav .view-tabs button[data-icon] { flex: 1 1 0; flex-direction: column; gap: .1rem; padding-inline: .12rem; }
 }
 @media (forced-colors: active) {
   [data-icon]::before {

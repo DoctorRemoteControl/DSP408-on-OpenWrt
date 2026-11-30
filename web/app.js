@@ -616,6 +616,7 @@ function applyStatus(data, recordedAt, { enableLiveWrites = false, includeMeters
   currentChannels = channels;
   deviceFirmware = data.firmware;
   firmware.textContent = deviceFirmware;
+  showAssistantDevice();
   preset.textContent = typeof data.preset_name === "string" && data.preset_name.trim()
     ? data.preset_name
     : "—";
@@ -743,6 +744,7 @@ async function refreshMeters(meterIsCurrent) {
     deviceFirmware = data.firmware;
     levelLeds.setFirmware(deviceFirmware);
     firmware.textContent = deviceFirmware;
+    showAssistantDevice();
   }
   if (data.firmware !== deviceFirmware) {
     if (liveConsole) throw new Error(t("The DSP firmware has changed. Read channel status again."));
@@ -1182,9 +1184,15 @@ const consoleDevice = {
 
 if (!host || host.state.connected) syncSettings = mountSettings(consoleDevice);
 
+function showAssistantDevice() {
+  const label = document.getElementById("assistant-device");
+  if (label) label.textContent = [host?.state.label, deviceFirmware].filter(Boolean).join(" · ") || t("No DSP connected");
+}
+
 async function openAssistant() {
   await liveStatusReady;
   if (linkEditorOnly) return;
+  showAssistantDevice();
   const [{ createAssistantDevice }, { mountAssistant }] = await Promise.all([
     import("./assistant-device.js"), import("./assistant-panel.js"),
   ]);
@@ -1211,7 +1219,7 @@ async function openAssistant() {
   mountAssistant({ device });
 }
 
-if ((!host || host.state.connected) && document.querySelector("#assistant-panel")) void openAssistant();
+if ((!host || host.state.connected) && document.querySelector("#view-assistant")) void openAssistant();
 
 if (host?.state.connected) {
   document.querySelector("#host-connection").addEventListener("disconnecting", event => {
