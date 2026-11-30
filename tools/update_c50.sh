@@ -17,6 +17,8 @@ if ! flock -xn 9; then
 fi
 stage="$(mktemp -d "$base/.update.XXXXXXXX")"
 unpacked=
+backups="$stage/old"
+from_ram=0
 changed=0
 linked=0
 retire_cli=0
@@ -38,19 +40,36 @@ update_target() {
     esac
 }
 
+replace_from_ram() {
+    cp -p "$1" "$stage/incoming" && mv -f "$stage/incoming" "$2"
+}
+
+restore_from_ram() {
+    if [ -f "$2" ] && cmp -s "$1" "$2" &&
+            [ "$(ls -ld "$1" | cut -c2-10)" = "$(ls -ld "$2" | cut -c2-10)" ]; then
+        return 0
+    fi
+    if ! replace_from_ram "$1" "$2"; then
+        # Free the space held by the replacement if both versions cannot fit.
+        rm -f -- "$stage/incoming" "$2" && replace_from_ram "$1" "$2"
+    fi
+}
+
 restore() {
     stopped=1
     "$init" stop >&2 || stopped=0
     while IFS= read -r file; do
         target="$(update_target "$file")"
-        if [ -f "$stage/old/$file" ]; then
-            if [ ! "$stage/old/$file" -ef "$target" ]; then
-                mv -f "$stage/old/$file" "$target" || return
+        if [ -f "$backups/$file" ]; then
+            if [ "$from_ram" -eq 1 ]; then
+                restore_from_ram "$backups/$file" "$target" || return
+            elif [ ! "$backups/$file" -ef "$target" ]; then
+                mv -f "$backups/$file" "$target" || return
             fi
         else
             rm -f -- "$target" || return
         fi
-    done < "$stage/new/UPDATE_FILES"
+    done < "$unpacked/ROLLBACK_FILES"
     for name in $wlan_assets; do
         if [ -f "$stage/retired/$name" ]; then
             mv "$stage/retired/$name" "$base/www/$name" || return
@@ -81,8 +100,7 @@ finish() {
             printf 'ROLLED_BACK\n' || :
         else
             cat "$stage/rollback.log" >&2 || :
-            printf 'ROLLBACK_FAILED %s\n' "$stage" || :
-            if [ -n "$unpacked" ]; then rm -rf -- "$unpacked"; fi
+            printf 'ROLLBACK_FAILED %s (backups: %s)\n' "$stage" "$backups" || :
             exit 1
         fi
     fi
@@ -102,7 +120,7 @@ tar -xf "$archive" -C "$unpacked"
     sha256sum -c SHA256SUMS >&2
 )
 
-: > "$stage/new/UPDATE_FILES"
+: > "$unpacked/CHANGED_FILES"
 while IFS= read -r file; do
     case "$file" in
         www/cgi-bin/dsp)
@@ -127,15 +145,38 @@ while IFS= read -r file; do
         if [ -n "$(find "$target" -prune -perm "$mode" -print)" ] && cmp -s "$unpacked/$file" "$target"; then
             continue
         fi
-        # Installation replaces each file by rename, so a hard link keeps its
-        # original contents and metadata without a second copy in flash.
-        ln "$target" "$stage/old/$file" 2>/dev/null ||
-            cp -p "$target" "$stage/old/$file"
     fi
-    cp "$unpacked/$file" "$stage/new/$file"
-    chmod "$mode" "$stage/new/$file"
-    printf '%s\n' "$file" >> "$stage/new/UPDATE_FILES"
+    chmod "$mode" "$unpacked/$file"
+    printf '%s\n' "$file" >> "$unpacked/CHANGED_FILES"
 done < "$unpacked/UPDATE_FILES"
+
+stage_in_flash() {
+    while IFS= read -r file; do
+        target="$(update_target "$file")"
+        if [ -f "$target" ]; then
+            # Atomic replacement lets a hard link preserve the old contents.
+            ln "$target" "$backups/$file" 2>/dev/null ||
+                cp -p "$target" "$backups/$file" || return
+        fi
+        cp -p "$unpacked/$file" "$stage/new/$file" || return
+    done < "$unpacked/CHANGED_FILES"
+}
+
+if ! stage_in_flash; then
+    printf '%s\n' 'Keeping update backups in RAM and replacing one file at a time.' >&2
+    rm -rf -- "$stage/new" "$stage/old"
+    from_ram=1
+    backups="$unpacked/old"
+    mkdir -p "$backups/www/cgi-bin"
+    while IFS= read -r file; do
+        target="$(update_target "$file")"
+        if [ -f "$target" ]; then cp -p "$target" "$backups/$file"; fi
+    done < "$unpacked/CHANGED_FILES"
+    awk '{ path[NR] = $0 } END { for (i = NR; i > 0; i--) print path[i] }' \
+        "$unpacked/CHANGED_FILES" > "$unpacked/ROLLBACK_FILES"
+else
+    cp "$unpacked/CHANGED_FILES" "$unpacked/ROLLBACK_FILES"
+fi
 
 ("$unpacked/dsp408-info" --capabilities >/dev/null)
 usb_requirements="$base/usb-required"
@@ -218,8 +259,13 @@ for name in $wlan_assets; do
     fi
 done
 while IFS= read -r file; do
-    mv -f "$stage/new/$file" "$(update_target "$file")"
-done < "$stage/new/UPDATE_FILES"
+    target="$(update_target "$file")"
+    if [ "$from_ram" -eq 1 ]; then
+        replace_from_ram "$unpacked/$file" "$target"
+    else
+        mv -f "$stage/new/$file" "$target"
+    fi
+done < "$unpacked/CHANGED_FILES"
 if [ "$retire_cli" -eq 1 ]; then
     if [ -n "$cli_link" ] && [ -L "$cli_link" ] && [ "$(readlink -- "$cli_link")" = "$cli_target" ]; then
         mv "$cli_link" "$stage/old/dspctl.link"

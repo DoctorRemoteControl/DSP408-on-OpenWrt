@@ -294,6 +294,32 @@ class UpdateTest(unittest.TestCase):
         self.apply(base, init, lambda: self.assertEqual(app.stat().st_ino, inode))
         self.assertEqual(app.stat().st_ino, inode)
 
+    def test_update_without_space_for_a_full_flash_stage_can_commit_or_roll_back(self):
+        base, init = self.service()
+        app = base / "www/app.js"
+        transaction = self.transaction(base, init)
+        enforce_limit = '''cp() {
+    for arg do case "$arg" in */new/*) return 1 ;; esac; done
+    command cp "$@"
+}
+. "$0"
+'''
+        command = [*transaction[:2], "-c", enforce_limit, *transaction[2:]]
+
+        def verify():
+            self.assertEqual(app.read_bytes(), b"new")
+
+        def reject():
+            verify()
+            raise ValueError("readiness failed")
+
+        with self.assertRaisesRegex(ValueError, "readiness failed"):
+            run_update(command, reject)
+        self.assertEqual(app.read_bytes(), b"old")
+        self.assertFalse((base / "dsp408-info").exists())
+        run_update(command, verify)
+        verify()
+
     def test_rollback_copies_the_original_when_a_hard_link_is_unavailable(self):
         base, init = self.service()
         app = base / "www/app.js"
