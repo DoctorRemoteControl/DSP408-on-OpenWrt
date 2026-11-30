@@ -53,6 +53,8 @@ class UpdateTest(unittest.TestCase):
         revision = subprocess.check_output(git + ["rev-parse", "HEAD"], text=True).strip()
         module = web / "settings-routing.js"
         module.write_text("export const routes = [];")
+        icons = web / "control-icons.svg"
+        icons.write_bytes(b'<svg xmlns="http://www.w3.org/2000/svg"/>')
         wlan = web / "wlan"
         wlan.mkdir()
         (wlan / "index.html").write_text("<body>Wi-Fi</body>")
@@ -60,7 +62,7 @@ class UpdateTest(unittest.TestCase):
         (wlan / "wlan.js").write_text("// Wi-Fi")
         launcher = project / "dspctl"
         launcher.write_text("#!/bin/sh\n")
-        subprocess.run(git + ["add", str(module), str(launcher), str(wlan)], check=True)
+        subprocess.run(git + ["add", str(module), str(icons), str(launcher), str(wlan)], check=True)
         subprocess.run(git + ["commit", "-qm", "modular console"], check=True)
 
         release = build_release(project, "HEAD", self.root, 8443)
@@ -70,11 +72,13 @@ class UpdateTest(unittest.TestCase):
         self.assertEqual(release.files["www/app.js"][0], b"app.js")
         self.assertEqual(release.files["dsp408-info"][0], b"built")
         self.assertEqual(release.files["www/settings-routing.js"][0], b"export const routes = [];")
+        self.assertEqual(release.files["www/control-icons.svg"], (icons.read_bytes(), 0o644))
         self.assertEqual(release.files["dspctl"], (b"#!/bin/sh\n", 0o700))
 
         previous = build_release(project, revision, self.root, 8443)
         self.assertNotIn("www/wlan.html", previous.files)
         self.assertNotIn("www/settings-routing.js", previous.files)
+        self.assertNotIn("www/control-icons.svg", previous.files)
         self.assertNotIn("dspctl", previous.files)
         self.assertEqual(json.loads(previous.files["www/release.json"][0])["git_commit"], revision)
 

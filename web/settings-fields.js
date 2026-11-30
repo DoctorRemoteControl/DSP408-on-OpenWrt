@@ -52,9 +52,10 @@ export function feedback(node, state, message) {
   if (node.textContent !== message) node.textContent = message;
 }
 
-export function button(label, type = "button") {
+export function button(label, type = "button", icon) {
   const node = element("button", "", label);
   node.type = type;
+  if (icon) node.dataset.icon = icon;
   return node;
 }
 
@@ -82,6 +83,7 @@ export function makeField(spec) {
   field.setAttribute("aria-labelledby", caption.id);
   field.required = spec.required !== false;
   if (spec === gainRange) {
+    caption.dataset.icon = "gain";
     configureGainSlider(field);
     const output = element("output", "gain-draft");
     output.setAttribute("aria-hidden", "true");
@@ -126,8 +128,8 @@ export function readOnlyValues(panel, specs, values) {
   return update;
 }
 
-export function appendButton(parent, label, onClick) {
-  const control = button(label);
+export function appendButton(parent, label, onClick, icon) {
+  const control = button(label, "button", icon);
   control.addEventListener("click", onClick);
   parent.append(control);
   return control;

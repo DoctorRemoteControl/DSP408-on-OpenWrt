@@ -253,12 +253,17 @@ function renderControls(card) {
   card.muteRow.hidden = card.mute.hidden && !muteKnown;
   card.mute.disabled = !editable || !card.canMute || (!host && !muteKnown);
   card.mute.setAttribute("aria-pressed", muteKnown ? String(card.muted) : "mixed");
-  card.mute.textContent = card.muted ? t("Muted") : t("Mute");
+  const muteIcon = card.muted === false ? "speaker" : "mute";
+  if (card.mute.dataset.icon !== muteIcon) card.mute.dataset.icon = muteIcon;
+  const muteLabel = card.muted ? t("Muted") : t("Mute");
+  if (card.mute.textContent !== muteLabel) card.mute.textContent = muteLabel;
   card.muteState.hidden = !card.mute.hidden;
   card.muteRow.dataset.muted = String(card.muted === true);
-  card.muteState.textContent = muteKnown
+  if (muteKnown && card.muteState.dataset.icon !== muteIcon) card.muteState.dataset.icon = muteIcon;
+  const muteStatus = muteKnown
     ? (card.muted ? t("Muted") : t("Unmuted"))
     : t("Mute status unknown");
+  if (card.muteState.textContent !== muteStatus) card.muteState.textContent = muteStatus;
 }
 
 function renderMeter(card, sample) {

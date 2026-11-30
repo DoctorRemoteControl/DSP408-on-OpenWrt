@@ -1,7 +1,12 @@
 import { t } from "./i18n.js";
 import { button, element, option, status } from "./settings-fields.js";
 
-const transports = { tcp: "Ethernet", usb: "USB", registered: "Registered device", simulation: "Simulator" };
+const transports = {
+  tcp: { label: "Ethernet", icon: "ethernet" },
+  usb: { label: "USB", icon: "usb" },
+  registered: { label: "Registered device", icon: "device" },
+  simulation: { label: "Simulator", icon: "simulator" },
+};
 let fieldId = 0;
 function field(text, input) {
   const label = element("label", "field");
@@ -16,8 +21,11 @@ export async function openConsoleHost() {
   const panel = element("details", "shell host-connection");
   panel.id = "host-connection";
   panel.open = true;
-  const title = element("summary", "", t("Device connection"));
-  panel.append(title);
+  const summary = element("summary");
+  const title = element("span", "", t("Device connection"));
+  title.dataset.icon = "device";
+  summary.append(title);
+  panel.append(summary);
   const main = document.querySelector("main");
   main.before(panel);
   main.hidden = true;
@@ -44,33 +52,35 @@ export async function openConsoleHost() {
     port.required = true;
     port.value = state.target?.port ?? 9761;
     for (const id of state.transports) {
-      if ((!switchDevice || id === "registered") && Object.hasOwn(transports, id)) transport.append(option(id, t(transports[id])));
+      if ((!switchDevice || id === "registered") && Object.hasOwn(transports, id)) transport.append(option(id, t(transports[id].label)));
     }
     if (state.transports.includes(state.target?.transport)) transport.value = state.target.transport;
+    const transportField = field(t("Connection type"), transport);
     const addressField = field(t("DSP address"), address);
     const portField = field(t("Port"), port);
     const targetField = field(t("Device"), target);
-    const refresh = button(t("Refresh devices"));
-    const connect = button(switchDevice ? t("Select device") : t("Connect"), "submit");
+    const refresh = button(t("Refresh devices"), "button", "refresh");
+    const connect = button(switchDevice ? t("Select device") : t("Connect"), "submit", "connect");
     connect.id = "host-connect";
-    form.append(field(t("Connection type"), transport), addressField, portField, targetField, refresh, connect);
+    form.append(transportField, addressField, portField, targetField, refresh, connect);
     const actions = element("div", "settings-actions");
-    const disconnect = button(t("Disconnect"));
+    const disconnect = button(t("Disconnect"), "button", "disconnect");
     disconnect.id = "host-disconnect";
     actions.append(disconnect);
     if (typeof adapter.manage === "function") {
-      const manage = button(t("Manage devices"));
+      const manage = button(t("Manage devices"), "button", "device");
       manage.addEventListener("click", () => run(async () => { if (leaving()) await adapter.manage(); }));
       actions.append(manage);
     }
     if (typeof adapter.quit === "function") {
-      const quit = button(t("Quit application"));
+      const quit = button(t("Quit application"), "button", "power");
       quit.addEventListener("click", () => run(async () => { if (!leaving()) return; await adapter.quit(); form.hidden = true; actions.hidden = true; }));
       actions.append(quit);
     }
     panel.append(form, actions);
     panel.open = !state.connected;
     title.textContent = state.connected && state.label ? t("Device connection · {0}", state.label) : t("Device connection");
+    if (state.connected) title.dataset.icon = transports[state.transport ?? state.target?.transport]?.icon ?? "device";
     form.hidden = state.connected && !switchDevice;
     disconnect.hidden = !state.connected || state.readOnly && !state.transports.length;
     let busy = false;
@@ -86,6 +96,7 @@ export async function openConsoleHost() {
     let revision = 0;
     async function listTargets() {
       const key = ++revision, kind = transport.value;
+      transportField.firstElementChild.dataset.icon = transports[kind]?.icon ?? "device";
       const tcp = kind === "tcp";
       addressField.hidden = portField.hidden = !tcp;
       address.disabled = port.disabled = !tcp;
@@ -123,7 +134,7 @@ export async function openConsoleHost() {
     return { adapter, state };
   } catch (error) {
     message.textContent = error.message;
-    const retry = button(t("Retry"));
+    const retry = button(t("Retry"), "button", "refresh");
     retry.addEventListener("click", () => location.reload());
     panel.append(retry);
     return { state: { connected: false, inputs: [], outputs: [], reads: [] } };

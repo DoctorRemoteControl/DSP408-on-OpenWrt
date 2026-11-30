@@ -7,7 +7,7 @@ from threading import Thread
 from unittest.mock import patch
 import unittest
 
-from run_mini_preview import Handler, make_server
+from run_mini_preview import Handler, WEB, make_server
 
 
 class MiniPreviewTest(unittest.TestCase):
@@ -33,6 +33,14 @@ class MiniPreviewTest(unittest.TestCase):
             body = reply.read().decode()
             self.assertEqual(reply.status, expected, body)
             return json.loads(body) if reply.getheader('Content-Type') == 'application/json' else body
+
+    def test_meter_page_serves_its_shared_control_icons(self):
+        with closing(HTTPConnection(*self.server.server_address)) as conn:
+            conn.request('GET', '/mini/control-icons.svg')
+            response = conn.getresponse()
+            self.assertEqual(response.status, 200)
+            self.assertEqual(response.getheader('Content-Type'), 'image/svg+xml')
+            self.assertEqual(response.read(), (WEB / 'control-icons.svg').read_bytes())
 
     def test_fill_overwrite_factory_recall_and_readback_for_each_model(self):
         for path, firmware in (('mini', '4x4MINI V010'), ('mini-pro', '4x4MINIPRO V010')):

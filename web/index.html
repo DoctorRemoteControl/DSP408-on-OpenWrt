@@ -43,7 +43,7 @@
         <button id="nav-outputs" data-icon="output" type="button" data-group="outputs" aria-controls="output-tabs" data-i18n>Outputs</button>
       </div>
       <div id="common-tabs" class="context-tabs" role="group" aria-labelledby="nav-common">
-        <button id="nav-overview" data-icon="meters" type="button" data-view="overview" aria-controls="view-overview" aria-current="page">Gain</button>
+        <button id="nav-overview" data-icon="gain" type="button" data-view="overview" aria-controls="view-overview" aria-current="page">Gain</button>
         <button id="nav-gate" data-icon="gate" type="button" data-view="gate" aria-controls="view-gate">Gate</button>
         <button id="nav-compressor" data-icon="dynamics" type="button" data-view="compressor" aria-controls="view-compressor" data-i18n>Compressor</button>
         <button id="nav-limiter" data-icon="limiter" type="button" data-view="limiter" aria-controls="view-limiter">Limiter</button>
@@ -60,7 +60,7 @@
     </nav>
 
     <div id="live-access" class="live-access" hidden>
-      <a id="live-edit-login" href="./" hidden data-i18n>Sign in to edit</a>
+      <a id="live-edit-login" data-icon="connect" href="./" hidden data-i18n>Sign in to edit</a>
       <p id="live-edit-hint" hidden data-i18n>Read the channel status under Common → Gain before making changes to the DSP.</p>
     </div>
     <div id="channel-tools" class="channel-tools" role="group" data-i18n-aria aria-label="Channel controls" hidden>
@@ -78,8 +78,8 @@
     <div id="view-overview" class="view" role="region" aria-labelledby="nav-overview">
       <div id="live-overview" class="live-overview">
         <div id="legacy-live-reads" class="channel-picker" hidden>
-          <button id="read-live-status" type="button" disabled data-i18n>Read channel status</button>
-          <button id="read-live-meters" type="button" disabled data-i18n>Read levels once</button>
+          <button id="read-live-status" data-icon="refresh" type="button" disabled data-i18n>Read channel status</button>
+          <button id="read-live-meters" data-icon="meters" type="button" disabled data-i18n>Read levels once</button>
         </div>
         <dl id="channel-reading" class="live-readings" hidden>
           <div><dt data-i18n>Channel status</dt><dd><time id="live-reading">—</time></dd></div>
@@ -173,7 +173,7 @@
     <div id="view-diagnostics" class="view" role="region" aria-labelledby="diagnostic-view-title" hidden>
       <h2 id="diagnostic-view-title" data-i18n>Device settings</h2>
       <p class="diagnostic-links"><a id="router-wlan" data-icon="wifi" hidden data-i18n>Router Wi-Fi settings</a>
-        <a href="./openapi.json" download data-i18n>Download the OpenAPI specification</a></p>
+        <a href="./openapi.json" data-icon="export" download data-i18n>Download the OpenAPI specification</a></p>
       <div id="diagnostic-controls"></div>
     </div>
   </main>
@@ -185,12 +185,12 @@
       </header>
 
       <button type="button" class="strip-disclosure" aria-expanded="false">
-        <span data-i18n>Gain</span>
+        <span data-icon="gain" data-i18n>Gain</span>
         <span class="gain-now">— dB</span>
       </button>
       <div class="mute-row" hidden>
         <span class="mute-state" data-i18n>Reading mute status …</span>
-        <button class="mute" type="button" aria-pressed="false" disabled data-i18n>Mute</button>
+        <button class="mute" type="button" data-icon="mute" aria-pressed="false" disabled data-i18n>Mute</button>
       </div>
       <div class="strip-meter">
         <span class="meter-label" data-i18n>Level</span>
@@ -208,7 +208,7 @@
             <span class="gain-target"><span data-i18n>Target gain</span> <span class="gain-draft">— dB</span></span>
             <input type="range" disabled>
           </label>
-          <button class="apply" type="submit" disabled data-i18n>Apply</button>
+          <button class="apply" type="submit" data-icon="apply" disabled data-i18n>Apply</button>
         </form>
         <p class="gain-access control-feedback" hidden data-i18n>Gain is read-only on this channel</p>
         <dl class="channel-details">

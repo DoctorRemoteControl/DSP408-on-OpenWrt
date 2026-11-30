@@ -153,7 +153,7 @@ export function openEqEditor(device, { channel, count, specs, readBands, onStatu
 
   const loading = element("div", "eq-editor-loading");
   const loadResult = status(loading);
-  const retry = button(t("Retry"));
+  const retry = button(t("Retry"), "button", "refresh");
   retry.hidden = true;
   loading.append(retry);
   const editor = element("div", "eq-editor-layout");
@@ -189,7 +189,7 @@ export function openEqEditor(device, { channel, count, specs, readBands, onStatu
   const fields = element("fieldset", "settings-fields");
   const controls = specs.map((spec) => makeField(spec));
   fields.append(...controls.map(({ label }) => label));
-  const apply = button(t("Apply"), "submit");
+  const apply = button(t("Apply"), "submit", "apply");
   form.append(fields, apply);
   const result = status(form);
   const readOnly = status(form);

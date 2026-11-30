@@ -33,13 +33,13 @@ function savePlan(plan) {
 
 export function mountLinkEdits(panel, device, settings, token, channel) {
   const controls = element("div", "settings-actions");
-  const read = button(t("Read channel links"));
+  const read = button(t("Read channel links"), "button", "refresh");
   const operation = element("select");
   operation.append(option("create", t("Create link group")), option("dissolve", t("Dissolve link group")));
   const bank = element("select");
   bank.append(option("inputs", t("Inputs")), option("outputs", t("Outputs")));
   if (device.outputIds.includes(channel)) bank.value = "outputs";
-  const preview = button(t("Review link edit"));
+  const preview = button(t("Review link edit"), "button", "link");
   const choices = element("fieldset");
   const legend = element("legend", "", t("Channels"));
   const selection = element("div", "settings-actions");
@@ -136,8 +136,8 @@ export function mountLinkEdits(panel, device, settings, token, channel) {
     if (plan.fir_taps !== undefined) review.append(element("p", "", t("Planned FIR taps: {0} / 4096", plan.fir_taps)));
 
     const actions = element("div", "settings-actions");
-    const apply = button(t("Apply or resume saved link edit"));
-    const forget = button(t("Discard saved link plan"));
+    const apply = button(t("Apply or resume saved link edit"), "button", "apply");
+    const forget = button(t("Discard saved link plan"), "button", "close");
     apply.addEventListener("click", () => {
       if (!window.confirm(t("Apply the saved group change to {0}?", plan.endpoint))) return;
       const saved = plan;

@@ -1,119 +1,94 @@
-/* Monochrome control symbols inherit the foreground colour, including disabled states. */
-[data-icon="meters"] {
-  --control-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M4 20V12h3v8z M10.5 20V4h3v16z M17 20V8h3v12z' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
-}
-[data-icon="channel"] {
-  --control-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M5 3v6m0 5v7M12 3v10m0 5v3M19 3v2m0 5v11M2.5 9.5h5v4h-5zM9.5 13.5h5v4h-5zM16.5 5.5h5v4h-5z' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
-}
-[data-icon="routing"] {
-  --control-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M3 10h4v4H3z M17 3h4v4h-4z M17 17h4v4h-4z M7 12h3a2 2 0 0 0 2-2V7a2 2 0 0 1 2-2h3 M10 12a2 2 0 0 1 2 2v3a2 2 0 0 0 2 2h3' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
-}
-[data-icon="crossover"] {
-  --control-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M3 5h4c4 0 6 14 10 14h4 M3 19h4c4 0 6-14 10-14h4' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
-}
-[data-icon="dynamics"] {
-  --control-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M4 4v16h16M7 16l6-6 7-2' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
-}
-[data-icon="presets"] {
-  --control-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M4 5h16v14H4z M8 9h8m-8 3h8m-8 3h5' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
-}
-[data-icon="settings"] {
-  --control-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='m10 3-.7 2.4-2 .9L5 5.2 2.8 9l1.8 1.7v2.6L2.8 15 5 18.8l2.3-1.1 2 .9.7 2.4h4l.7-2.4 2-.9 2.3 1.1 2.2-3.8-1.8-1.7v-2.6L21.2 9 19 5.2l-2.3 1.1-2-.9L14 3z' fill='none' stroke='black' stroke-width='1.6' stroke-linejoin='round'/%3E%3Ccircle cx='12' cy='12' r='3' fill='none' stroke='black' stroke-width='1.6'/%3E%3C/svg%3E");
-}
-[data-icon="diagnostics"] {
-  --control-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M2 12h5l3-8 4 16 3-8h5' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
-}
-[data-icon="expand"] {
-  --control-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M4 9V4h5 M15 4h5v5 M20 15v5h-5 M9 20H4v-5' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
-}
-[data-icon="collapse"] {
-  --control-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M9 3v6H3 M15 3v6h6 M21 15h-6v6 M3 15h6v6' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
-}
-[data-icon="close"] {
-  --control-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M6 6l12 12 M18 6L6 18' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
-}
-[data-icon="refresh"] {
-  --control-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M20 4v6h-6 M19.5 9a8 8 0 1 0 0 6' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
-}
-[data-icon="wifi"] {
-  --control-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M2 8a16 16 0 0 1 20 0 M5 12a11 11 0 0 1 14 0 M8.5 16a6 6 0 0 1 7 0 M11.5 20h1' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
-}
-[data-icon="eq"] {
-  --control-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M2 17h3c4 0 3-11 7-11s3 11 7 11h3' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+/* The offline sprite uses 24 px cells arranged in eight columns and five rows. */
+[data-icon="channel"] { --icon-column: 0; --icon-row: 0; }
+[data-icon="input"] { --icon-column: 1; --icon-row: 0; }
+[data-icon="output"] { --icon-column: 2; --icon-row: 0; }
+[data-icon="meters"] { --icon-column: 3; --icon-row: 0; }
+[data-icon="eq"] { --icon-column: 4; --icon-row: 0; }
+[data-icon="geq"] { --icon-column: 5; --icon-row: 0; }
+[data-icon="crossover"] { --icon-column: 6; --icon-row: 0; }
+[data-icon="routing"] { --icon-column: 7; --icon-row: 0; }
+[data-icon="gate"] { --icon-column: 0; --icon-row: 1; }
+[data-icon="dynamics"] { --icon-column: 1; --icon-row: 1; }
+[data-icon="limiter"] { --icon-column: 2; --icon-row: 1; }
+[data-icon="delay"] { --icon-column: 3; --icon-row: 1; }
+[data-icon="link"] { --icon-column: 4; --icon-row: 1; }
+[data-icon="presets"] { --icon-column: 5; --icon-row: 1; }
+[data-icon="recall"] { --icon-column: 6; --icon-row: 1; }
+[data-icon="save"] { --icon-column: 7; --icon-row: 1; }
+[data-icon="device"] { --icon-column: 0; --icon-row: 2; }
+[data-icon="usb"] { --icon-column: 1; --icon-row: 2; }
+[data-icon="ethernet"] { --icon-column: 2; --icon-row: 2; }
+[data-icon="simulator"] { --icon-column: 3; --icon-row: 2; }
+[data-icon="connect"] { --icon-column: 4; --icon-row: 2; }
+[data-icon="disconnect"] { --icon-column: 5; --icon-row: 2; }
+[data-icon="wifi"] { --icon-column: 6; --icon-row: 2; }
+[data-icon="settings"] { --icon-column: 7; --icon-row: 2; }
+[data-icon="diagnostics"] { --icon-column: 0; --icon-row: 3; }
+[data-icon="apply"] { --icon-column: 1; --icon-row: 3; }
+[data-icon="speaker"] { --icon-column: 2; --icon-row: 3; }
+[data-icon="mute"] { --icon-column: 3; --icon-row: 3; }
+[data-icon="expand"] { --icon-column: 4; --icon-row: 3; }
+[data-icon="collapse"] { --icon-column: 5; --icon-row: 3; }
+[data-icon="close"] { --icon-column: 6; --icon-row: 3; }
+[data-icon="refresh"] { --icon-column: 7; --icon-row: 3; }
+[data-icon="import"] { --icon-column: 0; --icon-row: 4; }
+[data-icon="export"] { --icon-column: 1; --icon-row: 4; }
+[data-icon="power"] { --icon-column: 2; --icon-row: 4; }
+[data-icon="gain"] { --icon-column: 3; --icon-row: 4; }
+
+:is(button, a, span)[data-icon] {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: .44rem;
 }
 
-[data-icon="input"] {
-  --control-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M15 4h5v16h-5 M3 12h12 M10 7l5 5-5 5' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
-}
-[data-icon="output"] {
-  --control-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M9 4H4v16h5 M9 12h12 M16 7l5 5-5 5' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
-}
-[data-icon="gate"] {
-  --control-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M3 19h7V6h11 M5 15l2-2 M15 10l3-2' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
-}
-[data-icon="limiter"] {
-  --control-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M3 19l10-10h8 M3 5h18' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
-}
-[data-icon="delay"] {
-  --control-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M3 17v-4h3V6h2v11h4v-4h3V9h2v8h4' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
-}
-[data-icon="geq"] {
-  --control-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M4 19v-5m0-4V5 M9 19v-9m0-4V5 M15 19v-2m0-4V5 M20 19v-8m0-4V5 M2.5 11.8h3 M7.5 8h3 M13.5 15h3 M18.5 9h3' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
-}
-[data-icon="link"] {
-  --control-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M10 8l2-2a4 4 0 0 1 6 6l-2 2 M14 16l-2 2a4 4 0 0 1-6-6l2-2 M9 15l6-6' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
-}
-[data-icon="recall"] {
-  --control-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M13 3H5v18h14v-7 M8 11h8a4 4 0 0 0 4-4V5 M11 8l-3 3 3 3' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
-}
-[data-icon="save"] {
-  --control-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M4 3h13l4 4v14H3V3z M7 3v6h9V3 M7 21v-8h10v8' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+[data-icon]::before {
+  content: "";
+  display: inline-block;
+  flex: none;
+  width: var(--icon-size, 1.4rem);
+  height: var(--icon-size, 1.4rem);
+  background-image: url("./control-icons.svg");
+  background-repeat: no-repeat;
+  background-size: 800% 500%;
+  background-position: calc(var(--icon-column) * 100% / 7) calc(var(--icon-row) * 100% / 4);
+  pointer-events: none;
 }
 
-@supports (mask-image: linear-gradient(black, black)) {
-  :is(button, a)[data-icon] {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: .4rem;
-  }
+button.icon-only[data-icon] {
+  --icon-size: 1.55rem;
+  width: 44px;
+  height: 44px;
+  min-height: 44px;
+  flex: none;
+  gap: 0;
+  padding: 0;
+  font-size: 0;
+}
+
+.view-nav :is(.view-tabs, .context-tabs) button[data-icon] {
+  gap: .45rem;
+  min-height: 44px;
+}
+.view-nav .view-tabs button[aria-current="page"]::before { filter: brightness(.18); }
+.view-nav .context-tabs button[data-icon] { --icon-size: 1.25rem; }
+#open-presets { --icon-size: 1.35rem; }
+.host-connection summary > span[data-icon] { vertical-align: middle; }
+.host-connection summary { --icon-size: 1.65rem; }
+.host-fields .field > span[data-icon] { justify-content: start; --icon-size: 1.15rem; }
+.strip-disclosure > span[data-icon], .mute-state[data-icon] { --icon-size: 1rem; gap: .25rem; justify-content: start; }
+#host-connect:enabled { background: #b3fa7d; border-color: #8fc961; color: #11210a; }
+#host-connect:enabled::before { filter: brightness(.18); }
+@media (max-width: 36rem) {
+  .view-nav .view-tabs button[data-icon] { --icon-size: 1.15rem; gap: .25rem; padding-inline: .32rem; }
+  .view-nav .context-tabs button[data-icon] { --icon-size: 1.15rem; gap: .3rem; }
+}
+@media (forced-colors: active) {
   [data-icon]::before {
-    content: "";
-    width: 1.125rem;
-    height: 1.125rem;
-    flex: none;
-    background-color: currentColor;
-    mask: var(--control-icon) center / contain no-repeat;
-  }
-
-  /* The native text remains the accessible name. The title is also available on hover. */
-  button.icon-only[data-icon] {
-    width: 44px;
-    height: 44px;
-    min-height: 44px;
-    flex: none;
-    gap: 0;
-    padding: 0;
-    font-size: 0;
-  }
-  button.icon-only[data-icon]::before { width: 1.3rem; height: 1.3rem; }
-
-  @media (max-width: 56rem) {
-    .view-nav button[data-icon] {
-      flex-direction: column;
-      gap: .15rem;
-      min-height: 44px;
-      line-height: 1.05;
-    }
-    .view-nav button[data-icon]::before { width: 1rem; height: 1rem; }
-  }
-  .view-nav .view-tabs button[data-icon],
-  .view-nav .context-tabs button[data-icon] { flex-direction: row; gap: .35rem; }
-  @media (max-width: 24rem) {
-    .view-nav .view-tabs button[data-icon] { padding-inline: .28rem; gap: .2rem; }
-    .view-nav .view-tabs button[data-icon]::before { width: .86rem; height: .86rem; }
-  }
-  @media (forced-colors: active) {
-    [data-icon]::before { forced-color-adjust: none; }
+    forced-color-adjust: none;
+    background-color: #14221a;
+    border-radius: 3px;
+    filter: none !important;
   }
 }

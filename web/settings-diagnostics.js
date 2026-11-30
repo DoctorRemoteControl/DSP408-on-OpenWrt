@@ -46,12 +46,12 @@ function mountTestTone(grid, device, settings, run) {
       const reading = checkedTestTone(await settings.settingRead("test-tone"));
       setCurrent(reading);
     });
-  });
+  }, "speaker");
 
   function addControl(operation, spec, label) {
     const form = element("form", "settings-fields");
     const { label: fieldLabel, field } = makeField(spec);
-    const submit = button(label, "submit");
+    const submit = button(label, "submit", "apply");
     const formActions = element("div", "settings-actions");
     formActions.append(submit);
     form.append(fieldLabel, formActions);
@@ -221,12 +221,14 @@ export function createDiagnosticsView(device, settings, diagnosticControls) {
       output.tabIndex = 0;
       const result = status(panel);
       const download = element("a", "diagnostic-download", t("Download JSON"));
+      download.dataset.icon = "export";
       const downloads = element("div", "settings-actions");
       download.hidden = true;
       downloads.append(download);
       panel.append(output, downloads);
       const firDownload = includeFirDownload && element("a", "diagnostic-download", t("Download FIR file"));
       if (firDownload) {
+        firDownload.dataset.icon = "export";
         firDownload.hidden = true;
         downloads.append(firDownload);
       }
@@ -267,7 +269,7 @@ export function createDiagnosticsView(device, settings, diagnosticControls) {
       const reportActions = element("div", "settings-actions");
       const reportOutput = outputFor(reportsPanel);
       for (const [op, label] of reports) {
-        appendButton(reportActions, label, () => reportOutput(op));
+        appendButton(reportActions, label, () => reportOutput(op), "refresh");
       }
       reportsPanel.insertBefore(reportActions, reportsPanel.querySelector(".control-feedback"));
     }
@@ -282,11 +284,11 @@ export function createDiagnosticsView(device, settings, diagnosticControls) {
       if (windowField.reportValidity()) {
         firOutput("fir-window", { channel: "InA", value: windowField.value }, `dsp408-ina-window-${windowField.value}.json`);
       }
-    });
+    }, "refresh");
     for (const channel of device.host ? [...device.inputIds, ...device.outputIds] : ["InA", "InB", "Out8"]) {
       if (device.host ? !device.canRead("fir-backup", channel) : !routerFir(device)) continue;
       appendButton(firActions, `${channel} · ${cachedSettings ? t("Prepare FIR backup") : t("Read FIR backup")}`, () =>
-        firOutput("fir-backup", { channel }, `dsp408-${channel.toLowerCase()}-fir-coefficients.json`));
+        firOutput("fir-backup", { channel }, `dsp408-${channel.toLowerCase()}-fir-coefficients.json`), "export");
     }
     if (device.host && device.canWriteOp("fir-export")) {
       const targets = device.readChannels?.["fir-export"] ?? [];
@@ -297,7 +299,7 @@ export function createDiagnosticsView(device, settings, diagnosticControls) {
         });
         if (operation.status === "saved") feedback(note, "success", t("File saved"));
         else if (operation.status !== "cancelled") throw new Error(t("File export failed"));
-      }));
+      }), "export");
     }
     firPanel.hidden = !firActions.childElementCount;
     firPanel.insertBefore(firActions, firPanel.querySelector(".control-feedback"));
@@ -305,13 +307,13 @@ export function createDiagnosticsView(device, settings, diagnosticControls) {
     const dumpActions = element("div", "settings-actions");
     const dumpOutput = outputFor(dumpPanel);
     if (device.host ? device.canRead("dump") : routerFir(device) || device.firmware === "DSP408 V0104") appendButton(dumpActions, cachedSettings ? t("Prepare configuration export") : t("Read configuration"),
-      () => dumpOutput("dump", undefined, "dsp408-configuration.json"));
+      () => dumpOutput("dump", undefined, "dsp408-configuration.json"), "export");
     if (device.host && device.canWriteOp("refresh-settings")) {
       const note = status(dumpPanel);
       appendButton(dumpActions, t("Refresh settings"), () => run(note, t("Reading from the DSP…"), async () => {
         await device.request(device.operationUrl("refresh-settings"), {method:"POST"});
         await device.refreshStatus();
-      }));
+      }), "refresh");
     }
     if (cachedSettings && routerFir(device)) {
       const note = status(dumpPanel);
@@ -320,7 +322,7 @@ export function createDiagnosticsView(device, settings, diagnosticControls) {
         if (reply?.ok !== true) throw new Error(t("Invalid response from the router"));
         device.invalidateStatus();
         feedback(note, "", t("Settings refresh requested"));
-      }));
+      }), "refresh");
     }
     dumpPanel.hidden = !dumpActions.childElementCount;
     dumpPanel.insertBefore(dumpActions, dumpPanel.querySelector(".control-feedback"));

@@ -179,7 +179,7 @@ export function createChannelView(device, settings, forms, channelSelect, channe
     const { label: nameLabel, field: nameField } = makeField(firImportName);
     nameField.title = t("1 to 8 printable ASCII characters");
     const actions = element("div", "settings-actions");
-    const apply = button(t("Import FIR file"), "submit");
+    const apply = button(t("Import FIR file"), "submit", "import");
     actions.append(apply);
     fields.append(fileLabel, nameLabel);
     form.append(fields, actions);

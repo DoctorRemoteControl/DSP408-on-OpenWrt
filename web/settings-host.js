@@ -37,7 +37,7 @@ export function mountMiniReports(grid, run, device, settings) {
     });
   }
   output.label.hidden = true;
-  appendButton(panel, t("Read settings"), read);
+  appendButton(panel, t("Read settings"), read, "refresh");
   topic.field.addEventListener("change", () => { content.replaceChildren(); output.label.hidden = topic.field.value !== "peq"; read(); });
   output.field.addEventListener("change", read);
 }
@@ -60,7 +60,7 @@ export function mountHostLinks(grid, run, settings, channel) {
       add(t("Group members"), row.members?.join(", ") || t("Unknown"));
     } else add(channel, t(row?.state === "independent" ? "Independent" : "Unknown"));
     content.replaceChildren(list);
-  }));
+  }), "link");
   panel.append(content);
   return busy => { read.disabled = busy; };
 }

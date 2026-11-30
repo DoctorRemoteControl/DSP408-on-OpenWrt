@@ -48,7 +48,7 @@ export function createSettingForms(device, { onStatusUpdate, sameView, settingSu
     const form = element("form", "control-form");
     form.dataset.op = op;
     const actions = element("div", "settings-actions");
-    const apply = button(action, "submit");
+    const apply = button(action, "submit", "apply");
     apply.disabled = device.busy;
     actions.append(apply);
     form.append(fields, actions);
@@ -321,7 +321,7 @@ export function createSettingForms(device, { onStatusUpdate, sameView, settingSu
     };
     if (!fromCache) {
       const actions = element("div", "settings-actions");
-      control = appendButton(actions, label, read);
+      control = appendButton(actions, label, read, "refresh");
       parent.append(actions);
     }
     const result = status(parent);

@@ -39,7 +39,7 @@
         <select id="mini-sim-model"><option value="mini">4x4 Mini</option><option value="mini-pro">4x4 Mini Pro</option></select>
       </label>
       <button id="mini-open" type="button" data-icon="channel" aria-haspopup="dialog" aria-controls="mini-settings" hidden data-i18n>Mini settings</button>
-      <button id="read-meters" data-icon="refresh" type="button" disabled data-i18n>Read levels once</button>
+      <button id="read-meters" data-icon="meters" type="button" disabled data-i18n>Read levels once</button>
     </div>
     <p id="input-indicators" hidden>
       <span data-i18n>Input signal</span> <strong id="input-signal">—</strong>
@@ -87,7 +87,7 @@
     </dialog>
     <section id="compact-crossovers" aria-labelledby="compact-crossovers-title" hidden>
       <h2 id="compact-crossovers-title" data-i18n>Crossovers</h2>
-      <button id="read-crossovers" data-icon="refresh" type="button" data-i18n>Read crossovers</button>
+      <button id="read-crossovers" data-icon="crossover" type="button" data-i18n>Read crossovers</button>
       <p id="crossover-feedback" role="status"></p>
       <table id="compact-crossover-table" hidden>
         <thead><tr>
@@ -100,7 +100,7 @@
     </section>
     <section id="live-links" aria-labelledby="live-links-title" hidden>
       <h2 id="live-links-title" data-i18n>Channel links</h2>
-      <button id="read-links" data-icon="refresh" type="button" data-i18n>Read channel links</button>
+      <button id="read-links" data-icon="link" type="button" data-i18n>Read channel links</button>
       <p id="links-feedback" role="status"></p>
       <table id="live-link-table" hidden>
         <thead><tr>
@@ -114,13 +114,13 @@
     </section>
     <section id="live-dynamics" aria-labelledby="live-dynamics-title" hidden>
       <h2 id="live-dynamics-title" data-i18n>Dynamics</h2>
-      <button id="read-dynamics" data-icon="refresh" type="button" data-i18n>Read dynamics</button>
+      <button id="read-dynamics" data-icon="dynamics" type="button" data-i18n>Read dynamics</button>
       <p id="dynamics-feedback" role="status"></p>
       <div id="dynamics-tables" hidden></div>
     </section>
     <section id="live-test-tone" aria-labelledby="live-test-tone-title" hidden>
       <h2 id="live-test-tone-title" data-i18n>Test tone</h2>
-      <button id="read-test-tone" data-icon="refresh" type="button" data-i18n>Read test tone</button>
+      <button id="read-test-tone" data-icon="speaker" type="button" data-i18n>Read test tone</button>
       <p id="test-tone-feedback" role="status"></p>
       <dl id="test-tone-values" class="control-values" hidden>
         <div><dt data-i18n>Active source</dt><dd id="test-tone-source"></dd></div>
