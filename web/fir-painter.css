@@ -44,7 +44,7 @@
   min-height: 0;
   user-select: none;
 }
-.fir-painter-graph { touch-action: none; cursor: crosshair; }
+.fir-painter-graph { cursor: crosshair; }
 .fir-grid line { stroke: var(--line); stroke-width: 1; }
 .fir-grid line.fir-zero { stroke: #75987a; }
 .fir-grid text { font: 11px var(--mono); fill: var(--muted); }

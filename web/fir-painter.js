@@ -82,8 +82,8 @@ function createPlot(className, label, curveNames, minDb, maxDb) {
   }
   function position(event) {
     const rect = graph.getBoundingClientRect();
-    const x = (event.clientX - rect.left - left) / plotWidth;
-    const y = (event.clientY - rect.top - top) / plotHeight;
+    const x = (event.clientX - rect.left - left) / Math.max(1, graph.clientWidth - left - right);
+    const y = (event.clientY - rect.top - top) / Math.max(1, graph.clientHeight - top - bottom);
     return { inside: x >= 0 && x <= 1 && y >= 0 && y <= 1,
       hz: Math.round(lowHz * (highHz / lowHz) ** clamp(x, 0, 1)),
       db: Math.round((maxDb - clamp(y, 0, 1) * (maxDb - minDb)) * 10) / 10 };
@@ -402,12 +402,21 @@ export function openFirPainter({channel = null, prepareUpload} = {}) {
   });
 
   const graph = filter.graph;
+  let tap;
+  // SVG points own their drag. Touches on the rest of the graph can pan the workspace.
+  graph.addEventListener("touchstart", event => {
+    if (event.cancelable && event.touches.length === 1 && event.target.closest(".fir-painter-point")) event.preventDefault();
+  }, { passive: false });
   graph.addEventListener("pointerdown", event => {
-    if (event.button !== 0 || dragging !== undefined) return;
+    if (event.button !== 0 || !event.isPrimary || dragging !== undefined) return;
     const marker = event.target.closest(".fir-painter-point");
     if (marker) {
       draft.selected = Number(marker.dataset.index);
       syncSelection();
+    } else if (event.pointerType === "touch") {
+      // Wait until release so a swipe on the background can scroll without adding a point.
+      tap = { id: event.pointerId, x: event.clientX, y: event.clientY };
+      return;
     } else {
       const {hz, db, inside} = filter.position(event);
       if (!inside) return;
@@ -419,6 +428,7 @@ export function openFirPainter({channel = null, prepareUpload} = {}) {
     event.preventDefault();
   });
   graph.addEventListener("pointermove", event => {
+    if (tap?.id === event.pointerId && Math.hypot(event.clientX - tap.x, event.clientY - tap.y) > 8) tap = undefined;
     if (dragging !== event.pointerId) return;
     const {hz, db} = filter.position(event);
     Object.assign(selectedPoint(), {hz:clamp(hz, minimumHz(), maximumHz()), db:clamp(db, lowDb, highDb)});
@@ -426,7 +436,15 @@ export function openFirPainter({channel = null, prepareUpload} = {}) {
     syncSelection();
   });
   for (const event of ["pointerup", "pointercancel", "lostpointercapture"]) {
-    graph.addEventListener(event, e => { if (dragging === e.pointerId) dragging = undefined; });
+    graph.addEventListener(event, e => {
+      if (dragging === e.pointerId) dragging = undefined;
+      if (tap?.id !== e.pointerId) return;
+      const tapped = event === "pointerup" && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) <= 8;
+      tap = undefined;
+      if (!tapped) return;
+      const { hz, db, inside } = filter.position(e);
+      if (inside) insert(hz, clamp(db, lowDb, highDb));
+    });
   }
 
   function renderFiles() {

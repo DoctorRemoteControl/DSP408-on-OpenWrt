@@ -1363,6 +1363,9 @@ body:has(.workspace-dialog[open]) {
 
 .eq-editor-layout, .eq-editor-loading {
   padding: .75rem;
+}
+
+.workspace-dialog :is(.eq-editor-layout, .eq-editor-loading) {
   overflow: auto;
   overscroll-behavior: contain;
 }
@@ -1485,6 +1488,9 @@ body:has(.workspace-dialog[open]) {
 .eq-editor[data-eq-page] .eq-editor-controls {
   min-height: 0;
   overflow: auto;
+}
+
+.workspace-dialog[data-eq-page] .eq-editor-controls {
   overscroll-behavior: contain;
 }
 
@@ -1687,9 +1693,10 @@ body:has(.workspace-dialog[open]) {
   border-radius: 50%;
   background: var(--surface);
   font-family: var(--mono);
-  touch-action: none;
   user-select: none;
 }
+
+.eq-point[data-draggable] { touch-action: none; }
 
 .eq-point.bypassed {
   border-style: dashed;
@@ -2180,7 +2187,6 @@ body:has(.workspace-dialog[open]) {
   .routing-workspace .routing-detail {
     max-height: 100%;
     overflow: auto;
-    overscroll-behavior: contain;
   }
 
   .routing-workspace .control-card {
@@ -2440,7 +2446,7 @@ button.crossover-row[aria-pressed="true"] { background: #193520; border-color: v
   background: transparent;
   color: var(--hp-color);
   cursor: ew-resize;
-  touch-action: none;
+  touch-action: pan-y pinch-zoom;
 }
 .crossover-plot-point[data-pass="lp"] { color: var(--lp-color); }
 .crossover-plot-point::after {
@@ -2639,7 +2645,6 @@ html:lang(de) #view-overview[data-meters-stale] .level::before { content: "Zulet
 .preset-list-scroll {
   max-height: clamp(13rem, 44dvh, 31rem);
   overflow: auto;
-  overscroll-behavior: contain;
   scrollbar-color: var(--line) transparent;
 }
 .preset-table { border-collapse: separate; border-spacing: 0; text-align: start; }

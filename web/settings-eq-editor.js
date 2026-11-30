@@ -285,6 +285,7 @@ export function openEqEditor(device, { channel, count, specs, readBands, onStatu
   function syncWriteAccess() {
     if (!active() || editor.hidden) return;
     const enabled = editable();
+    curve.setEditable(enabled);
     fields.disabled = !enabled;
     apply.disabled = !enabled || !drafts.get(selected)?.valid;
     readOnly.hidden = enabled || saving || needsRead;

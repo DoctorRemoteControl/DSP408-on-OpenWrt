@@ -70,13 +70,17 @@ export function createCrossoverPlot(parent, { canDrag, cutoffValue, dragCutoff }
     let drag;
     handle.addEventListener("pointerdown", (event) => {
       if (event.button !== 0 || !activePair || !canDrag(pass)) return;
-      drag = { id: event.pointerId, x: event.clientX, hz: activePair[pass].frequency_hz, original: cutoffValue(pass) };
+      drag = { id: event.pointerId, x: event.clientX, y: event.clientY,
+        hz: activePair[pass].frequency_hz, original: cutoffValue(pass) };
       handle.setPointerCapture(event.pointerId);
     });
     handle.addEventListener("pointermove", (event) => {
       if (event.pointerId !== drag?.id || !activePair || !canDrag(pass)) return;
       const dx = event.clientX - drag.x;
+      if (event.pointerType === "touch" && !drag.moved &&
+          (Math.abs(dx) < 5 || Math.abs(dx) <= Math.abs(event.clientY - drag.y))) return;
       if (dx === 0 && activePair[pass].frequency_hz === drag.hz) return;
+      drag.moved = true;
       const plotWidth = canvas.getBoundingClientRect().width * (right - left) / width;
       const hz = drag.hz * Math.exp(span * dx / plotWidth);
       const bounded = Math.max(frequencyHz(0), Math.min(frequencyHz(maxFrequencySelector), hz));

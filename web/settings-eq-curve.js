@@ -254,6 +254,9 @@ export function createEqCurve(parent, { count, selectBand, editable, valuesForBa
   observer.observe(canvas);
   phoneLayout.addEventListener("change", updatePlot);
   return {
+    setEditable(enabled) {
+      for (const handle of handles) handle.toggleAttribute("data-draggable", enabled);
+    },
     show(view) {
       if (drag) endDrag(false);
       figure.hidden = view === "bands";
