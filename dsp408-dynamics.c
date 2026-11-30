@@ -608,13 +608,24 @@ int write_input_compressor(struct session *session, unsigned channel, const stru
 
 static bool parse_threshold(const char *text, int maximum, unsigned *raw)
 {
-    double threshold;
-    if (!parse_decimal(text, &threshold) || !(threshold >= DYNAMICS_THRESHOLD_MIN && threshold <= maximum)) {
+    struct db_input threshold;
+    if (!parse_db(text, DYNAMICS_THRESHOLD_MIN, maximum, &threshold)) {
         fprintf(stderr, "Threshold must be a decimal number between %d and %s%d dB.\n",
                 DYNAMICS_THRESHOLD_MIN, maximum > 0 ? "+" : "", maximum);
         return false;
     }
-    *raw = (unsigned)((threshold - DYNAMICS_THRESHOLD_MIN) * 2.0 + 0.5);
+    *raw = (unsigned)(threshold.hundredths / 50 - DYNAMICS_THRESHOLD_MIN * 2);
+    return true;
+}
+
+static bool parse_knee(const char *text, unsigned *raw)
+{
+    struct db_input db;
+    if (!parse_db(text, 0, DYNAMICS_KNEE_MAX, &db) || db.tail_sign || db.hundredths % 100) {
+        fprintf(stderr, "Knee must be an integer between 0 and %d dB.\n", DYNAMICS_KNEE_MAX);
+        return false;
+    }
+    *raw = (unsigned)(db.hundredths / 100);
     return true;
 }
 
@@ -624,7 +635,7 @@ static bool parse_dynamics(char *const args[], struct dynamics *target)
         !parse_integer(args[1], "Ratio", 0, DYNAMICS_RATIO_MAX, &target->ratio) ||
         !parse_integer(args[2], "Attack", 1, DYNAMICS_ATTACK_MAX, &target->attack) ||
         !parse_integer(args[3], "Release", DYNAMICS_RELEASE_MIN, DYNAMICS_RELEASE_MAX, &target->release) ||
-        !parse_integer(args[4], "Knee", 0, DYNAMICS_KNEE_MAX, &target->knee))
+        !parse_knee(args[4], &target->knee))
         return false;
 
     target->attack--;

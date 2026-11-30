@@ -1029,7 +1029,7 @@
                   "value": {"title": "Band number (starting at 1)", "type": "integer", "minimum": 1, "maximum": 9},
                   "arg1": {"title": "Frequency in Hz", "type": "number", "minimum": 19.686266, "maximum": 20160},
                   "arg2": {"title": "Q", "type": "number", "minimum": 0.4, "maximum": 128},
-                  "arg3": {"title": "Gain in dB", "type": "number", "minimum": -12, "maximum": 12},
+                  "arg3": {"title": "Gain in dB", "description": "Input truncates toward zero to a 0.1 dB step.", "type": "number", "minimum": -12, "maximum": 12},
                   "arg4": {
                     "title": "Filter type",
                     "type": "string",
@@ -1349,7 +1349,7 @@
         "operationId": "setGain",
         "tags": ["Channels"],
         "summary": "Set channel gain",
-        "description": "The device rounds in 0.5 dB steps up to −20 dB and in 0.1 dB steps above that. Direct LAN writes on DSP204/DSP206 V0104 and V0104P require an independent physical channel.",
+        "description": "The client selects the nearest channel gain in 0.5 dB steps up to −20 dB and 0.1 dB steps above that. Exact midpoints select the higher gain. Direct LAN writes on DSP204/DSP206 V0104 and V0104P require an independent physical channel.",
         "servers": [{"url": "https://192.0.2.1:8443", "description": "OpenWrt LAN (sign in as dsp)"}],
         "security": [{"BasicAuth": []}],
         "parameters": [{"$ref": "#/components/parameters/PostHeader"}, {"$ref": "#/components/parameters/Origin"}, {"$ref": "#/components/parameters/WriteReadback"}],
@@ -1660,7 +1660,7 @@
                 "properties": {
                   "settings_version": {"$ref": "#/components/schemas/SettingsVersion"},
                   "channel": {"type": "string", "enum": ["InA", "InB", "InC", "InD"]},
-                  "value": {"title": "Threshold in dB", "type": "number", "minimum": -90, "maximum": 0},
+                  "value": {"title": "Threshold in dB", "description": "Input truncates toward zero to a 0.5 dB step.", "type": "number", "minimum": -90, "maximum": 0},
                   "arg1": {"title": "Attack in ms", "type": "integer", "minimum": 1, "maximum": 999},
                   "arg2": {"title": "Release in ms", "type": "integer", "minimum": 10, "maximum": 3000},
                   "arg3": {"title": "Hold in ms", "type": "integer", "minimum": 10, "maximum": 999}
@@ -1703,7 +1703,7 @@
                 "properties": {
                   "settings_version": {"$ref": "#/components/schemas/SettingsVersion"},
                   "channel": {"type": "string", "enum": ["InA", "InB", "InC", "InD"]},
-                  "value": {"title": "Threshold in dB", "type": "number", "minimum": -90, "maximum": 20},
+                  "value": {"title": "Threshold in dB", "description": "Input truncates toward zero to a 0.5 dB step.", "type": "number", "minimum": -90, "maximum": 20},
                   "arg1": {"title": "Ratio setting", "type": "integer", "minimum": 0, "maximum": 15},
                   "arg2": {"title": "Attack in ms", "type": "integer", "minimum": 1, "maximum": 999},
                   "arg3": {"title": "Release in ms", "type": "integer", "minimum": 10, "maximum": 3000},
@@ -1749,7 +1749,7 @@
                 "required": ["channel", "value", "arg1", "arg2", "arg3", "arg4"],
                 "properties": {
                   "channel": {"type": "string", "enum": ["Out1", "Out2", "Out3", "Out4", "Out5", "Out6"]},
-                  "value": {"title": "Threshold in dB", "type": "number", "minimum": -90, "maximum": 20},
+                  "value": {"title": "Threshold in dB", "description": "Input truncates toward zero to a 0.5 dB step.", "type": "number", "minimum": -90, "maximum": 20},
                   "arg1": {"title": "Ratio setting", "type": "integer", "minimum": 0, "maximum": 15},
                   "arg2": {"title": "Attack in ms", "type": "integer", "minimum": 1, "maximum": 999},
                   "arg3": {"title": "Release in ms", "type": "integer", "minimum": 10, "maximum": 3000},
@@ -1797,7 +1797,7 @@
                     "type": "string",
                     "enum": ["Out1", "Out2", "Out3", "Out4", "Out5", "Out6", "Out7", "Out8"]
                   },
-                  "value": {"title": "Threshold in dB", "type": "number", "minimum": -90, "maximum": 20},
+                  "value": {"title": "Threshold in dB", "description": "Input truncates toward zero to a 0.5 dB step.", "type": "number", "minimum": -90, "maximum": 20},
                   "arg1": {"title": "Ratio setting", "type": "integer", "minimum": 0, "maximum": 15},
                   "arg2": {"title": "Attack in ms", "type": "integer", "minimum": 1, "maximum": 999},
                   "arg3": {"title": "Release in ms", "type": "integer", "minimum": 10, "maximum": 3000},

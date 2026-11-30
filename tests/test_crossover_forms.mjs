@@ -42,6 +42,7 @@ class Element {
   contains(node) { return this === node || this.children.some((child) => child.contains(node)); }
   closest(selector) { return selector === "#channel-controls" ? document.body : undefined; }
   setAttribute(key, value) { this[key] = String(value); }
+  setCustomValidity(message) { this.validationMessage = message; }
   removeAttribute(key) { delete this[key]; }
   getClientRects() { return []; }
   focus() { document.activeElement = this; }
@@ -204,7 +205,7 @@ test("the dynamics workspace reads the selected output limiter and submits its s
   assert.equal(view.controls.querySelector(".control-card").id, "channel-limiter");
   const form = view.form("limiter");
   assert.deepEqual(values(form), ["0.0", "0", "1", "10", "0"]);
-  draftNumber(form, "-6");
+  draftNumber(form, "-6.499999999999999999");
   form.fire("submit");
   await view.flush();
   assert.deepEqual(view.writes, [["limiter", "Out1", ["-6", "0", "1", "10", "0"], "1"]]);

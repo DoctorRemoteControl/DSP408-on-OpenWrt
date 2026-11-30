@@ -4,7 +4,6 @@
 #include "dsp408-broker.h"
 
 #include <arpa/inet.h>
-#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -106,7 +105,7 @@ static bool exact_mini_identity(const uint8_t *reply, const char *name)
 static int run(struct session *session, const struct dsp_loan *loan, enum mode mode, bool json,
                unsigned channel, unsigned input, unsigned target,
                const struct dynamics *limiter, const struct gate *gate, const struct input_compressor *compressor,
-               const struct peq_edit *peq, const struct crossover *crossover,
+               const struct peq_band *peq, const struct crossover *crossover,
                const uint8_t channel_name[CHANNEL_NAME_SIZE], const uint8_t fir_record[FIR_RECORD_SIZE],
                const struct preset_store *preset, const char *link_value, const char *link_selection)
 {
@@ -368,13 +367,9 @@ static int run(struct session *session, const struct dsp_loan *loan, enum mode m
             return write_gate(session, channel, gate);
         if (mode == SET_INPUT_COMPRESSOR)
             return write_input_compressor(session, channel, compressor);
-        if (mode == SET_PEQ) {
-            if (!compact_lan)
-                return write_peq(session, channel, input, &peq->band);
-            struct peq_band band = peq->band;
-            band.gain = peq->compact_gain;
-            return write_compact_peq(session, compact, channel, input, &band);
-        }
+        if (mode == SET_PEQ)
+            return compact_lan ? write_compact_peq(session, compact, channel, input, peq)
+                               : write_peq(session, channel, input, peq);
         if (mode == SET_CROSSOVER) {
             if (compact_crossover_write)
                 return write_compact_crossover(session, compact, channel, input, crossover, json);
@@ -430,35 +425,6 @@ static bool parse_route(const char *text, unsigned *mask)
     }
 }
 
-bool parse_decimal(const char *text, double *value)
-{
-    if (text[strspn(text, "0123456789.+-eE")] != '\0')
-        return false;
-
-    errno = 0;
-    char *end;
-    double parsed = strtod(text, &end);
-    if (end == text || *end != '\0' || errno == ERANGE)
-        return false;
-    *value = parsed;
-    return true;
-}
-
-bool parse_integer(const char *text, const char *parameter,
-                          unsigned minimum, unsigned maximum, unsigned *target)
-{
-    char *end;
-    unsigned long value = strtoul(text, &end, 10);
-    if (end == text || *end != '\0' || strspn(text, "0123456789") != strlen(text) ||
-        value < minimum || value > maximum) {
-        fprintf(stderr, "%s must be an integer between %u and %u.\n",
-                parameter, minimum, maximum);
-        return false;
-    }
-    *target = (unsigned)value;
-    return true;
-}
-
 static bool parse_setting(enum mode mode, const char *name, const char *input_name,
                           const char *text, unsigned *channel, unsigned *input, unsigned *target)
 {
@@ -496,10 +462,9 @@ static bool parse_setting(enum mode mode, const char *name, const char *input_na
         return true;
     }
 
-    double value;
-    bool decimal = parse_decimal(text, &value);
     if (mode == SET_DELAY) {
-        if (!decimal || !(value >= 0.0 && value <= DELAY_MS_MAX)) {
+        double value;
+        if (!parse_decimal(text, &value) || !(value >= 0.0 && value <= DELAY_MS_MAX)) {
             fputs("Delay must be a decimal number between 0 and 680 ms.\n", stderr);
             return false;
         }
@@ -507,8 +472,9 @@ static bool parse_setting(enum mode mode, const char *name, const char *input_na
         *target = (unsigned)(value * DELAY_STEPS_PER_MS);
         return true;
     }
-    double maximum = mode == SET_MATRIX_GAIN ? 0.0 : 12.0;
-    if (!decimal || !(value >= -60.0 && value <= maximum)) {
+    struct db_input db;
+    int maximum = mode == SET_MATRIX_GAIN ? 0 : 12;
+    if (!parse_db(text, -60, maximum, &db)) {
         fputs(mode == SET_MATRIX_GAIN ? "Matrix-Gain must be a decimal number between -60 and 0 dB.\n"
                                      : "Gain must be a decimal number between -60 and +12 dB.\n",
               stderr);
@@ -516,12 +482,14 @@ static bool parse_setting(enum mode mode, const char *name, const char *input_na
     }
     if (mode == SET_MATRIX_GAIN) {
         // Both matrix editors truncate typed dB toward zero on their fader scale.
-        int tenths = (int)(value * 10.0);
+        int tenths = db.hundredths / 10;
         int position = tenths < -200 ? -200 + (tenths + 200) / 5 : tenths;
         *target = (unsigned)(position + MATRIX_GAIN_RAW_MAX);
     } else {
-        double scaled = value <= -20.0 ? (value + 60.0) * 2.0 : (value + 28.0) * 10.0;
-        *target = (unsigned)(scaled + 0.5);
+        int lower = db.hundredths - (db.tail_sign < 0);
+        int step = lower < -2000 ? 50 : 10;
+        int bias = step == 50 ? 6000 : 2800;
+        *target = (unsigned)((lower + bias + step / 2) / step);
     }
     return true;
 }
@@ -872,7 +840,7 @@ int run_dsp_command(int argc, char **argv, const struct dsp_loan *loan, struct d
     struct dynamics limiter = { 0 };
     struct gate gate = { 0 };
     struct input_compressor compressor = { 0 };
-    struct peq_edit peq = { 0 };
+    struct peq_band peq = { 0 };
     struct crossover crossover = { 0 };
     struct preset_store preset = { 0 };
     struct fir_import fir_upload;

@@ -1433,6 +1433,7 @@ printf '{"operation":"%s"}\n' "$PATH_INFO"
             self.assertIn("www/control-icons.css", bundle.getnames())
             self.assertIn("www/test-tone.js", bundle.getnames())
             self.assertIn("www/settings-fields.js", bundle.getnames())
+            self.assertIn("www/db-steps.js", bundle.getnames())
 
         env = dict(os.environ, HTTP_HOST=host, PATH_INFO="/v1/test-tone", QUERY_STRING="",
                    REQUEST_METHOD="GET", HTTP_X_HTTP_METHOD_OVERRIDE="GET")
@@ -1605,13 +1606,13 @@ printf '{"operation":"%s"}\n' "$PATH_INFO"
         server = self.start_preview_dsp()
         cases = (
             ("gate", "gates-json", "inputs", CHANNELS[:4], "InD", (-9.4, 300, 2000, 999),
-             {"threshold_db": -9.5, "attack_ms": 300, "release_ms": 2000, "hold_ms": 999}),
+             {"threshold_db": -9.0, "attack_ms": 300, "release_ms": 2000, "hold_ms": 999}),
             ("input-compressor", "input-compressors-json", "inputs", CHANNELS[:4],
              "InD", (-9.4, 4, 300, 2000, 6, 19.6875, 7),
-             {"threshold_db": -9.5, "ratio": 4, "attack_ms": 300, "release_ms": 2000, "knee_db": 6,
+             {"threshold_db": -9.0, "ratio": 4, "attack_ms": 300, "release_ms": 2000, "knee_db": 6,
               "frequency_hz": 19.686266, "type": 7}),
-            ("limiter", "limiters-json", "outputs", CHANNELS[4:], "Out6", (-9.4, 4, 300, 2000, 6),
-             {"threshold_db": -9.5, "ratio": 4, "attack_ms": 300, "release_ms": 2000, "knee_db": 6}),
+            ("limiter", "limiters-json", "outputs", CHANNELS[4:], "Out6", ("9.999999999999999999", 4, 300, 2000, 6),
+             {"threshold_db": 9.5, "ratio": 4, "attack_ms": 300, "release_ms": 2000, "knee_db": 6}),
         )
         for write, read, group, channels, channel, values, expected in cases:
             with self.subTest(operation=read):

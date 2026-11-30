@@ -72,15 +72,15 @@ OUT2_HP_OPTIONS = ("--set-crossover", "Out2", "hp", "40", "bs48")
 OUT2_HP_REQUEST = bytes.fromhex("10 02 00 01 06 32 05 1F 00 13 10 10 03 2D")
 OUT8_LP_OPTIONS = ("--set-crossover", "Out8", "lp", "20160", "bypass")
 OUT8_LP_REQUEST = bytes.fromhex("10 02 00 01 06 31 0B 2C 01 00 12 10 03 03")
-OUT6_LIMITER_OPTIONS = ("--set-limiter", "Out6", "-9.4", "4", "300", "2000", "6")
+OUT6_LIMITER_OPTIONS = ("--set-limiter", "Out6", "-9.8", "4", "300", "2000", "6.000")
 OUT6_LIMITER_REQUEST = bytes.fromhex("10 02 00 01 0C 3F 09 04 00 2B 01 CF 07 06 00 A1 00 10 03 7B")
-IND_GATE_OPTIONS = ("--set-gate", "InD", "-9.4", "300", "2000", "999")
+IND_GATE_OPTIONS = ("--set-gate", "InD", "-9.8", "300", "2000", "999")
 IND_GATE_REQUEST = bytes.fromhex("10 02 00 01 0A 3E 03 2B 01 CF 07 E6 03 A1 00 10 03 91")
 IND_GATE_RECORD = bytes.fromhex("2B 01 CF 07 E6 03 A1 00")
-IND_COMPRESSOR_OPTIONS = ("--set-input-compressor", "InD", "-9.4", "4", "300", "2000", "6", "1000", "7")
+IND_COMPRESSOR_OPTIONS = ("--set-input-compressor", "InD", "-9.8", "4", "300", "2000", "6", "1000", "7")
 IND_COMPRESSOR_REQUEST = bytes.fromhex("10 02 00 01 10 30 03 04 00 2B 01 CF 07 06 00 A1 00 AA 00 7B 07 10 03 B4")
 IND_COMPRESSOR_RECORD = bytes.fromhex("04 00 2B 01 CF 07 06 00 A1 00 AA 00 7B 07")
-INA_PEQ4_OPTIONS = ("--set-peq", "InA", "4", "8000", "1.2", "-3.14", "low-shelf", "off")
+INA_PEQ4_OPTIONS = ("--set-peq", "InA", "4", "8000", "1.2", "-3.19", "low-shelf", "off")
 INA_PEQ4_REQUEST = bytes.fromhex("10 02 00 01 0A 33 00 03 59 00 04 01 13 01 00 10 03 74")
 OUT8_PEQ9_OPTIONS = ("--set-peq", "Out8", "9", "20160", "128", "12", "allpass2", "on")
 OUT8_PEQ9_REQUEST = bytes.fromhex("10 02 00 01 0A 33 0B 08 F0 00 2C 01 64 08 01 10 03 8A")
@@ -3384,7 +3384,7 @@ class InfoTest(unittest.TestCase):
             "release_ms": 2000, "knee_db": 518,
         })
 
-    def test_limiter_write_rounds_threshold_and_verifies_both_out6_blocks(self):
+    def test_limiter_write_truncates_threshold_and_verifies_both_out6_blocks(self):
         # Include a stale block before the matching second block.
         first = block_fields(0x17, (48, bytes.fromhex("04 00")))
         second = block_fields(0x18, (0, bytes.fromhex("2B 01 CF 07 06 00 A1 00")))
@@ -3490,11 +3490,11 @@ class InfoTest(unittest.TestCase):
     def test_limiter_write_validates_values_before_connecting(self):
         for position, values in (
             (1, ("InA", "Out9")),
-            (2, ("-90.01", "20.01", "NaN")),
+            (2, ("-90.01", "-90.000000000000000001", "20.01", "NaN")),
             (3, ("-1", "16", "4.5")),
             (4, ("0", "1000", "1.5")),
             (5, ("9", "3001", "10.5")),
-            (6, ("-1", "13", "0.5")),
+            (6, ("-1", "13", "0.5", "6.00000000000000001")),
         ):
             for value in values:
                 with self.subTest(position=position, value=value), socket.socket() as server:
@@ -3751,7 +3751,7 @@ class InfoTest(unittest.TestCase):
                 ("9", "3001", "10.5"), ("9", "1000", "10.5"),
             )),
             (IND_COMPRESSOR_OPTIONS, (
-                ("InE", "Out8"), ("-90.01", "20.01", "NaN"), ("-1", "16", "4.5"),
+                ("InE", "Out8"), ("-90.01", "-90.000000000000000001", "20.01", "NaN"), ("-1", "16", "4.5"),
                 ("0", "1000", "1.5"), ("9", "3001", "10.5"), ("-1", "13", "0.5"),
                 ("19.68", "20160.01", "NaN"), ("-1", "10", "0.5"),
             )),
@@ -3891,6 +3891,18 @@ class InfoTest(unittest.TestCase):
         self.assertIn("InA PEQ4 Frequency 8000.00 Hz Q 1.177 Gain -3.1 dB Type low-shelf Bypass off",
                       " ".join(result.stdout.split()))
 
+    def test_typed_peq_gain_keeps_the_first_fractional_digit(self):
+        for text, raw in (("-0.89999999999999999999", 112), ("89999999999999999999e-20", 128)):
+            with self.subTest(text=text):
+                word = struct.pack("<H", raw)
+                frame = with_checksum(INA_PEQ4_REQUEST[:8] + word + INA_PEQ4_REQUEST[10:-1])
+                blocks = (block_fields(1, (48, word)), block_fields(2, (0, bytes.fromhex("04 01 13 01"))),
+                          block_changed(0x1C, 36, 0xF7))
+                options = (*INA_PEQ4_OPTIONS[:5], text, *INA_PEQ4_OPTIONS[6:])
+                result = self.exchange((*RESPONSES, ACK, *blocks), options=options,
+                                       requests=(*REQUESTS, frame, *map(block_request, (1, 2, 0x1C))))
+                self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_peq_uses_the_fir408_editor_selectors_at_rounding_boundaries(self):
         # FIR408 v1.12 frequency and Q inverse anchors from DspLib-408-fir.json.
         cases = (
@@ -3974,7 +3986,7 @@ class InfoTest(unittest.TestCase):
             (2, ("0", "9", "4.5")),
             (3, ("19.68", "20160.01", "NaN")),
             (4, ("0.399", "128.001", "Inf")),
-            (5, ("-12.01", "12.01", "0dB")),
+            (5, ("-12.01", "12.01", "12.000000000000000001", "0dB")),
             (6, ("9", "unknown")),
             (7, ("maybe",)),
         ):
@@ -4066,11 +4078,11 @@ class InfoTest(unittest.TestCase):
         data = compact_dynamics_data(6)
         outputs = (7, 9, 11, 13, 15, 17, 17)
         for args, indices, opcode, selector, offset, values, text in (
-            (("--set-gate", "InB", "-45.5", "11", "200", "99"), (3, 5, 3),
+            (("--set-gate", "InB", "-45.9", "11", "200", "99"), (3, 5, 3),
              0x3E, 1, 164, (10, 199, 98, 89), "InB Gate Threshold -45.5 dB"),
-            (("--set-output-compressor", "Out6", "-12.5", "9", "62", "527", "4"), outputs,
+            (("--set-output-compressor", "Out6", "-12.9", "9", "62", "527", "4"), outputs,
              0x30, 7, 870, (9, 61, 526, 4, 155), "Out6 Output Compressor Threshold -12.5 dB Ratio 9"),
-            (("--set-limiter", "Out6", "-11.0", "15", "57", "497", "5"), outputs,
+            (("--set-limiter", "Out6", "-11.4", "15", "57", "497", "5"), outputs,
              0x3F, 7, 880, (56, 496, 5, 158), "Out6 Limiter Threshold -11.0 dB Ratio 15"),
         ):
             with self.subTest(args=args):
@@ -4211,6 +4223,8 @@ class InfoTest(unittest.TestCase):
 
     def test_matrix_gain_uses_editor_steps_and_verifies_the_row_across_blocks(self):
         for typed, raw, confirmed in (("-0.12", 279, "-0.1"), ("-6.29", 218, "-6.2"),
+                                      ("-0.9", 271, "-0.9"), ("-0.8999999999999999", 272, "-0.8"),
+                                      ("-8999999999999999999e-19", 272, "-0.8"),
                                       ("-20.4", 80, "-20.0"), ("-20.9", 79, "-20.5")):
             with self.subTest(typed=typed):
                 request = matrix_request(0x41, 6, 3, raw & 255, raw >> 8)
@@ -4357,6 +4371,17 @@ class InfoTest(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn(f"{channel} Gain {expected} dB", result.stdout)
 
+    def test_channel_gain_numeric_midpoints_select_the_higher_fader_step(self):
+        for db, raw in (("-20.9", 78), ("-20.25", 80), ("-19.85000001", 81),
+                        ("-19.85", 82), ("-15.950000000000000001", 120), ("-15.950000000000001", 120), ("-15.95", 121), ("-0.05", 280), ("0.05", 281)):
+            with self.subTest(db=db):
+                word = struct.pack("<H", raw)
+                command = with_checksum(GAIN_REQUEST[:7] + word + GAIN_REQUEST[-3:-1])
+                result = self.exchange((*RESPONSES, ACK, block_fields(28, (24, word))),
+                                       options=("--set-gain", "Out8", db),
+                                       requests=(*REQUESTS, command, OUT8_BLOCK_REQUEST))
+                self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_mute_verifies_the_confirmed_bit_on_every_channel(self):
         observed = (
             ("InA", 32, 0x01), ("InB", 32, 0x02), ("InC", 32, 0x04), ("InD", 32, 0x08),
@@ -4473,6 +4498,7 @@ class InfoTest(unittest.TestCase):
             (["--set-gain", "InA", "NaN"], "Gain"),
             (["--set-gain", "InA", "-60.01"], "Gain"),
             (["--set-gain", "InA", "12.01"], "Gain"),
+            (["--set-gain", "InA", "12.000000000000000001"], "Gain"),
         ):
             with self.subTest(options=options):
                 result = subprocess.run(RUNNER + options + ["127.0.0.1"], text=True,

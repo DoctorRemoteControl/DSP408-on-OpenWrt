@@ -1097,21 +1097,22 @@ static unsigned peq_q_raw(double q)
     return PEQ_Q_RAW_MAX - (unsigned)(position + (decimal[length - 10] >= '5'));
 }
 
-bool parse_peq(char *const args[], unsigned channel, unsigned *band, struct peq_edit *edit)
+bool parse_peq(char *const args[], unsigned channel, unsigned *band, struct peq_band *band_value)
 {
     if (!parse_integer(args[1], "PEQ band", 1, peq_band_count(channel), band))
         return false;
     (*band)--;
 
     unsigned frequency;
-    double q, gain;
+    double q;
+    struct db_input gain;
     if (!parse_frequency(args[2], &frequency))
         return false;
     if (!parse_decimal(args[3], &q) || !(q >= peq_min_q && q <= peq_max_q)) {
         fputs("Q must be a decimal number between 0.4 and 128.\n", stderr);
         return false;
     }
-    if (!parse_decimal(args[4], &gain) || !(gain >= PEQ_GAIN_MIN && gain <= PEQ_GAIN_MAX)) {
+    if (!parse_db(args[4], PEQ_GAIN_MIN, PEQ_GAIN_MAX, &gain)) {
         fputs("Gain must be a decimal number between -12 and +12 dB.\n", stderr);
         return false;
     }
@@ -1128,15 +1129,13 @@ bool parse_peq(char *const args[], unsigned channel, unsigned *band, struct peq_
         return false;
     }
 
-    edit->band = (struct peq_band) {
+    // The editors truncate signed tenths before adding the wire bias.
+    *band_value = (struct peq_band) {
         .frequency = frequency,
         .q = peq_q_raw(q),
-        .gain = (unsigned)lround((gain - PEQ_GAIN_MIN) * 10.0),
+        .gain = (unsigned)(gain.hundredths / 10 - PEQ_GAIN_MIN * 10),
         .type = type, .bypass = strcmp(args[6], "on") == 0
     };
-    // The compact editor stores signed tenths as binary64 before truncating and applying the bias.
-    double tenths = gain * 10.0;
-    edit->compact_gain = (unsigned)((int)tenths - PEQ_GAIN_MIN * 10);
     return true;
 }
 

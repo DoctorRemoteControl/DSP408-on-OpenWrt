@@ -1097,7 +1097,7 @@ class DspCacheTest(unittest.TestCase):
         before = self.call("limiters-json")["outputs"]
         first_block, second_block = b"\x27\x17", b"\x27\x18"
         self.verify_recovery_without_replay(
-            "limiter", {"channel": "Out6", "value": -9.4, "arg1": 4, "arg2": 300, "arg3": 2000, "arg4": 6},
+            "limiter", {"channel": "Out6", "value": -9.8, "arg1": 4, "arg2": 300, "arg3": 2000, "arg4": 6},
             [OUT6_LIMITER_REQUEST[5:-3], first_block, second_block], second_block)
         actual = self.call("limiters-json")["outputs"]
         self.assertEqual(actual, [

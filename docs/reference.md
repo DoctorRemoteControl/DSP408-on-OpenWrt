@@ -906,7 +906,9 @@ ssh archer-c50 /tmp/dsp408-info --set-fir-mode Out1 fir 192.168.0.166
 
 `--set-gain` accepts absolute values from −60 to +12 dB with a decimal
 point. The program rounds in steps of 0.5 dB up to −20 dB and 0.1 dB
-above that. `--set-mute` accepts `on` and `off` on all twelve channels.
+above that. Exact midpoints select the higher gain. For example, −20.9 dB
+selects −21.0 dB for a channel, and −19.85 dB selects −19.8 dB.
+`--set-mute` accepts `on` and `off` on all twelve channels.
 
 `--set-delay <Channel> <ms> <IP> [Port]` accepts 0 to 680 ms in decimal
 or exponential notation. It truncates `ms × 96` to an integer as in the
@@ -957,13 +959,14 @@ HTTP 409 before a write.
 
 `--set-gate <InA..InD> <Threshold_dB> <Attack_ms> <Release_ms> <Hold_ms> <IP> [Port]`
 sets all four gate fields. The threshold ranges from −90 to 0 dB, uses a
-decimal point, and rounds to the nearest 0.5 dB. Times are integers.
+decimal point, and truncates toward zero to a 0.5 dB step. For example,
+−60.3 dB selects −60.0 dB. Times are integers.
 Attack ranges from 1 to 999 ms, release from 10 to 3000 ms, and hold from
 10 to 999 ms.
 
 `--set-input-compressor <InA|InB|InC|InD> <Threshold_dB> <Ratio-index> <Attack_ms> <Release_ms> <Knee_dB> <Frequency_Hz> <Type-index> <IP> [Port]`
 sets all seven compressor fields. The threshold ranges from −90 to +20 dB
-and rounds to the nearest 0.5 dB. The ratio index (0 to 15), attack (1 to
+and truncates toward zero to a 0.5 dB step. The ratio index (0 to 15), attack (1 to
 999 ms), release (10 to 3000 ms), knee (0 to 12 dB), and type index (0 to
 9) are integers. Frequency input ranges from 19.686266 to 20160 Hz and
 uses the same FIR408 scale as PEQ. Use a decimal point for threshold
@@ -977,8 +980,8 @@ support all four inputs.[^compressor-range-readback]
 
 `--set-limiter <OutN> <Threshold_dB> <Ratio-index> <Attack_ms> <Release_ms> <Knee_dB> <IPv4> [Port]`
 replaces all five limiter settings for the selected output. The threshold
-ranges from −90 to +20 dB, uses a decimal point, and rounds to the
-nearest 0.5 dB. The other fields require integers. The ratio index ranges
+ranges from −90 to +20 dB, uses a decimal point, and truncates toward zero to a
+0.5 dB step. The other fields require integers. The ratio index ranges
 from 0 to 15, attack from 1 to 999 ms, release from 10 to 3000 ms, and
 knee from 0 to 12 dB.
 
@@ -1009,7 +1012,9 @@ Q from 0.4 to 128, and gain from −12 to +12 dB. Raw frequency `170`
 is 1000 Hz, and a Q input of `1.30` selects raw `21`. The displayed and
 API-reported Q is estimated from the inverse of the selector scale. It
 can differ slightly from the editor's display. Writes are verified
-against the exact selector read back from the DSP. Gain uses 0.1 dB steps.[^fir408-catalog-audit] The filter types are `peak`,
+against the exact selector read back from the DSP. Gain truncates toward zero
+to a 0.1 dB step, so −3.19 dB selects −3.1 dB.[^fir408-catalog-audit]
+The filter types are `peak`,
 `low-shelf`, `high-shelf`, `lp6`, `lp12`, `hp6`, `hp12`, `allpass1`, and
 `allpass2`. `on` sets the bypass bit to 1 and bypasses the band. `off`
 clears the bit and activates the band. The success message shows the

@@ -3,7 +3,7 @@ USB ?= 0
 CFLAGS ?= -Os -std=c11 -Wall -Wextra -Wpedantic
 C50_HOST ?= archer-c50
 C50_BINARY ?= build/openwrt/dsp408-info
-SOURCES := dsp408-info.c dsp408-protocol.c dsp408-state.c dsp408-presets.c dsp408-filters.c dsp408-fir-import.c dsp408-dynamics.c dsp408-test-tone.c dsp408-web.c dsp408-meterd.c dsp408-broker.c dsp408-local.c dsp408-cache.c dsp408-startup.c dsp408-links.c dsp408-sha256.c
+SOURCES := dsp408-info.c dsp408-parse.c dsp408-protocol.c dsp408-state.c dsp408-presets.c dsp408-filters.c dsp408-fir-import.c dsp408-dynamics.c dsp408-test-tone.c dsp408-web.c dsp408-meterd.c dsp408-broker.c dsp408-local.c dsp408-cache.c dsp408-startup.c dsp408-links.c dsp408-sha256.c
 OBJECTS := $(SOURCES:%.c=$(BUILD_DIR)/%.o)
 USB_BUILD_DIR := $(BUILD_DIR)/usb
 USB_OBJECTS := $(SOURCES:%.c=$(USB_BUILD_DIR)/%.o)

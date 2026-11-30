@@ -143,11 +143,6 @@ struct peq_band {
     bool bypass;
 };
 
-struct peq_edit {
-    struct peq_band band;
-    unsigned compact_gain;
-};
-
 struct crossover {
     unsigned frequency, mode;
     uint8_t q_raw;
@@ -284,7 +279,7 @@ int store_preset(struct session *session, unsigned slot, const struct preset_sto
 // Filters
 double frequency_hz(unsigned raw);
 bool parse_frequency(const char *text, unsigned *raw);
-bool parse_peq(char *const args[], unsigned channel, unsigned *band, struct peq_edit *edit);
+bool parse_peq(char *const args[], unsigned channel, unsigned *band, struct peq_band *band_value);
 bool parse_crossover(char *const args[], unsigned *channel, unsigned *pass, struct crossover *target);
 bool parse_fir_generator(char *const args[], unsigned *channel, uint8_t record[FIR_RECORD_SIZE]);
 int read_peq(struct session *session, const char *name, unsigned channel, bool json);
@@ -342,6 +337,11 @@ int run_test_tone(struct session *session, const char *firmware, const struct co
 // Shared argument and wire field helpers
 unsigned find_channel(const char *name, size_t length);
 const char *setting_readback_option(enum mode mode);
+struct db_input {
+    int hundredths;
+    int tail_sign;
+};
+bool parse_db(const char *text, int minimum, int maximum, struct db_input *db);
 bool parse_decimal(const char *text, double *value);
 bool parse_integer(const char *text, const char *parameter, unsigned minimum, unsigned maximum, unsigned *target);
 
