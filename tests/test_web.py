@@ -392,7 +392,8 @@ esac
                     if "form" in discovered:
                         schema = operation["requestBody"]["content"]["application/x-www-form-urlencoded"]["schema"]
                         self.assertEqual(set(schema["required"]), set(discovered["form"]))
-                        self.assertEqual(set(schema["properties"]),
+                        self.assertEqual({name for name, field in schema["properties"].items()
+                                          if not field.get("x-dsp408-usb-only")},
                                          set(discovered["form"]) | set(discovered.get("optional_form", [])))
                         channels = capabilities["write_channels"].get(f"--set-{name}")
                         if channels:
@@ -1466,18 +1467,55 @@ printf '{"operation":"%s"}\n' "$PATH_INFO"
     def test_live_mini_workspace_packages_usb_transport_and_physical_output_peq(self):
         directory = "/tmp/dsp408-live.miniTEST"
         host = "dsp408.lan:8080"
-        def wrapper_for(device):
-            payload = live_archive(b"test", directory, HOST, 9761, (host,), b'{"channels":[{}]}', usb_device=device)
+        def wrapper_for(device, preset_writes=False):
+            payload = live_archive(b"test", directory, HOST, 9761, (host,), b'{"channels":[{}]}',
+                                   usb_device=device, usb_preset_writes=preset_writes)
             with tarfile.open(fileobj=BytesIO(payload)) as bundle:
                 self.assertIn("www/mini-settings.js", bundle.getnames())
                 self.assertIn("www/workspace-fullscreen.js", bundle.getnames())
+                document = bundle.extractfile("www/index.html").read()
+                self.assertEqual(b'data-usb-presets="true"' in document, device is not None)
                 return bundle.extractfile("www/cgi-bin/dsp").read().decode()
         wrapper = wrapper_for("/dev/hidraw6")
         self.assertIn("--cgi --usb-device /dev/hidraw6", wrapper)
         self.assertIn("channel=Out[1-4]", wrapper)
+        self.assertIn("/v1/capabilities:", wrapper)
         self.assertNotIn("mini-links-json", wrapper_for(None))
+        self.assertNotIn("/v1/preset-store", wrapper)
+        self.assertIn("/v1/preset-store", wrapper_for("/dev/hidraw6", preset_writes=True))
         with self.assertRaises(ValueError):
             wrapper_for("hidraw6")
+        with self.assertRaises(ValueError):
+            wrapper_for(None, preset_writes=True)
+
+    def test_live_usb_preset_wrapper_only_dispatches_named_preset_posts(self):
+        binary = br'''#!/bin/sh
+printf 'Status: 200 OK\r\nContent-Type: application/json\r\nCache-Control: no-store\r\n\r\n'
+printf '{"operation":"%s","origin":"%s"}\n' "$PATH_INFO" "$4"
+'''
+        directory = Path(subprocess.check_output(["mktemp", "-d", "/tmp/dsp408-live.XXXXXXXX"], text=True).strip())
+        self.addCleanup(directory.rmdir)
+        host = "dsp408.lan:8080"
+        package = live_archive(binary, str(directory), HOST, 9761, (host,), b'{"channels":[{}]}',
+                               usb_device="/dev/hidraw6", usb_preset_writes=True)
+        with tarfile.open(fileobj=BytesIO(package)) as bundle:
+            wrapper = bundle.extractfile("www/cgi-bin/dsp").read().decode()
+            executable = directory / "dsp408-info"
+            self.addCleanup(executable.unlink, missing_ok=True)
+            executable.write_bytes(bundle.extractfile("dsp408-info").read())
+            executable.chmod(0o700)
+
+        env = dict(os.environ, HTTP_HOST=host, PATH_INFO="/v1/preset-store", QUERY_STRING="",
+                   REQUEST_METHOD="POST", HTTP_X_HTTP_METHOD_OVERRIDE="POST")
+
+        def invoke(**overrides):
+            return subprocess.run(["sh", "-c", wrapper], env=env | overrides,
+                                  capture_output=True, text=True, timeout=2)
+
+        self.assertEqual(self.assert_response(invoke(), 200), {"operation": "/v1/preset-store", "origin": "http://" + host})
+        self.assert_response(invoke(PATH_INFO="/v1/gain"), 403)
+        self.assert_response(invoke(HTTP_X_HTTP_METHOD_OVERRIDE="GET"), 403)
+        self.assert_response(invoke(HTTP_HOST="unlisted.example"), 403)
 
     def test_compact_http_test_tone_pauses_meters_and_uses_the_direct_settings_lock(self):
         profile = COMPACT_TONE_PROFILES[0]

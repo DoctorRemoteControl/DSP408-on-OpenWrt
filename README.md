@@ -54,8 +54,8 @@ make USB=1
 ./build/usb/dsp408-info --meters-json --usb-device /dev/hidraw6
 ```
 
-The CLI also reads stored settings and supports verified preset recall and
-checked link edits. The USB CGI and **Live Meters** view provide reads.
+The CLI and USB CGI support [reading, recalling and saving presets](docs/usb.md#recall-and-store-presets-from-the-shell)
+on the firmware profiles below. The CLI supports checked Mini link edits.
 The local browser preview stores preset changes in memory.
 [USB commands](docs/usb.md) · [Checked USB link edits](docs/channel-links.md#mini-and-mini-pro-over-usb)
 
@@ -65,13 +65,13 @@ The local browser preview stores preset changes in memory.
 
 | Device and firmware | Ethernet | USB HID |
 | --- | --- | --- |
-| FIR408 V0113P | Persistent configuration sync, live levels, link group reads and verified writes on the supported channels. External FIR files can be backed up and imported on `InA`, `InB` and `Out8`. | Read-only configuration and meter access, including link groups. |
-| FIR408 V0115P | Editor-scale levels and CLIP, link group reads and checked group edits. | Read-only meters and link groups. |
-| DSP408 V0104 | Channel settings, routing, crossovers, link groups, preset reads, configuration dumps and meters. Checked link, crossover and test-tone edits. | Read-only channel settings, routing, crossovers, link groups, configuration dumps, meters and stored test tone. |
-| DSP204 and DSP206 V0104 | Identification, meters, raw dumps, channel status, routing, crossovers, link groups, parametric EQ and dynamics. Checked link, routing and crosspoint gain edits. Gain, mute, delay, crossover, EQ and dynamics edits require independent channels. | Identification, meters, raw dumps, crossovers and link groups. |
-| DSP204 and DSP206 V0104P | Same LAN operations as DSP204 and DSP206 V0104. | Identification, meters, crossovers and link groups. |
-| DSP408 V0104P | Identification, native editor levels, CLIP, panel LIMIT, crossovers, link groups, input gates, output compressors, output limiters and stored test tone. Checked link edits. | Read-only access to the same settings. |
-| `4x4MINI V010` and `4x4MINIPRO V010` | USB HID connection required | Meters, configuration dumps, channel names and settings, routing, crossovers, EQ, dynamics, stored test tone, link groups and preset reads. The CLI also supports [preset recall](docs/usb.md#recall-a-mini-preset-from-the-shell) and [checked link edits](docs/channel-links.md#mini-and-mini-pro-over-usb). |
+| FIR408 V0113P | Persistent configuration sync, live levels, link group reads and verified writes on the supported channels. External FIR files can be backed up and imported on `InA`, `InB` and `Out8`. | Configuration and meter reads, including link groups. 19 user presets. |
+| FIR408 V0115P | Editor-scale levels and CLIP, link group reads and checked group edits. | Meter and link group reads. 19 user presets. |
+| DSP408 V0104 | Channel settings, routing, crossovers, link groups, preset reads, configuration dumps and meters. Checked link, crossover and test-tone edits. | Channel settings, routing, crossovers, link groups, configuration dumps, meters and stored test-tone reads. 20 user presets. |
+| DSP204 and DSP206 V0104 | Identification, meters, raw dumps, channel status, routing, crossovers, link groups, parametric EQ and dynamics. Checked link, routing and crosspoint gain edits. Gain, mute, delay, crossover, EQ and dynamics edits require independent channels. | Identification, meters, raw dumps, crossover and link group reads. 20 user presets. |
+| DSP204 and DSP206 V0104P | Same LAN operations as DSP204 and DSP206 V0104. | Identification, meters, crossover and link group reads. 20 user presets. |
+| DSP408 V0104P | Identification, native editor levels, CLIP, panel LIMIT, crossovers, link groups, input gates, output compressors, output limiters and stored test tone. Checked link edits. | Reads of the listed settings. 20 user presets. |
+| `4x4MINI V010` and `4x4MINIPRO V010` | USB HID connection required | Meters, configuration dumps, channel names and settings, routing, crossovers, EQ, dynamics, stored test tone, link group reads and [checked link edits](docs/channel-links.md#mini-and-mini-pro-over-usb). 30 user presets. |
 
 The persistent settings cache targets the configured FIR408 V0113P.
 The link editor installation, direct CLI and standalone **Live Meters**

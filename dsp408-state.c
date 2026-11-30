@@ -684,6 +684,10 @@ static int read_flagged_presets(struct session *session, const char *name, unsig
 int read_presets(struct session *session, const char *name, bool json)
 {
     unsigned count = preset_slot_count(name);
+#ifdef DSP408_ENABLE_USB
+    if (session->usb)
+        return read_flagged_presets(session, name, count, json);
+#endif
     if (count != PRESET_COUNT)
         return read_flagged_presets(session, name, count, json);
 

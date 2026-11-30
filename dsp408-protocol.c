@@ -353,10 +353,17 @@ static bool usb_request_allowed(const struct session *session, const uint8_t *bo
     if (size == 1)
         return body[0] == HANDSHAKE || body[0] == DEVICE_INFO || body[0] == SYSTEM_INFO || body[0] == METER_INFO ||
                body[0] == ACTIVE_PRESET_SLOT_CMD || body[0] == PRESET_AVAILABILITY ||
-               (session->usb_mini_recall && body[0] == SESSION_CONFIRM);
+               (session->usb_preset_mode != IDENTIFY && body[0] == SESSION_CONFIRM);
+    if (session->usb_preset_mode == STORE_PRESET) {
+        if (size == 1 + PRESET_NAME_SIZE && body[0] == SET_PRESET_NAME_CMD)
+            return true;
+        if (size == 2 && body[0] == STORE_PRESET_CMD && body[1] > 0 && body[1] <= session->usb_preset_slots)
+            return true;
+    }
     return size == 2 && ((body[0] == READ_BLOCK && body[1] < FIR_BLOCK_COUNT) ||
                          (body[0] == PRESET_DIRECTORY && body[1] < MINI_PRESET_COUNT) ||
-                         (session->usb_mini_recall && body[0] == RECALL_PRESET_CMD && body[1] <= MINI_PRESET_COUNT));
+                         (session->usb_preset_mode == RECALL_PRESET && body[0] == RECALL_PRESET_CMD &&
+                          body[1] <= session->usb_preset_slots));
 }
 
 static bool usb_mini_link_request(const uint8_t *body, uint8_t size)

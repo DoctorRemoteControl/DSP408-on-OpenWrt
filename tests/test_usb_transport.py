@@ -15,7 +15,7 @@ import unittest
 from api_contract import validate_response
 from test_info import (
     ACK, ACTIVE_SLOT_REQUEST, BLOCKS, METER_REQUEST, METER_RESPONSE, PRESET_FLAGS_REQUEST, REQUESTS, RESPONSES,
-    active_slot_response, SESSION_CONFIRM_REQUEST, preset_write_request,
+    active_slot_response, SESSION_CONFIRM_REQUEST, preset_write_request, preset_rename_request, preset_details_ack,
     RUNNER as TCP_RUNNER, STATUS_BLOCK_INDICES,
     V0104_BLOCKS, V0104_CROSSOVER_INDICES, V0104_METER_RESPONSE, V0104_RESPONSES, block_request,
     compact_crossover_data, compact_crossover_frames, compact_v0104_handshake,
@@ -52,8 +52,12 @@ class UsbTransportTests(unittest.TestCase):
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
             ) as process:
                 try:
+                    if body is not None:
+                        process.stdin.write(body)
+                        process.stdin.close()
+                        process.stdin = None
                     self.exchange(device, exchanges)
-                    out, err = process.communicate(input=body, timeout=2)
+                    out, err = process.communicate(timeout=2)
                     device.setblocking(False)
                     with self.assertRaises(BlockingIOError, msg="Unexpected USB request"):
                         device.recv(256)
@@ -841,11 +845,133 @@ class UsbTransportTests(unittest.TestCase):
             with self.subTest(operation=operation, read=read):
                 self.cgi("/v1/" + operation, 502, startup + [read], query=query)
         self.cgi("/v1/preset-name-json", 400, query="value=U31")
-        for firmware in ("4x4MINI V0100", "4x4MINIPRO V011", "DSP408 V0104", "FIR408 V0113P"):
+        for firmware in ("4x4MINI V0100", "4x4MINIPRO V011", "DSP408 V0104", "FIR408 V0113P "):
             with self.subTest(firmware=firmware):
                 self.cgi("/v1/active-preset-slot", 502, handshake(mini_handshake(firmware)))
-        status, output, _ = self.run_usb(("--store-preset", "U01", "Saved", ""))
+        status, output, _ = self.run_usb(("--store-preset", "U00", "Saved", ""))
         self.assertEqual((status, output), (2, ""))
+
+    def test_fir408_v0113p_usb_presets_use_nineteen_occupancy_flags(self):
+        previous = b"Previous      "
+        startup = handshake()
+        active = (block_request(0), [configuration_frame(0, b"\0\0" + previous + bytes(34))])
+        reads = [(PRESET_FLAGS_REQUEST, [preset_flags_response(bytes(18) + b"\xff")])]
+        reads += [(preset_request(index), [preset_response(index, previous)]) for index in range(19)]
+        result = self.cgi("/v1/presets-json", exchanges=startup + reads + [active])
+        self.assertEqual(result["firmware"], "FIR408 V0113P")
+        self.assertEqual(result["active_name"], "Previous")
+        self.assertEqual(len(result["slots"]), 19)
+        self.assertFalse(result["slots"][0]["available"])
+        self.assertEqual(result["slots"][-1], {"slot": "U19", "name": "Previous", "available": True})
+        validate_response("get", "presets-json", 200, result)
+        self.assertEqual(self.cgi("/v1/active-preset-slot", exchanges=startup + [
+            (ACTIVE_SLOT_REQUEST, [active_slot_response(19)])])["slot"], "U19")
+        self.cgi("/v1/preset-name-json", 400, startup, query="value=U20")
+
+    def test_fir408_usb_writes_use_nineteen_slots_and_all_thirty_two_blocks(self):
+        for firmware, name_ack in (("FIR408 V0113P", ACK), ("FIR408 V0115P", preset_details_ack(0, b"Saved         "))):
+            with self.subTest(firmware=firmware):
+                startup = handshake(FIR408_LINK_HANDSHAKES[firmware])
+                self.assertTrue(self.cgi("/v1/capabilities", exchanges=startup)["preset_write"])
+                before, rename, after_name, store, after_store = self.store_exchanges(19, count=19, active_slot=0)
+                rename = [(rename[0][0], [name_ack])]
+                status, out, error = self.run_usb(("--store-preset", "U19", "Saved", "Previous"),
+                                                  startup + before + rename + after_name + store + after_store)
+                self.assertEqual(status, 0, error)
+                self.assertIn("Preset U19 stored", out)
+
+                raw = b"Saved         "
+                readback = [(block_request(0), [configuration_frame(0, bytes(2) + raw + bytes(34))])]
+                readback.extend((block_request(index), [configuration_frame(index, bytes(6 if index == 31 else 50))])
+                                for index in range(1, 32))
+                result = self.cgi("/v1/preset-recall", exchanges=startup + after_store[:2] + [
+                    (preset_write_request(0x20, 19), [ACK]), *readback, after_store[-1], (SESSION_CONFIRM_REQUEST, [ACK])],
+                    body="value=U19&arg1=Saved")
+                self.assertEqual(result, {"ok": True})
+
+    def test_classic_usb_presets_keep_twenty_slots_and_model_specific_recall_blocks(self):
+        for model, blocks, last in ((204, 15, 24), (206, 19, 28), (408, 29, 48)):
+            for version in ("V0104", "V0104P"):
+                firmware = f"DSP{model} {version}"
+                with self.subTest(firmware=firmware):
+                    identity = compact_v0104_handshake(firmware) if version == "V0104" else mini_handshake(firmware)
+                    startup = handshake(identity)
+                    self.assertTrue(self.cgi("/v1/capabilities", exchanges=startup)["preset_write"])
+                    raw_name = b"Classic setup "
+                    flags = preset_flags_response(bytes(19) + b"\xff")
+                    first = configuration_frame(0, bytes(2) + raw_name + bytes(34))
+                    slots = [(preset_request(index), [preset_response(index, raw_name)]) for index in range(20)]
+                    result = self.cgi("/v1/presets-json", exchanges=startup + [
+                        (PRESET_FLAGS_REQUEST, [flags]), *slots, (block_request(0), [first])])
+                    self.assertEqual(len(result["slots"]), 20)
+                    self.assertTrue(result["slots"][-1]["available"])
+                    self.assertFalse(result["slots"][0]["available"])
+                    validate_response("get", "presets-json", 200, result)
+
+                    body = "value=U20&arg1=Classic+setup"
+                    active = (ACTIVE_SLOT_REQUEST, [active_slot_response(20)])
+                    readback = [(block_request(0), [first])]
+                    readback.extend((block_request(index), [configuration_frame(index, bytes(last if index == blocks - 1 else 50))])
+                                    for index in range(1, blocks))
+                    exchanges = startup + [(PRESET_FLAGS_REQUEST, [flags]), slots[-1],
+                                           (preset_write_request(0x20, 20), [ACK]), *readback,
+                                           active, (SESSION_CONFIRM_REQUEST, [ACK])]
+                    self.assertEqual(self.cgi("/v1/preset-recall", exchanges=exchanges, body=body), {"ok": True})
+                    self.cgi("/v1/preset-recall", 400, startup, body="value=U21")
+
+                    store = sum(self.store_exchanges(20, count=20, occupied=True, active_slot=20), [])
+                    body = "value=U20&arg1=Saved&arg2=Previous&occupied=1"
+                    self.assertEqual(self.cgi("/v1/preset-store", exchanges=startup + store, body=body), {"ok": True})
+
+    def test_mini_usb_store_confirms_target_and_active_preset(self):
+        for firmware, slot in (("4x4MINI V010", 1), ("4x4MINIPRO V010", 30)):
+            with self.subTest(firmware=firmware, slot=slot):
+                destination = f"U{slot:02}"
+                occupied = slot == 30
+                before, rename, after_name, store, after_store = self.store_exchanges(
+                    slot, occupied=occupied, active_slot=29 if occupied else 0)
+                exchanges = handshake(mini_handshake(firmware)) + before + rename + after_name + store + after_store
+                status, out, err = self.run_usb(("--store-preset", destination, "Saved", "Previous"), exchanges)
+                self.assertEqual(status, 0, err)
+                self.assertIn(f"Preset {destination} stored", out)
+                result = self.cgi("/v1/preset-store", exchanges=exchanges,
+                                  body=f"value={destination}&arg1=Saved&arg2=Previous&occupied={int(occupied)}")
+                self.assertEqual(result, {"ok": True})
+                validate_response("post", "preset-store", 200, result)
+
+    def test_mini_usb_store_rejects_stale_or_unconfirmed_destination(self):
+        startup = handshake(mini_handshake("4x4MINIPRO V010"))
+        before, rename, after_name, store, after_store = self.store_exchanges(30)
+        form = "value=U30&arg1=Saved&arg2=Previous&occupied=0"
+        self.cgi("/v1/preset-store", 409, startup + before[:2], body=form.replace("occupied=0", "occupied=1"))
+        self.cgi("/v1/preset-store", 409, startup + before[:2], body=form.replace("Previous", "Different"))
+        self.cgi("/v1/preset-store", 400, body=form.replace("occupied=0", "occupied=maybe"))
+        for ack in (ACK, preset_details_ack(2, b"Saved         "), preset_details_ack(3, b"Wrong         ")):
+            with self.subTest(ack=ack):
+                self.cgi("/v1/preset-store", 502, startup + before + [(rename[0][0], [ack])], body=form)
+        wrong = (preset_request(29), [preset_response(29, b"Other         ")])
+        self.cgi("/v1/preset-store", 502, startup + before + rename + after_name[:1] + [wrong], body=form)
+        wrong = (ACTIVE_SLOT_REQUEST, [active_slot_response(29)])
+        exchanges = startup + before + rename + after_name + store + after_store[:-1] + [wrong]
+        self.cgi("/v1/preset-store", 502, exchanges, body=form)
+
+    @staticmethod
+    def store_exchanges(slot, count=30, occupied=False, active_slot=3):
+        previous = b"Previous      "
+        saved = b"Saved         "
+        current = (ACTIVE_SLOT_REQUEST, [active_slot_response(active_slot)])
+        name_read = (block_request(0), [configuration_frame(0, b"\0\0" + saved + bytes(34))])
+        flags = bytearray(count)
+        flags[slot - 1] = 0xff if occupied else 0
+        before = [(PRESET_FLAGS_REQUEST, [preset_flags_response(flags)]),
+                  (preset_request(slot - 1), [preset_response(slot - 1, previous)])]
+        flags[slot - 1] = 0xff
+        rename = [(preset_rename_request(saved), [preset_details_ack(active_slot, saved)])]
+        store = [(preset_write_request(0x21, slot), [ACK, ACK]), (SESSION_CONFIRM_REQUEST, [ACK])]
+        after_store = [(PRESET_FLAGS_REQUEST, [preset_flags_response(flags)]),
+                       (preset_request(slot - 1), [preset_response(slot - 1, saved)]), name_read,
+                       (ACTIVE_SLOT_REQUEST, [active_slot_response(slot)])]
+        return before + [current], rename, before + [name_read, current], store, after_store
 
     def test_mini_usb_recall_checks_slot_and_all_ten_blocks(self):
         ack = bytes.fromhex("10 02 01 00 01 01 10 03 00")
@@ -871,13 +997,16 @@ class UsbTransportTests(unittest.TestCase):
                     self.assertEqual(status, 0, err)
                     self.assertIn(f"Preset {label}:", out)
                     self.assertIn("10 blocks", out)
+                    body = "value=" + label + ("&arg1=Live+++U30" if slot else "")
+                    self.assertEqual(self.cgi("/v1/preset-recall", exchanges=startup + sequence, body=body),
+                                     {"ok": True})
 
     def test_mini_usb_recall_checks_identity_and_occupied_slot_before_writing(self):
         startup = handshake(mini_handshake("4x4MINI V010"))
         status, out, err = self.run_usb(("--recall-preset", "U31"))
         self.assertEqual((status, out), (2, ""))
         self.assertIn("Preset slot", err)
-        for firmware in ("4x4MINI V0100", "4x4MINIPRO V011", "DSP408 V0104", "FIR408 V0113P"):
+        for firmware in ("4x4MINI V0100", "4x4MINIPRO V011", "DSP408 V0105", "FIR408 V0116P"):
             with self.subTest(firmware=firmware):
                 status, out, err = self.run_usb(("--recall-preset", "F00"), handshake(mini_handshake(firmware)))
                 self.assertEqual((status, out), (1, ""))
@@ -1071,10 +1200,10 @@ class UsbTransportTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 2)
                 self.assertIn("make USB=1", result.stderr)
 
-    def test_usb_cgi_index_lists_only_supported_reads_and_no_writes(self):
+    def test_usb_cgi_index_lists_only_supported_reads_and_preset_writes(self):
         result = self.cgi("/v1", has_meter_socket=True)
-        self.assertFalse(result["write_enabled"])
-        self.assertEqual(result["write"], {})
+        self.assertTrue(result["write_enabled"])
+        self.assertEqual(set(result["write"]), {"preset-recall", "preset-store"})
         self.assertEqual(set(result["read"]), {
             "capabilities", "status", "channel-status", "channels", "names", "matrix", "matrix-json",
             "dump", "meters", "clip", "live-meters", "crossovers", "crossovers-json", "links-json", "peq-json",
@@ -1082,14 +1211,32 @@ class UsbTransportTests(unittest.TestCase):
             "presets", "presets-json", "active-preset-slot", "preset-name", "preset-name-json",
             "mini-links", "mini-links-json",
         })
-        result = self.cgi("/v1/capabilities")
-        self.assertFalse(result["preset_write"])
-        self.assertFalse(result["fir_import_channels"])
-        self.assertTrue(all(not channels for channels in result["write_channels"].values()))
+        for firmware, supported in (("4x4MINI V010", True), ("4x4MINIPRO V010", True),
+                                    ("4x4MINIPRO V010 ", False), ("FIR408 V0113P", True)):
+            with self.subTest(firmware=firmware):
+                result = self.cgi("/v1/capabilities", exchanges=handshake(mini_handshake(firmware)))
+                self.assertEqual(result["preset_write"], supported)
+                self.assertEqual(result["transport"], "usb")
+                if supported:
+                    self.assertEqual(result["preset_slots"][0], "F00")
+                    self.assertEqual(result["preset_slots"][-1], "U19" if firmware.startswith("FIR") else "U30")
+                else:
+                    self.assertEqual(result["preset_slots"], [])
+                validate_response("get", "capabilities", 200, result)
+                self.assertFalse(result["fir_import_channels"])
+                self.assertTrue(all(not channels for channels in result["write_channels"].values()))
 
     def test_usb_cgi_refuses_writes_and_unavailable_reads_without_usb_traffic(self):
         self.cgi("/v1/gain", 403, body="channel=Out8&value=-0.5")
-        self.cgi("", 403, body="op=preset-recall&value=U01")
+        body = "op=preset-recall&value=U01"
+        env = self.cgi_environment("", body) | {"HTTP_ORIGIN": "http://bad.example"}
+        status, output, error = self.run_usb(("--cgi",), suffix=self.cgi_args(), env_extra=env, body=body)
+        self.assertEqual(status, 0, error)
+        self.assert_cgi_response(output, 403)
+        status, output, error = self.run_usb(("--cgi",), suffix=("", str(self.lock)),
+                                             env_extra=self.cgi_environment("", body), body=body)
+        self.assertEqual(status, 0, error)
+        self.assert_cgi_response(output, 403)
         self.cgi("/v1/fir-upload", 403, body="unsafe body")
         self.cgi("/v1/cached-status", 404, has_meter_socket=True)
         self.cgi("/v1/fir", 404)
@@ -1098,13 +1245,25 @@ class UsbTransportTests(unittest.TestCase):
         self.cgi("", 404, query="op=fir")
         self.cgi("/v1/live-meters", 404)
 
-    def test_usb_cgi_reports_get_as_its_only_allowed_method(self):
+    def test_usb_cgi_without_an_origin_reports_get_as_its_only_allowed_method(self):
         env = self.cgi_environment("/v1/meters")
         env["REQUEST_METHOD"] = "PUT"
-        status, out, err = self.run_usb(("--cgi",), suffix=self.cgi_args(), env_extra=env)
+        status, out, err = self.run_usb(("--cgi",), suffix=("", str(self.lock)), env_extra=env)
         self.assertEqual(status, 0, err)
         self.assert_cgi_response(out, 405)
         self.assertIn("Allow: GET", out.partition("\n\n")[0].splitlines())
+
+    def test_read_only_usb_cgi_reports_attached_preset_slots_but_disables_writes(self):
+        options = ("--cgi",)
+        suffix = ("", str(self.lock))
+        startup = handshake(mini_handshake("4x4MINI V010"))
+        status, out, err = self.run_usb(options, startup, suffix=suffix,
+                                       env_extra=self.cgi_environment("/v1/capabilities"))
+        self.assertEqual(status, 0, err)
+        caps = self.assert_cgi_response(out, 200)
+        self.assertEqual(caps["firmware"], "4x4MINI V010")
+        self.assertEqual(caps["preset_slots"][-1], "U30")
+        self.assertFalse(caps["preset_write"])
 
     def test_usb_cgi_refuses_a_fifo_as_the_lock_file_without_waiting(self):
         os.mkfifo(self.lock)

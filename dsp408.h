@@ -69,6 +69,7 @@ enum mode {
     IDENTIFY, METERS, CHANNELS, MATRIX, LIMITERS, GATES, INPUT_COMPRESSORS, OUTPUT_COMPRESSORS, PEQ,
     CROSSOVERS, LINKS, MINI_LINKS, LINK_EDIT_CAPABILITIES, LINK_EDIT_PREVIEW, LINK_EDIT_APPLY, PRESETS, NAMES, DUMP,
     FIR, FIR_MODE, STATUS, CHANNEL_STATUS, PRESET_NAME, ACTIVE_PRESET_SLOT, RECALL_PRESET, STORE_PRESET, CLIP,
+    USB_CAPABILITIES, USB_READ_CAPABILITIES,
     FIR_WINDOW, FIR_WINDOWS, FIR_FILE_NAME, FIR_BACKUP, FIR_IMPORT, METERS_JSON,
     TEST_TONE, SET_TEST_TONE_SOURCE, SET_TEST_TONE_SINE,
     SET_GAIN, SET_MUTE, SET_DELAY, SET_PHASE, SET_ROUTE, SET_MATRIX_GAIN, SET_LIMITER, SET_PEQ, SET_CROSSOVER,
@@ -116,7 +117,9 @@ struct dsp_capture {
 struct session {
     int fd;
 #ifdef DSP408_ENABLE_USB
-    bool usb, usb_mini_recall, mini_link_session;
+    bool usb, mini_link_session, usb_preset_name_echo;
+    enum mode usb_preset_mode;
+    unsigned usb_preset_slots;
     const char *usb_device;
 #endif
     int64_t deadline;
@@ -155,6 +158,7 @@ struct crossover {
 struct preset_store {
     char name[PRESET_NAME_SIZE + 1];
     const char *previous_name;
+    int expected_occupancy;
 };
 
 struct fir_import {
@@ -280,7 +284,8 @@ bool parse_preset_store(struct preset_store *store, const char *name, const char
 bool preset_name_valid(const char *name);
 int recall_preset(struct session *session, unsigned slot, const char *previous_name);
 #ifdef DSP408_ENABLE_USB
-int recall_mini_preset(struct session *session, unsigned slot, const char *previous_name);
+int recall_usb_preset(struct session *session, const char *firmware, unsigned slot, const char *previous_name);
+int store_usb_preset(struct session *session, const char *firmware, unsigned slot, const struct preset_store *store);
 #endif
 int store_preset(struct session *session, unsigned slot, const struct preset_store *store);
 

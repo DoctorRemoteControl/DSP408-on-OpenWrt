@@ -7,7 +7,7 @@ from struct import pack
 import subprocess
 import unittest
 
-from api_contract import query_schema, request_schema
+from api_contract import query_schema, request_schema, validate
 
 
 class UIContractTest(unittest.TestCase):
@@ -61,7 +61,14 @@ class UIContractTest(unittest.TestCase):
             properties = request_schema(name)["properties"]
             for key, field in fields.items():
                 with self.subTest(operation=name, field=key):
-                    self.assert_field_matches(field, properties[key])
+                    if name == "preset-store" and key == "value":
+                        # The LAN editor displays 19 slots. The API schema also covers USB.
+                        choices = field["choices"]
+                        self.assertCountEqual(choices, (f"U{slot:02}" for slot in range(1, 20)))
+                        for choice in choices:
+                            validate(properties[key], choice, "LAN preset store slot")
+                    else:
+                        self.assert_field_matches(field, properties[key])
 
     def test_input_eq_bands_match_channel_specific_limits(self):
         schema = request_schema("peq")

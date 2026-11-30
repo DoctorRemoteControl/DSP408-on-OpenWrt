@@ -22,12 +22,12 @@
 enum { FORM_LIMIT = 512, RESPONSE_LIMIT = 16 * 1024 };
 enum {
     FIELD_OP, FIELD_CHANNEL, FIELD_VALUE, FIELD_ARG1, FIELD_SETTINGS_VERSION = FIELD_ARG1 + 7,
-    FIELD_READBACK, FIELD_COUNT
+    FIELD_READBACK, FIELD_OCCUPIED, FIELD_COUNT
 };
 enum {
     HAS_OP = 1u << FIELD_OP, HAS_CHANNEL = 1u << FIELD_CHANNEL, HAS_VALUE = 1u << FIELD_VALUE,
     HAS_ARG1 = 1u << FIELD_ARG1, HAS_SETTINGS_VERSION = 1u << FIELD_SETTINGS_VERSION,
-    HAS_READBACK = 1u << FIELD_READBACK
+    HAS_READBACK = 1u << FIELD_READBACK, HAS_OCCUPIED = 1u << FIELD_OCCUPIED
 };
 enum {
     CHANNEL_WRITE_FIELDS = HAS_OP | HAS_CHANNEL | HAS_VALUE,
@@ -38,7 +38,7 @@ enum {
 
 static const char *const form_keys[FIELD_COUNT] = {
     "op", "channel", "value", "arg1", "arg2", "arg3", "arg4", "arg5", "arg6", "arg7",
-    "settings_version", "readback"
+    "settings_version", "readback", "occupied"
 };
 
 static const struct read_operation {
@@ -302,6 +302,11 @@ static bool link_edit_operation(const char *operation)
                          strcmp(operation, "link-edit-apply") == 0);
 }
 
+static bool preset_write_operation(const char *operation)
+{
+    return strcmp(operation, "preset-recall") == 0 || strcmp(operation, "preset-store") == 0;
+}
+
 static int respond_api_index(bool write_enabled, bool has_meter_socket, bool usb)
 {
     response_headers("200 OK");
@@ -322,12 +327,12 @@ static int respond_api_index(bool write_enabled, bool has_meter_socket, bool usb
     if (has_meter_socket && !usb)
         fputs(",\"cached-status\":{\"query\":[],\"response\":\"json\"},"
               "\"refresh-status\":{\"query\":[],\"response\":\"json\"}", stdout);
-    if (write_enabled)
+    if (write_enabled && !usb)
         fputs(",\"link-edit-capabilities\":{\"query\":[],\"response\":\"json\"},"
               "\"wlan-status\":{\"query\":[],\"response\":\"json\"},"
               "\"wlan-scan\":{\"query\":[],\"response\":\"json\"}", stdout);
     fputs("},\"write\":{", stdout);
-    if (write_enabled) {
+    if (write_enabled && !usb) {
         for (enum mode mode = SET_GAIN; mode <= SET_FIR_MODE; mode++) {
             if (!write_operand_counts[mode])
                 continue;
@@ -345,11 +350,16 @@ static int respond_api_index(bool write_enabled, bool has_meter_socket, bool usb
               "\"test-tone-sine\":{\"form\":[\"value\"]},"
               "\"link-edit-preview\":{\"form\":[\"channel\",\"value\"]},"
               "\"link-edit-apply\":{\"form\":[\"value\",\"arg1\"]}", stdout);
-        fputs(",\"preset-recall\":{\"form\":", stdout);
+    }
+    if (write_enabled) {
+        printf("%s\"preset-recall\":{\"form\":", usb ? "" : ",");
         print_api_parameters(PRESET_RECALL_FIELDS);
-        fputs(",\"optional_form\":[\"arg1\",\"settings_version\"]},\"preset-store\":{\"form\":", stdout);
+        printf(",\"optional_form\":[\"arg1\"%s]},\"preset-store\":{\"form\":", usb ? "" : ",\"settings_version\"");
         print_api_parameters(PRESET_STORE_FIELDS);
-        fputs(",\"optional_form\":[\"settings_version\"]},\"fir-upload\":{\"query\":", stdout);
+        printf(",\"optional_form\":[\"%s\"]}", usb ? "occupied" : "settings_version");
+    }
+    if (write_enabled && !usb) {
+        fputs(",\"fir-upload\":{\"query\":", stdout);
         print_api_parameters(CHANNEL_WRITE_FIELDS);
         fputs(",\"optional_query\":[\"settings_version\"],\"content_type\":\"text/plain\"},"
               "\"wlan-connect\":{\"form\":", stdout);
@@ -683,7 +693,7 @@ static int respond_cached_presets(const struct dsp_cache *cache, bool text)
 
 static int run_service_request(const char *binary, const char *address, const char *port,
                                const char *lock_path, const char *meter_socket, const char *usb_device,
-                               bool write, bool upload, const char *upload_file,
+                               bool write, bool upload, bool usb_preset_writes, const char *upload_file,
                                unsigned fields, const char *const values[]);
 
 static int run_link_edit_request(const char *binary, const char *address, const char *port,
@@ -799,8 +809,9 @@ int run_web_cgi(const char *binary, const char *address, const char *port,
 
     char form[FORM_LIMIT + 1];
     bool write = method && strcmp(method, "POST") == 0;
-    if (usb && write)
-        return response_error("403 Forbidden", "The USB API is read-only.");
+    bool usb_preset_writes = usb && *origin != '\0';
+    if (usb && write && (!usb_preset_writes || (path_operation && !preset_write_operation(path_operation))))
+        return response_error("403 Forbidden", "USB writes are limited to supported preset operations.");
     const char *wlan = wlan_action(path_operation);
     if (usb && wlan)
         return response_error("404 Not Found", "Unknown API operation.");
@@ -812,9 +823,9 @@ int run_web_cgi(const char *binary, const char *address, const char *port,
         if (*origin == '\0' || !request_origin || strcmp(request_origin, origin) != 0)
             return response_error("403 Forbidden", "Request origin not allowed.");
     } else if (!method || strcmp(method, "GET") != 0) {
-        return method_not_allowed(usb);
+        return method_not_allowed(usb && !usb_preset_writes);
     } else if (versioned && *query == '\0') {
-        return respond_api_index(!usb && *origin != '\0', meter_socket != NULL, usb);
+        return respond_api_index(*origin != '\0', meter_socket != NULL, usb);
     }
     if (path_operation && !write && !wlan && !link_edit_operation(path_operation) && !find_read(path_operation) &&
         !(meter_socket && local_dsp_operation(path_operation, usb)))
@@ -833,6 +844,8 @@ int run_web_cgi(const char *binary, const char *address, const char *port,
     unsigned fields = parse_form(form, path_operation, values);
     if (!fields)
         return response_error("400 Bad Request", "Invalid request.");
+    if (usb && write && (upload || !preset_write_operation(values[FIELD_OP])))
+        return response_error("403 Forbidden", "USB writes are limited to supported preset operations.");
     if (wlan)
         return respond_wlan(binary, wlan, write, fields, values);
     if (link_edit_operation(values[FIELD_OP])) {
@@ -842,12 +855,12 @@ int run_web_cgi(const char *binary, const char *address, const char *port,
     }
 
     return run_service_request(binary, address, port, lock_path, meter_socket, usb_device,
-                               write, upload, NULL, fields, values);
+                               write, upload, usb_preset_writes, NULL, fields, values);
 }
 
 static int run_service_request(const char *binary, const char *address, const char *port,
                                const char *lock_path, const char *meter_socket, const char *usb_device,
-                               bool write, bool upload, const char *upload_file,
+                               bool write, bool upload, bool usb_preset_writes, const char *upload_file,
                                unsigned fields, const char *const values[])
 {
     bool usb = usb_device != NULL;
@@ -883,17 +896,23 @@ static int run_service_request(const char *binary, const char *address, const ch
             return response_error("400 Bad Request", "Invalid filter name or coefficient file.");
     } else if (recall || store) {
         bool guarded_recall = recall && (fields & HAS_ARG1);
+        bool guarded_store = usb && store && (fields & HAS_OCCUPIED);
         unsigned required = store ? PRESET_STORE_FIELDS : PRESET_RECALL_FIELDS;
         if (guarded_recall)
             required |= HAS_ARG1;
-        if ((fields & ~HAS_SETTINGS_VERSION) != required)
+        if (guarded_store)
+            required |= HAS_OCCUPIED;
+        if ((usb ? fields : fields & ~HAS_SETTINGS_VERSION) != required)
             return response_error("400 Bad Request", "Invalid preset request.");
-        args[1] = store ? "--store-preset" : guarded_recall ? "--recall-preset-if-name" : "--recall-preset";
+        args[1] = guarded_store ? "--store-preset-if-state" : store ? "--store-preset" :
+                  guarded_recall ? "--recall-preset-if-name" : "--recall-preset";
         args[next_arg++] = values[FIELD_VALUE];
         if (store || guarded_recall)
             args[next_arg++] = values[FIELD_ARG1];
         if (store)
             args[next_arg++] = values[FIELD_ARG1 + 1];
+        if (guarded_store)
+            args[next_arg++] = values[FIELD_OCCUPIED];
     } else if (tone_source || tone_sine) {
         if (fields != (HAS_OP | HAS_VALUE))
             return response_error("400 Bad Request", "Invalid test-tone request.");
@@ -950,12 +969,8 @@ static int run_service_request(const char *binary, const char *address, const ch
         if (fields != (HAS_OP | read->operands))
             return response_error("400 Bad Request", "Invalid request.");
         local = (read->response & LOCAL_JSON) != 0;
-        if (usb && local) {
-            response_headers("200 OK");
-            printf("\r\n{\"firmware\":\"%s\",\"preset_write\":false,\"fir_import_channels\":[],"
-                   "\"write_channels\":{\"--set-gain\":[],\"--set-mute\":[]}}\n", supported_firmware);
-            return 0;
-        }
+        if (usb)
+            local = false;
         text = (read->response & TEXT) != 0;
         preset_directory = (read->response & CACHED_PRESETS) != 0;
         if (!usb && meter_socket && (read->response & STATUS_WITH_METERS)) {
@@ -981,7 +996,8 @@ static int run_service_request(const char *binary, const char *address, const ch
                 return response_error("503 Service Unavailable", "The DSP status is unavailable.");
             }
         }
-        args[1] = read->option;
+        args[1] = usb && !usb_preset_writes && (read->response & LOCAL_JSON) != 0 ?
+                  "--capabilities-read-only" : read->option;
         if (read->operands & HAS_CHANNEL)
             args[next_arg++] = values[FIELD_CHANNEL];
         if (read->operands & HAS_VALUE)
@@ -1279,5 +1295,5 @@ int run_local_control(const char *binary, const char *lock_path, const char *met
     if (!dsp_broker_running(meter_socket))
         return response_error("503 Service Unavailable", "The DSP service is unavailable.");
     return run_service_request(binary, NULL, NULL, lock_path, meter_socket, NULL,
-                               write, upload_file != NULL, upload_file, fields, values);
+                               write, upload_file != NULL, false, upload_file, fields, values);
 }

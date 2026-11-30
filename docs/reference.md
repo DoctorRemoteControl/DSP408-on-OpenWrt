@@ -365,16 +365,16 @@ changes the DSP's runtime source.
 
 On a Linux or OpenWrt host with hidraw, use the `make USB=1` binary in
 the CGI wrapper. The device path is a local `/dev/hidrawN` node. The
-origin argument can be an empty string. USB accepts GET requests and
-rejects POST with HTTP 403 even when an origin is configured.
+origin argument can be an empty string for GET-only access. A configured
+origin allows preset recall and store with a matching `Origin` header.
 
 ```text
 dsp408-info --cgi --usb-device <device> <origin> <lock-file> [meter-socket]
 dsp408-info --meterd --usb-device <device> <lock-file> <meter-socket>
 ```
 
-The API index reports `write_enabled: false` and lists the GET routes
-for the USB transport across supported firmware. Use `status`,
+The API index reports whether writes are enabled and lists the available
+USB routes. Use `status`,
 `channel-status`, `channels`, `matrix`, `matrix-json`, `dump` and `meters`
 to read settings or levels on supported firmware. `names` supports Mini
 and Mini Pro, whose matrix
@@ -386,15 +386,18 @@ and unavailable individual CLIP and limiter flags.
 `mini-links` and `mini-links-json` read the raw link masks on Mini and Mini Pro V010.
 The JSON response also resolves valid masks into channel groups.
 `clip` reports the clip state for the connected firmware.
-`capabilities` returns empty write channel lists and disables preset
-writes and FIR import. Read the connected firmware from `/v1/meters`.
+`capabilities` identifies the connected USB firmware and lists its preset slots.
+It reports `preset_write` when the firmware supports recall and store and the CGI
+has a configured origin. The write channel and FIR import lists are empty.
 
-Mini and Mini Pro V010 support `presets`, `presets-json`,
-`active-preset-slot`, `preset-name` and `preset-name-json` over USB.
-The preset directory contains 30 user slots with names and availability.
-The separate [USB shell command](usb.md#recall-a-mini-preset-from-the-shell)
-can recall a preset on either Mini. For saving and recall in a browser
-with a simulated device, use the [Mini preview](mini-usb-meters.md#try-presets-in-the-local-simulator).
+Use `presets`, `presets-json`, `active-preset-slot`, `preset-name` and
+`preset-name-json` over USB on the [supported firmware profiles](usb.md#recall-and-store-presets-from-the-shell).
+The directory includes names and availability for all user slots. Use `POST preset-recall`
+with `value=F00` or a user slot and optional `arg1` for the expected user slot name.
+Use `POST preset-store` with `value` for the user slot, `arg1` for the new name,
+`arg2` for its previous name and optional `occupied=0` or `occupied=1` to check
+the slot's availability before writing. Both operations return `{"ok":true}`
+after verification.
 FIR-specific detail, Wi-Fi uplink, `cached-status` and `refresh-status`
 routes are outside the USB API. The stock Archer console deployment
 uses the Ethernet broker and its settings snapshot.
@@ -404,8 +407,8 @@ the CGI must use the same device, lock file and service account. A direct
 CGI read pauses the daemon and acquires the shared lock while its child
 process reads the DSP. A later live meter request can reopen the device
 and retain that session for subsequent samples. The CGI is the regular
-entry point for reads while live metering is running. The Mini shell
-recall reserves the local HID device for the full transaction. Close
+entry point for preset operations while live metering is running. The shell
+recall and save reserve the local HID device for the full transaction. Close
 continuous meter views and other controllers, then let their device
 sessions finish before running it.
 

@@ -1,4 +1,4 @@
-"""Package a manual, read-only DSP408 web interface in C50 router RAM."""
+"""Package a manual DSP408 web interface in OpenWrt RAM."""
 
 import argparse
 from datetime import datetime
@@ -57,7 +57,8 @@ def valid_host(value: str) -> bool:
 
 
 def live_archive(binary: bytes, directory: str, address: str, port: int,
-                 hosts: tuple[str, ...], sample: bytes, *, console: bool = False, usb_device: str | None = None) -> bytes:
+                 hosts: tuple[str, ...], sample: bytes, *, console: bool = False,
+                 usb_device: str | None = None, usb_preset_writes: bool = False) -> bytes:
     marker = live_instance_marker(directory)
     target = IPv4Address(address)
     if target.is_unspecified or target.is_multicast or target == IPv4Address("255.255.255.255"):
@@ -66,22 +67,29 @@ def live_archive(binary: bytes, directory: str, address: str, port: int,
         raise ValueError("DSP port must be between 1 and 65535.")
     if not hosts or not all(valid_host(host) for host in hosts):
         raise ValueError("At least one valid HTTP Host must be allowlisted.")
+    if usb_device is not None and (console or not re.fullmatch(r"/dev/hidraw[0-9]+", usb_device)):
+        raise ValueError("Choose a local /dev/hidrawN device for the Live Meters page.")
+    if usb_preset_writes and usb_device is None:
+        raise ValueError("USB preset writes require a local USB DSP.")
     check_sample(sample, console=console)
 
     page = "index.html" if console else "live.html"
     label = "Live console" if console else "Live meter"
     if console:
         marker = CONSOLE_MARKER + b" " + marker
+    if usb_device is not None:
+        marker += b' data-usb-presets="true"'
     document = (PROJECT / "web" / page).read_bytes()
     document, count = re.subn(rb"<body(?=[\s>])", b"<body " + marker, document, count=1)
     if count != 1:
         raise ValueError(f"The live page {page} has no body element.")
 
     allowed = "|".join(map(shlex.quote, hosts))
-    if usb_device is not None and (console or not re.fullmatch(r"/dev/hidraw[0-9]+", usb_device)):
-        raise ValueError("Choose a local /dev/hidrawN device for the Live Meters page.")
     transport = ["--usb-device", usb_device] if usb_device is not None else [str(target), str(port)]
-    command = shlex.join([f"{directory}/dsp408-info", "--cgi", *transport, "", LIVE_LOCK])
+    command = shlex.join([f"{directory}/dsp408-info", "--cgi", *transport])
+    origin = '"http://$HTTP_HOST"' if usb_preset_writes else "''"
+    method_check = '''[ "${REQUEST_METHOD-}" = GET ] || reject '405 Method Not Allowed'
+'''
     operation_check = "" if console else '''case "${PATH_INFO-}:${QUERY_STRING-}" in
     :op=meters|/v1:op=meters|/v1/meters:) ;;
     /v1/crossovers-json:|/v1/links-json:|/v1/gates-json:|/v1/output-compressors-json:|/v1/limiters-json:|/v1/test-tone:) ;;
@@ -89,17 +97,32 @@ def live_archive(binary: bytes, directory: str, address: str, port: int,
 esac
 '''
     if usb_device:
-        mini_reads = """    /v1/channel-status:|/v1/matrix-json:|/v1/mini-links-json:|/v1/active-preset-slot:|/v1/presets-json:) ;;
+        mini_reads = """    /v1/capabilities:|/v1/channel-status:|/v1/matrix-json:|/v1/mini-links-json:|/v1/active-preset-slot:|/v1/presets-json:) ;;
     /v1/peq-json:channel=Out[1-4]) ;;
 """
         operation_check = operation_check.replace("    *)", mini_reads + "    *)")
+    if usb_preset_writes:
+        method_check = '''case "${REQUEST_METHOD-}" in
+    GET) ;;
+    POST)
+        case "${PATH_INFO-}:${QUERY_STRING-}" in
+            /v1/preset-recall:|/v1/preset-store:) ;;
+            *) reject '403 Forbidden' ;;
+        esac ;;
+    *) reject '405 Method Not Allowed' ;;
+esac
+'''
+        operation_check = 'if [ "$REQUEST_METHOD" = GET ]; then\n' + operation_check + 'fi\n'
+    allow = "GET, POST" if usb_preset_writes else "GET"
     error = "Only read requests are allowed." if console else "Only manual meter and settings readings are allowed."
+    if usb_preset_writes:
+        error = "Only manual meter readings and supported settings requests are allowed."
     wrapper = rf'''#!/bin/sh
 reject() {{
     printf '{label} request rejected: %s\n' "$1" >&2
     printf 'Status: %s\r\nContent-Type: application/json; charset=utf-8\r\nCache-Control: no-store\r\n' "$1"
     if [ "$1" = '405 Method Not Allowed' ]; then
-        printf 'Allow: GET\r\n'
+        printf 'Allow: {allow}\r\n'
     fi
     printf '\r\n{{"ok":false,"error":"{error}"}}\n'
     exit 0
@@ -108,10 +131,9 @@ case "${{HTTP_HOST-}}" in
     {allowed}) ;;
     *) reject '403 Forbidden' ;;
 esac
-[ "${{REQUEST_METHOD-}}" = GET ] || reject '405 Method Not Allowed'
-# uhttpd forwards this header to CGI and cross-origin browser requests need a preflight.
-[ "${{HTTP_X_HTTP_METHOD_OVERRIDE-}}" = GET ] || reject '403 Forbidden'
-{operation_check}exec {command}
+{method_check}# uhttpd forwards this header to CGI and cross-origin browser requests need a preflight.
+[ "${{HTTP_X_HTTP_METHOD_OVERRIDE-}}" = "$REQUEST_METHOD" ] || reject '403 Forbidden'
+{operation_check}exec {command} {origin} {shlex.quote(LIVE_LOCK)}
 '''
     sample_name = STATUS_SAMPLE if console else METER_SAMPLE
     assets = ((name, sample if name == sample_name else (PROJECT / "web" / name).read_bytes())
@@ -198,7 +220,7 @@ def ready_live(listen: str, port: int, hosts: tuple[str, ...], directory: str,
 
 
 def install(router, binary, sample, *, listen="192.168.0.2", http_port=8080,
-            address="192.168.0.166", dsp_port=9761, console=False, usb_device=None):
+            address="192.168.0.166", dsp_port=9761, console=False, usb_device=None, usb_preset_writes=False):
     names = (listen, "archer-c50.lan", "dsp408.lan")
     hosts = names if http_port == 80 else tuple(f"{name}:{http_port}" for name in names)
     with TemporaryDirectory(prefix="dsp408-live-ssh-") as temporary:
@@ -211,7 +233,8 @@ def install(router, binary, sample, *, listen="192.168.0.2", http_port=8080,
                                stdout=subprocess.PIPE, text=True, timeout=8).stdout.strip()
             live_instance_marker(candidate)
             directory = candidate
-            payload = live_archive(binary, directory, address, dsp_port, hosts, sample, console=console, usb_device=usb_device)
+            payload = live_archive(binary, directory, address, dsp_port, hosts, sample, console=console,
+                                   usb_device=usb_device, usb_preset_writes=usb_preset_writes)
             assets = CONSOLE_ASSETS if console else LIVE_ASSETS
             start_preview(control, router, directory, listen, http_port, payload, assets=assets)
             ready_live(listen, http_port, hosts, directory, console=console)
@@ -228,15 +251,18 @@ def main():
     parser.add_argument("--router", default="archer-c50", help="OpenSSH host or alias")
     parser.add_argument("--binary", type=Path, help="router binary (defaults to the matching LAN or USB build)")
     parser.add_argument("--usb-device", help="read from a local HID device on a USB-capable OpenWrt host")
+    parser.add_argument("--usb-preset-writes", action="store_true", help="allow preset recall and save from the USB page's origin")
     parser.add_argument("--console", action="store_true", help="serve the full read-only DSP console")
     parser.add_argument("--sample", type=Path, required=True,
                         help="saved --meters-json, or --status for --console, with recorded_at")
     args = parser.parse_args()
+    if args.usb_preset_writes and not args.usb_device:
+        parser.error("--usb-preset-writes requires --usb-device")
     label = "Live console" if args.console else "Live meter page"
     try:
         binary = args.binary or PROJECT / "build/openwrt" / ("usb" if args.usb_device else "") / "dsp408-info"
         directory = install(args.router, binary.read_bytes(), args.sample.read_bytes(),
-                            console=args.console, usb_device=args.usb_device)
+                            console=args.console, usb_device=args.usb_device, usb_preset_writes=args.usb_preset_writes)
         print(f"{label} installed in {directory}. Open http://dsp408.lan/.")
         return 0
     except (OSError, ValueError, HTTPException, subprocess.SubprocessError) as exc:

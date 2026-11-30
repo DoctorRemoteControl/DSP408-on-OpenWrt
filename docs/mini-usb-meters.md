@@ -212,8 +212,8 @@ In directory names, internal NUL bytes display as spaces.
 
 `--preset-name-json active` or `GET /v1/preset-name-json?value=active` reads
 the current configuration name. Use an individual selector such as `U30`
-to read only that directory entry. The USB HTTP API exposes preset reads.
-The direct CLI also supports [preset recall](usb.md#recall-a-mini-preset-from-the-shell).
+to read only that directory entry. The USB HTTP API and direct CLI support
+[preset reads, recall and save](usb.md#recall-and-store-presets-from-the-shell).
 
 ### Try presets in the local simulator
 

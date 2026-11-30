@@ -143,7 +143,7 @@
         "operationId": "getCapabilities",
         "tags": ["System"],
         "summary": "Read the supported firmware and writable channels",
-        "description": "This operation works without a DSP connection. write_channels lists the target channels verified for this firmware.",
+        "description": "write_channels lists verified target channels. Over USB, the CGI identifies the attached DSP and returns its preset slots. Preset writes require a configured origin.",
         "parameters": [{"$ref": "#/components/parameters/GetHeader"}],
         "responses": {
           "200": {
@@ -152,7 +152,9 @@
           },
           "400": {"$ref": "#/components/responses/BadRequest"},
           "401": {"$ref": "#/components/responses/Unauthorized"},
-          "403": {"$ref": "#/components/responses/Forbidden"}
+          "403": {"$ref": "#/components/responses/Forbidden"},
+          "502": {"$ref": "#/components/responses/DeviceError"},
+          "503": {"$ref": "#/components/responses/Busy"}
         }
       }
     },
@@ -1300,7 +1302,7 @@
         "operationId": "getPresets",
         "tags": ["Presets"],
         "summary": "Read the active preset name and all user preset slots",
-        "description": "Mini and Mini Pro V010 expose 30 user slots over USB.",
+        "description": "The USB directory exposes 19 slots on FIR408 V0113P and V0115P, 20 on DSP204, DSP206 and DSP408 V0104 and V0104P, and 30 on Mini and Mini Pro V010.",
         "parameters": [{"$ref": "#/components/parameters/GetHeader"}],
         "responses": {
           "200": {
@@ -1326,7 +1328,7 @@
             "name": "value",
             "in": "query",
             "required": true,
-            "description": "Active preset name or a user slot up to U19 on FIR408 V0113P, U20 on DSP408 V0104 or U30 on Mini and Mini Pro V010 over USB.",
+            "description": "Active preset name or a user slot up to U19 on FIR408 V0113P and V0115P, U20 on DSP204, DSP206 and DSP408 V0104 and V0104P, or U30 on Mini and Mini Pro V010 over USB.",
             "schema": {"$ref": "#/components/schemas/PresetNameSelector"},
             "example": "U01"
           }
@@ -2046,7 +2048,7 @@
         "operationId": "recallPreset",
         "tags": ["Presets"],
         "summary": "Recall a factory or user preset",
-        "description": "For a user slot, send arg1 with the name shown when confirming the recall. Send an empty arg1 for an unnamed slot.",
+        "description": "For a user slot, send arg1 with the name shown when confirming the recall. Send an empty arg1 for an unnamed slot. On USB, DSP204, DSP206 and DSP408 V0104 and V0104P accept U20. Mini and Mini Pro V010 accept U20–U30. settings_version applies to the LAN broker.",
         "servers": [{"url": "https://192.0.2.1:8443", "description": "OpenWrt LAN (sign in as dsp)"}],
         "security": [{"BasicAuth": []}],
         "parameters": [{"$ref": "#/components/parameters/PostHeader"}, {"$ref": "#/components/parameters/Origin"}],
@@ -2068,28 +2070,7 @@
                   "value": {
                     "title": "Preset slot",
                     "type": "string",
-                    "enum": [
-                      "F00",
-                      "U01",
-                      "U02",
-                      "U03",
-                      "U04",
-                      "U05",
-                      "U06",
-                      "U07",
-                      "U08",
-                      "U09",
-                      "U10",
-                      "U11",
-                      "U12",
-                      "U13",
-                      "U14",
-                      "U15",
-                      "U16",
-                      "U17",
-                      "U18",
-                      "U19"
-                    ]
+                    "pattern": "^(F00|U(0[1-9]|[12][0-9]|30))$"
                   }
                 },
                 "allOf": [{
@@ -2121,7 +2102,7 @@
         "operationId": "storePreset",
         "tags": ["Presets"],
         "summary": "Store the active configuration in a user preset slot",
-        "description": "If the stored slot name was empty, send the required arg2 field with an empty value. Confirmation checks occupancy, the slot and active names, and the active slot number. Recall and compare the configuration dumps to verify the saved parameter image.",
+        "description": "If the stored slot name was empty, send the required arg2 field with an empty value. On USB, DSP204, DSP206 and DSP408 V0104 and V0104P accept U20. Mini and Mini Pro V010 accept U20–U30. Use occupied to check USB slot occupancy. settings_version applies to the LAN broker. Confirmation checks occupancy, the slot and active names, and the active slot number. Recall and compare the configuration dumps to verify the saved parameter image.",
         "servers": [{"url": "https://192.0.2.1:8443", "description": "OpenWrt LAN (sign in as dsp)"}],
         "security": [{"BasicAuth": []}],
         "parameters": [{"$ref": "#/components/parameters/PostHeader"}, {"$ref": "#/components/parameters/Origin"}],
@@ -2137,27 +2118,7 @@
                   "value": {
                     "title": "User preset slot",
                     "type": "string",
-                    "enum": [
-                      "U01",
-                      "U02",
-                      "U03",
-                      "U04",
-                      "U05",
-                      "U06",
-                      "U07",
-                      "U08",
-                      "U09",
-                      "U10",
-                      "U11",
-                      "U12",
-                      "U13",
-                      "U14",
-                      "U15",
-                      "U16",
-                      "U17",
-                      "U18",
-                      "U19"
-                    ]
+                    "pattern": "^U(0[1-9]|[12][0-9]|30)$"
                   },
                   "arg1": {
                     "title": "New preset name",
@@ -2171,6 +2132,12 @@
                     "type": "string",
                     "maxLength": 14,
                     "pattern": "^[ -~]*$"
+                  },
+                  "occupied": {
+                    "description": "Previously read occupancy of the USB target slot. Send 0 for an empty slot or 1 for an occupied slot.",
+                    "type": "string",
+                    "enum": ["0", "1"],
+                    "x-dsp408-usb-only": true
                   }
                 },
                 "additionalProperties": false
@@ -2304,7 +2271,7 @@
         "operationId": "getActivePresetSlot",
         "tags": ["Presets"],
         "summary": "Read the active preset slot",
-        "description": "Mini and Mini Pro V010 report F00 or U01 through U30 over USB.",
+        "description": "The slot is F00 or a user slot in the DSP's preset directory.",
         "parameters": [{"$ref": "#/components/parameters/GetHeader"}],
         "responses": {
           "200": {
@@ -2324,7 +2291,7 @@
         "operationId": "getPresetDirectory",
         "tags": ["Presets"],
         "summary": "Read the active preset name and user preset directory as structured data",
-        "description": "Mini and Mini Pro V010 expose 30 user slots over USB, each with an independent availability flag.",
+        "description": "USB reads include an independent availability flag for each slot. Supported firmware profiles expose 19, 20 or 30 user slots.",
         "parameters": [{"$ref": "#/components/parameters/GetHeader"}],
         "responses": {
           "200": {
@@ -2350,7 +2317,7 @@
             "name": "value",
             "in": "query",
             "required": true,
-            "description": "Active preset name or a user slot up to U19 on FIR408 V0113P, U20 on DSP408 V0104 or U30 on Mini and Mini Pro V010 over USB.",
+            "description": "Active preset name or a user slot up to U19 on FIR408 V0113P and V0115P, U20 on DSP204, DSP206 and DSP408 V0104 and V0104P, or U30 on Mini and Mini Pro V010 over USB.",
             "schema": {"$ref": "#/components/schemas/PresetNameSelector"},
             "example": "U01"
           }
@@ -2688,8 +2655,10 @@
         "type": "object",
         "required": ["firmware", "preset_write", "fir_import_channels", "write_channels"],
         "properties": {
-          "firmware": {"type": "string", "const": "FIR408 V0113P"},
-          "preset_write": {"type": "boolean"},
+          "firmware": {"type": "string"},
+          "transport": {"type": "string", "const": "usb"},
+          "preset_write": {"type": "boolean", "description": "Whether this firmware and connection allow preset recall and store."},
+          "preset_slots": {"type": "array", "items": {"type": "string", "pattern": "^(F00|U(0[1-9]|[12][0-9]|30))$"}},
           "fir_import_channels": {"type": "array", "items": {"$ref": "#/components/schemas/ChannelId"}},
           "write_channels": {
             "type": "object",
@@ -3797,17 +3766,32 @@
         "required": ["firmware", "channel", "mode"],
         "additionalProperties": false
       },
+      "ClassicPresetFirmware": {
+        "type": "string",
+        "enum": ["DSP204 V0104", "DSP204 V0104P", "DSP206 V0104", "DSP206 V0104P", "DSP408 V0104", "DSP408 V0104P"]
+      },
+      "FirPresetFirmware": {
+        "type": "string",
+        "enum": ["FIR408 V0113P", "FIR408 V0115P"]
+      },
+      "PresetFirmware": {
+        "oneOf": [
+          {"$ref": "#/components/schemas/ClassicPresetFirmware"},
+          {"$ref": "#/components/schemas/FirPresetFirmware"},
+          {"type": "string", "enum": ["4x4MINI V010", "4x4MINIPRO V010"]}
+        ]
+      },
       "ActivePresetSlot": {
         "type": "object",
         "properties": {
-          "firmware": {"type": "string", "enum": ["DSP408 V0104", "FIR408 V0113P", "4x4MINI V010", "4x4MINIPRO V010"]},
+          "firmware": {"$ref": "#/components/schemas/PresetFirmware"},
           "slot": {"type": "string", "pattern": "^(F00|U0[1-9]|U[12][0-9]|U30)$"}
         },
         "required": ["firmware", "slot"],
-        "if": {"properties": {"firmware": {"const": "FIR408 V0113P"}}},
+        "if": {"properties": {"firmware": {"$ref": "#/components/schemas/FirPresetFirmware"}}},
         "then": {"properties": {"slot": {"pattern": "^(F00|U0[1-9]|U1[0-9])$"}}},
         "else": {
-          "if": {"properties": {"firmware": {"const": "DSP408 V0104"}}},
+          "if": {"properties": {"firmware": {"$ref": "#/components/schemas/ClassicPresetFirmware"}}},
           "then": {"properties": {"slot": {"pattern": "^(F00|U0[1-9]|U1[0-9]|U20)$"}}}
         },
         "additionalProperties": false
@@ -3815,7 +3799,7 @@
       "PresetDirectory": {
         "type": "object",
         "properties": {
-          "firmware": {"type": "string", "enum": ["DSP408 V0104", "FIR408 V0113P", "4x4MINI V010", "4x4MINIPRO V010"]},
+          "firmware": {"$ref": "#/components/schemas/PresetFirmware"},
           "active_slot": {"type": "string", "pattern": "^(F00|U0[1-9]|U1[0-9])$", "description": "Active FIR408 slot confirmed by the session broker."},
           "active_name": {"type": "string", "maxLength": 14, "pattern": "^[ -~]*$"},
           "slots": {
@@ -3823,11 +3807,11 @@
             "items": {"$ref": "#/components/schemas/PresetSlot"},
             "minItems": 19,
             "maxItems": 30,
-            "description": "User preset slots in order. Mini and Mini Pro V010 have 30 slots. DSP408 V0104 has 20. FIR408 V0113P has 19."
+            "description": "User preset slots in order. FIR408 V0113P and V0115P have 19 slots. DSP204, DSP206 and DSP408 V0104 and V0104P have 20. Mini and Mini Pro V010 have 30."
           }
         },
         "required": ["firmware", "active_name", "slots"],
-        "if": {"properties": {"firmware": {"const": "FIR408 V0113P"}}},
+        "if": {"properties": {"firmware": {"$ref": "#/components/schemas/FirPresetFirmware"}}},
         "then": {
           "properties": {
             "slots": {
@@ -3837,7 +3821,7 @@
           }
         },
         "else": {
-          "if": {"properties": {"firmware": {"const": "DSP408 V0104"}}},
+          "if": {"properties": {"firmware": {"$ref": "#/components/schemas/ClassicPresetFirmware"}}},
           "then": {
             "properties": {"slots": {"minItems": 20, "maxItems": 20, "items": {
               "required": ["available"], "properties": {"slot": {"pattern": "^(U0[1-9]|U1[0-9]|U20)$"}}
@@ -3852,7 +3836,7 @@
         "properties": {
           "slot": {"type": "string", "pattern": "^(U0[1-9]|U[12][0-9]|U30)$"},
           "name": {"type": "string", "maxLength": 14, "pattern": "^[ -~]*$"},
-          "available": {"type": "boolean", "description": "DSP408 V0104 and the two Mini USB profiles display a slot as available when its flag is FF."}
+          "available": {"type": "boolean", "description": "A slot with a readback flag of FF is available."}
         },
         "required": ["slot", "name"],
         "additionalProperties": false
@@ -3864,15 +3848,15 @@
       "PresetSlotName": {
         "type": "object",
         "properties": {
-          "firmware": {"type": "string", "enum": ["DSP408 V0104", "FIR408 V0113P", "4x4MINI V010", "4x4MINIPRO V010"]},
+          "firmware": {"$ref": "#/components/schemas/PresetFirmware"},
           "slot": {"$ref": "#/components/schemas/PresetNameSelector"},
           "name": {"type": "string", "maxLength": 14, "pattern": "^[ -~]*$"}
         },
         "required": ["firmware", "slot", "name"],
-        "if": {"properties": {"firmware": {"const": "FIR408 V0113P"}}},
+        "if": {"properties": {"firmware": {"$ref": "#/components/schemas/FirPresetFirmware"}}},
         "then": {"properties": {"slot": {"pattern": "^(active|U0[1-9]|U1[0-9])$"}}},
         "else": {
-          "if": {"properties": {"firmware": {"const": "DSP408 V0104"}}},
+          "if": {"properties": {"firmware": {"$ref": "#/components/schemas/ClassicPresetFirmware"}}},
           "then": {"properties": {"slot": {"pattern": "^(active|U0[1-9]|U1[0-9]|U20)$"}}}
         },
         "additionalProperties": false

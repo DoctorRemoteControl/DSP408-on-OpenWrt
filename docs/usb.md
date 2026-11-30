@@ -92,29 +92,50 @@ Use `--meters` or `--meters-json` to read all eight channel levels and
 `--clip` for the shared input CLIP state.
 See the [Mini USB reference](mini-usb-meters.md) for the readback fields.
 
-## Recall a Mini preset from the shell
+<a name="recall-a-mini-preset-from-the-shell"></a>
+
+## Recall and store presets from the shell
 
 ```sh
 ./build/usb/dsp408-info --recall-preset F00 --usb-device /dev/hidraw6
 ./build/usb/dsp408-info --recall-preset-if-name U30 'Setup name' --usb-device /dev/hidraw6
+./build/usb/dsp408-info --store-preset-if-state U30 'New setup' 'Setup name' 1 --usb-device /dev/hidraw6
 ```
 
-These commands support `4x4MINI V010` and `4x4MINIPRO V010` over USB.
-Use `--recall-preset` with `F00` or an occupied slot from `U01` to `U30`.
+The preset read and write commands use the attached DSP's firmware identity:
+
+| USB firmware | User slots | Configuration blocks read after recall |
+| --- | --- | --- |
+| FIR408 V0113P and V0115P | U01–U19 | 32 |
+| DSP204 V0104 and V0104P | U01–U20 | 15 |
+| DSP206 V0104 and V0104P | U01–U20 | 19 |
+| DSP408 V0104 and V0104P | U01–U20 | 29 |
+| `4x4MINI V010` and `4x4MINIPRO V010` | U01–U30 | 10 |
+
+Use `--presets-json` to read the directory with availability, and
+`--active-preset-slot` and `--preset-name-json` to inspect the current slot or name.
+Use `--recall-preset` with `F00` or an occupied user slot.
 Use `--recall-preset-if-name` to require the expected user preset name.
 Exit status 3 means the slot was empty or its name changed before recall.
-A successful recall includes a DSP ACK, readback of all ten configuration
-blocks, matching active name bytes and slot, and session confirmation.
-An error during readback leaves the final device state unverified.
-Read the current state before repeating the command. A recall loads saved
-settings and resets the test-tone source to analog.
+A successful recall includes a DSP ACK, readback of every configuration
+block, verification of the active name and slot, and session confirmation.
+On Mini and Mini Pro, recall resets the test-tone source to analog.
 
-The binary reserves the USB device during a recall. Close editors and
+Use `--store-preset <slot> <new-name> <previous-name>` to save the working
+configuration in a user slot. The new name accepts up to 14 printable ASCII
+characters and must contain at least one non-space character. Pass the name
+currently shown in the directory as the previous name, including for empty
+slots. `--store-preset-if-state` also checks the expected occupancy, with
+`0` for empty and `1` for occupied. A successful save verifies the directory
+entry, occupancy, active name and slot. An error after naming can leave the
+device changed, so read the current state before repeating the command.
+
+The binary reserves the USB device during a recall or save. Close editors and
 continuous meter views, then wait for their sessions to finish before
 running the command. The device lock is advisory and coordinates instances
-of this program. The USB HTTP API provides read access.
+of this program.
 
-## Serve the USB read API
+## Serve the USB API
 
 Use the USB binary as a CGI with the local HID path and a lock file. The
 following runs a CGI request directly from a shell. Use a private runtime
@@ -126,7 +147,15 @@ REQUEST_METHOD=GET PATH_INFO=/v1/status QUERY_STRING= \
   ./build/usb/dsp408-info --cgi --usb-device /dev/hidraw6 '' "$runtime/dsp.lock"
 ```
 
-The `/v1` index lists the USB reads. For persistent live meters, run the
+An empty origin enables only reads. To enable USB preset changes, pass the
+console's origin as the CGI argument. POST requests must have a matching
+`Origin` header. The `/v1` index lists the allowed operations and
+`/v1/capabilities` reports `preset_write` for the identified firmware.
+On a USB-capable OpenWrt host, the Live Meters installer accepts `--usb-device`
+for preset reads. Add `--usb-preset-writes` to enable recall and save from the
+page's origin. The Archer C50 v6 uses the LAN connection.
+
+For persistent live meters, run the
 optional meter process and pass its socket as the last CGI argument.
 Both commands use the same HID device and lock file.
 
