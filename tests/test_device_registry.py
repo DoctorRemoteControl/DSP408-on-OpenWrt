@@ -37,10 +37,11 @@ printf '%s\\n' "$PATH_INFO" "$@"
     def wrapper(self, devices=DEVICES):
         return cgi_wrapper(str(self.base), "192.0.2.8", 9761, "192.0.2.1", 8080, 8443, devices=devices)
 
-    def request(self, path, *, https=False, method="GET", query="", origin=None, wrapper=None, body=""):
+    def request(self, path, *, https=False, method="GET", query="", origin=None, wrapper=None, body="",
+                host=None, user="dsp"):
         port = 8443 if https else 8080
-        env = dict(os.environ, REQUEST_METHOD=method, HTTP_HOST=f"192.0.2.1:{port}", PATH_INFO=path,
-                   QUERY_STRING=query, HTTPS="on" if https else "off", REMOTE_USER="dsp" if https else "",
+        env = dict(os.environ, REQUEST_METHOD=method, HTTP_HOST=host or f"192.0.2.1:{port}", PATH_INFO=path,
+                   QUERY_STRING=query, HTTPS="on" if https else "off", REMOTE_USER=user if https else "",
                    HTTP_X_HTTP_METHOD_OVERRIDE=method, HTTP_ORIGIN=origin or "",
                    CONTENT_TYPE="application/x-www-form-urlencoded", CONTENT_LENGTH=str(len(body)))
         response = subprocess.check_output(["sh", "-c", wrapper or self.wrapper()], env=env, input=body.encode(), timeout=10)
@@ -77,6 +78,16 @@ printf '%s\\n' "$PATH_INFO" "$@"
         self.assertEqual(self.request("/v1/devices/amp", query="op=status")[0], 400)
         self.assertEqual(self.request("/v1/devices/amp/gain", method="POST")[0], 405)
 
+    def test_standalone_hostname_only_accepts_authenticated_https_when_enabled(self):
+        path = "/v1/devices"
+        self.assertEqual(self.request(path, https=True, host="dsp.lan")[0], 403)
+        (self.base / "standalone-web").touch()
+        for host in ("dsp.lan", "dsp.lan:443", "192.0.2.1"):
+            self.assertEqual(self.request(path, https=True, host=host)[0], 200, host)
+        self.assertEqual(self.request(path, https=True, host="dsp.lan", user="")[0], 403)
+        self.assertEqual(self.request(path, https=True, host="outside.invalid")[0], 403)
+        self.assertEqual(self.request(path, host="dsp.lan")[0], 403)
+
     def test_duplicate_endpoints_and_ids_are_rejected_before_generating_the_service(self):
         for extra in ({**DEVICES[0], "id": "duplicate"}, {**DEVICES[1], "id": "amp"},
                       {**DEVICES[0], "id": "another", "address": "192.0.2.8", "port": 9761},
@@ -100,6 +111,12 @@ start_service
                       f"{self.base}/device-amp.lock {self.base}/device-amp.sock --meters-only\n", commands)
         self.assertIn(f"meterd-mini\ncommand {self.binary} --meterd --usb-device /dev/dsp408/stage "
                       f"{self.base}/device-mini.lock {self.base}/device-mini.sock\n", commands)
+        self.assertNotIn("standalone\n", commands)
+        (self.base / "standalone-web").touch()
+        commands = subprocess.check_output(["sh", "-c", script + start], text=True)
+        listener = commands.split("standalone\n", 1)[1]
+        self.assertIn("-p 192.0.2.1:80 -s 192.0.2.1:443", listener)
+        self.assertIn(f"-q -I devices.html -c {self.base}/httpd.auth", listener)
 
     def test_packaged_multi_device_page_uses_the_host_adapter(self):
         files = console_files(b"binary", 8443)

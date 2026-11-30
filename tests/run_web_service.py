@@ -180,6 +180,8 @@ def meter_paths(base: str, device_id: str = "default") -> tuple[str, str]:
 def cgi_wrapper(base: str, address: str, dsp_port: int, listen: str, http_port: int,
                 https_port: int, *, devices=()) -> str:
     names = (listen, "archer-c50.lan", "dsp408.lan")
+    standalone_host = "|".join(map(shlex.quote, ("dsp.lan", "dsp.lan:443", listen, f"{listen}:443")))
+    standalone_marker = shlex.quote(f"{base}/standalone-web")
 
     def hosts(port: int, default: int) -> str:
         explicit = tuple(f"{name}:{port}" for name in names)
@@ -213,6 +215,7 @@ case "${{HTTPS-}}" in
         [ "${{REMOTE_USER-}}" = dsp ] || reject '403 Forbidden'
         case "${{HTTP_HOST-}}" in
             {hosts(https_port, 443)}) ;;
+            {standalone_host}) [ -f {standalone_marker} ] || reject '403 Forbidden' ;;
             *) reject '403 Forbidden' ;;
         esac
         case "$method" in
@@ -318,5 +321,9 @@ start_service() {{
     start_listener http 15 -c /dev/null -p {listen}:{http_port}
     start_listener https 30 -c "$base/httpd.auth" -r DSP408 \\
         -C "$base/server.crt" -K "$base/server.key" -s {listen}:{https_port}
+    if [ -f "$base/standalone-web" ]; then
+        start_listener standalone 30 -q -I devices.html -c "$base/httpd.auth" -r DSP408 \\
+            -C "$base/server.crt" -K "$base/server.key" -p {listen}:80 -s {listen}:443
+    fi
 }}
 '''

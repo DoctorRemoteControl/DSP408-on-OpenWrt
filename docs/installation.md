@@ -92,7 +92,7 @@ when updating the service.
 basicConstraints=critical,CA:FALSE
 keyUsage=critical,digitalSignature,keyEncipherment
 extendedKeyUsage=serverAuth
-subjectAltName=IP:192.168.0.2,DNS:dsp408.lan,DNS:archer-c50.lan
+subjectAltName=IP:192.168.0.2,DNS:dsp.lan,DNS:dsp408.lan,DNS:archer-c50.lan
 CERT
   openssl x509 -req -in server.csr -CA ca.pem -CAkey ca-key.pem \
     -CAcreateserial -sha256 -days 365 -extfile server.ext -out server.pem
@@ -212,6 +212,22 @@ Clients using the C50 for DNS can then open
 [https://dsp408.lan:8443/](https://dsp408.lan:8443/). The generated server
 certificate covers both the name and the IP address. Use the IP address
 if a client uses a different DNS server.
+
+### Use the C50 as a standalone DSP access point
+
+Keep the DSP on a LAN port and bridge the DSP408 Wi-Fi network to the
+C50's LAN. Enable DHCP and DNS on that LAN so phones can use the console
+without an upstream network. Register `dsp.lan` in dnsmasq with the C50's
+LAN address. The HTTPS certificate must cover `dsp.lan` and the LAN IP.
+Install the public CA certificate on each client that needs HTTPS access.
+
+On an installation using ports 8080 and 8443, create the
+`/etc/dsp408/standalone-web` file to also serve the device console at
+`https://dsp.lan/`. The standalone listener uses ports 80 and 443 on the
+LAN address and redirects HTTP to HTTPS. Free those ports before enabling
+the listener. When LuCI occupies them, stop and disable its stock
+`uhttpd` service. Keep the `uhttpd` executable, which the DSP408 service
+uses to serve its own console. Use SSH for router maintenance.
 
 ## Monitor and control several DSPs
 
