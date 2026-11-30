@@ -1216,7 +1216,8 @@ async function openAssistant() {
     read: (operation, query) => request(operationUrl(operation, query)),
     canRead: consoleDevice.canRead,
     canWrite: () => writableStatus() && (Boolean(host) || deviceFirmware !== "DSP408 V0104"),
-    identity: () => JSON.stringify([location.origin, host?.state.identity, host?.state.target, host?.state.transport]),
+    identity: () => host?.transitioning ? null :
+      JSON.stringify([location.origin, host?.state.deviceId, host?.state.identity, host?.state.target, host?.state.transport]),
     queue: queueTask,
     async postSetting(...args) {
       try { return await postSetting(...args); }

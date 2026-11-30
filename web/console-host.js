@@ -1,3 +1,4 @@
+import { mountDeviceOverview } from "./device-overview.js";
 import { t } from "./i18n.js";
 import { button, element, option, status } from "./settings-fields.js";
 
@@ -34,11 +35,16 @@ export async function openConsoleHost() {
   try {
     const { createHost } = await import("./console-adapter.js");
     const adapter = await createHost();
+    const multi = typeof adapter.listDevices === "function" && typeof adapter.selectDevice === "function" &&
+      typeof adapter.readDeviceMeters === "function";
+    const overview = multi ? mountDeviceOverview(panel, adapter,
+      kind => transports[kind] ? t(transports[kind].label) : "") : undefined;
     const state = await adapter.describe();
     if (!Array.isArray(state.transports) || typeof state.connected !== "boolean" ||
         (state.connected && (!Array.isArray(state.inputs) || !Array.isArray(state.outputs) || !Array.isArray(state.reads)))) {
       throw new Error(t("The device returned incomplete connection information."));
     }
+    const host = { adapter, state, transitioning: false };
     const switchDevice = state.connected && state.transports.includes("registered");
     const leaving = () => panel.dispatchEvent(new Event("disconnecting", { cancelable: true }));
     const form = element("form", "host-fields");
@@ -62,11 +68,25 @@ export async function openConsoleHost() {
     const refresh = button(t("Refresh devices"), "button", "refresh");
     const connect = button(switchDevice ? t("Select device") : t("Connect"), "submit", "connect");
     connect.id = "host-connect";
-    form.append(transportField, addressField, portField, targetField, refresh, connect);
+    form.append(transportField, addressField, portField, targetField);
+    const alias = element("input");
+    alias.maxLength = 64;
+    if (multi && !state.transports.includes("registered")) form.append(field(t("Device name (optional)"), alias));
+    form.append(refresh, connect);
     const actions = element("div", "settings-actions");
     const disconnect = button(t("Disconnect"), "button", "disconnect");
     disconnect.id = "host-disconnect";
     actions.append(disconnect);
+    if (multi && state.connected && !switchDevice) {
+      const add = button(t("Add another DSP"), "button", "connect");
+      add.addEventListener("click", async () => {
+        form.hidden = false;
+        add.hidden = true;
+        await listTargets();
+        transport.focus();
+      });
+      actions.append(add);
+    }
     if (typeof adapter.manage === "function") {
       const manage = button(t("Manage devices"), "button", "device");
       manage.addEventListener("click", () => run(async () => { if (leaving()) await adapter.manage(); }));
@@ -92,6 +112,25 @@ export async function openConsoleHost() {
       try { await work(); }
       catch (error) { message.textContent = error.message; }
       finally { busy = false; panel.inert = false; }
+    }
+    const selectedId = state.deviceId ?? state.target?.id;
+    overview?.bindSelection(selectedId, id => run(async () => {
+      if (id !== selectedId) await changeSelection(() => adapter.selectDevice(id));
+    }));
+    async function changeSelection(change) {
+      if (!leaving()) return;
+      host.transitioning = true;
+      overview?.stop();
+      if (overview) main.inert = true;
+      try {
+        await change();
+        location.reload();
+      } catch (error) {
+        host.transitioning = false;
+        main.inert = false;
+        overview?.resume();
+        throw error;
+      }
     }
     let revision = 0;
     async function listTargets() {
@@ -122,16 +161,13 @@ export async function openConsoleHost() {
       const kind = transport.value;
       const selected = kind === "tcp" ? { transport: kind, address: address.value.trim(), port: Number(port.value) }
         : { transport: kind, id: target.value };
-      void run(async () => { if (!leaving()) return; await adapter.connect(selected); location.reload(); });
+      if (alias.value.trim()) selected.label = alias.value.trim();
+      void run(() => changeSelection(() => adapter.connect(selected)));
     });
-    disconnect.addEventListener("click", () => run(async () => {
-      if (!leaving()) return;
-      await adapter.disconnect();
-      location.reload();
-    }));
+    disconnect.addEventListener("click", () => run(() => changeSelection(() => adapter.disconnect())));
     if (!form.hidden) await listTargets();
     main.hidden = !state.connected;
-    return { adapter, state };
+    return host;
   } catch (error) {
     message.textContent = error.message;
     const retry = button(t("Retry"), "button", "refresh");
@@ -142,6 +178,7 @@ export async function openConsoleHost() {
 }
 
 export function hostRequest(host, url, options, signal) {
+  if (host.transitioning) throw new Error(t("DSP selection is changing."));
   const request = new URL(url, document.baseURI);
   const operation = request.pathname.split("/").pop();
   const method = options?.method?.toUpperCase() ?? "GET";
@@ -152,5 +189,6 @@ export function hostRequest(host, url, options, signal) {
   const body = operation === "fir-upload" && payload instanceof ArrayBuffer
     ? new Blob([payload], { type: "text/plain" })
     : payload instanceof Blob ? payload : Object.fromEntries(new URLSearchParams(payload));
-  return host.adapter.request(operation, { method, query: Object.fromEntries(request.searchParams), body, signal });
+  return host.adapter.request(operation, { method, query: Object.fromEntries(request.searchParams), body, signal,
+    deviceId: host.state.deviceId, identity: host.state.identity });
 }

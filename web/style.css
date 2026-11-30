@@ -2580,6 +2580,17 @@ html:lang(de) #view-overview[data-meters-stale] .level::before { content: "Zulet
 }
 .host-connection[open] > .settings-actions:not(:empty) { margin-top: .45rem; }
 
+.device-overview { margin-block: .75rem; }
+.device-overview h2 { font-size: 1rem; margin: 0 0 .4rem; }
+.device-overview-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(16rem, 100%), 1fr)); gap: .5rem; }
+.device-overview-item { border: 1px solid var(--line); padding: .55rem; background: var(--surface); }
+.device-overview-item [aria-current="true"] { border-color: var(--accent, currentColor); }
+.device-overview-connection { margin: .3rem 0; color: var(--muted); font-size: .82rem; }
+.device-overview-meter { display: grid; grid-template-columns: 4.5rem 1fr auto; align-items: center; gap: .45rem; font-size: .82rem; }
+.device-overview-meter meter { width: 100%; }
+.device-overview-meter[data-clip="true"] { color: #ff7565; }
+
+
 @media (orientation: landscape) and (max-height: 30rem) {
   .bank-filter { top: 0; }
 }
