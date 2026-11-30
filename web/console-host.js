@@ -148,6 +148,9 @@ export function hostRequest(host, url, options, signal) {
   if (method === "GET" && !["status", "meters", "capabilities"].includes(operation) &&
       !host.state.reads.includes(operation)) throw new Error(t("Unavailable for this device connection"));
   if (method !== "GET" && host.state.readOnly) throw new Error(t("Read-only"));
-  const body = options?.body instanceof Blob ? options.body : Object.fromEntries(new URLSearchParams(options?.body));
+  const payload = options?.body;
+  const body = operation === "fir-upload" && payload instanceof ArrayBuffer
+    ? new Blob([payload], { type: "text/plain" })
+    : payload instanceof Blob ? payload : Object.fromEntries(new URLSearchParams(payload));
   return host.adapter.request(operation, { method, query: Object.fromEntries(request.searchParams), body, signal });
 }

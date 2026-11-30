@@ -5,6 +5,13 @@ import { mountSettings } from "./settings.js";
 import { configureGainSlider, gainAtPosition, gainPosition, gainRange } from "./settings-fields.js";
 import { showWorkspaceDialog } from "./workspace-fullscreen.js";
 
+async function openOfflineFirPainter() {
+  const { openFirPainter } = await import("./fir-painter.js");
+  openFirPainter({});
+}
+document.querySelector("#open-offline-fir")?.addEventListener("click", openOfflineFirPainter);
+if (location.hash === "#fir-painter") void openOfflineFirPainter();
+
 const endpoint = "./cgi-bin/dsp/v1";
 
 function operationUrl(operation, params) {

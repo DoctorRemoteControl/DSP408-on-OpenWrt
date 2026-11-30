@@ -1,16 +1,15 @@
 import { t } from "./i18n.js";
+import { FIR_MAX_BYTES, parseFirText } from "./fir-design.js";
 import { button, channelLabel, controlCard, element, errorCard, feedback, firTapCount, gainRange, makeField,
   numberField, readOnlyValues, reloadButton, selectField, status } from "./settings-fields.js";
 import { mountChannelLinks } from "./settings-diagnostics.js";
 import { hasScalar, routerFir } from "./settings-capabilities.js";
 
-export const firImportSize = 32768;
+export const firImportSize = FIR_MAX_BYTES;
 const firNamePattern = /^[\x20-\x7E]{1,8}$/;
 export const firImportName = {
   label: t("Name on DSP (1–8 ASCII characters)"), type: "text", maxLength: 8, pattern: firNamePattern.source,
 };
-const firDecimalPattern = /^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$/;
-const firFloat32Overflow = 2 ** 128 - 2 ** 103;
 const muteField = selectField(t("Mute"), [["off", t("Unmuted")], ["on", t("Muted")]]);
 const muteValue = (muted) => typeof muted === "boolean" ? (muted ? "on" : "off") : undefined;
 
@@ -28,6 +27,7 @@ export function createChannelView(device, settings, forms, channelSelect, channe
   const { beginView, sameView, onStatusUpdate, updateChannelLabels, readDeviceStatus,
     readStructured, firImportSupported } = settings;
   const { enableForms, manualRead, registerForm, valueFields } = forms;
+  const importForms = new WeakMap();
 
   async function showLiveChannelStatus(basic, fir, channel, token) {
     await device.ready;
@@ -197,7 +197,7 @@ export function createChannelView(device, settings, forms, channelSelect, channe
     const validName = (name) => firNamePattern.test(name) && Boolean(name.trim());
     const canWrite = () => sameView(token) && firImportSupported(channel);
     const render = () => {
-      if (cachedSettings && selection && selection.settingsVersion !== device.cachedSettingsVersion) {
+      if (selection?.settingsVersion !== undefined && selection.settingsVersion !== device.cachedSettingsVersion) {
         discardSelection();
         feedback(result, "error", t("DSP settings changed · Review the current settings and select the FIR file again"));
       }
@@ -212,9 +212,9 @@ export function createChannelView(device, settings, forms, channelSelect, channe
     feedback(result, "", instructions);
     render();
 
-    fileField.addEventListener("change", async () => {
+    async function reviewFile() {
       const file = fileField.files[0];
-      const settingsVersion = cachedSettings ? device.cachedSettingsVersion : undefined;
+      const settingsVersion = cachedSettings || device.host ? device.cachedSettingsVersion : undefined;
       selection = undefined;
       const stem = file?.name.replace(/\.[^.]+$/, "") ?? "";
       if (!nameField.value.trim() || nameField.value === suggestedName) {
@@ -235,15 +235,7 @@ export function createChannelView(device, settings, forms, channelSelect, channe
         if (file.size > firImportSize) throw new Error(t("File exceeds 32 KiB"));
         bytes = await file.arrayBuffer();
         const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
-        const values = text.split(/[ \t\r\n\v\f,;]+/).filter(Boolean);
-        if (values.length !== firTapCount) {
-          throw new Error(t("Expected {0} FIR coefficients. Found {1}.", firTapCount, values.length));
-        }
-        // Values at the rounding boundary are checked by the CGI's decimal-to-float conversion.
-        if (values.some((value) => value.length > 63 || !firDecimalPattern.test(value) ||
-          Math.abs(Number(value)) > firFloat32Overflow)) {
-          throw new Error(t("Use finite 32-bit floating-point numbers with at most 63 characters each"));
-        }
+        parseFirText(text);
       } catch (error) {
         errorMessage = error instanceof TypeError ? t("The file must contain UTF-8 text") : error.message;
       }
@@ -256,6 +248,20 @@ export function createChannelView(device, settings, forms, channelSelect, channe
         feedback(result, "", t("“{0}” · {1} FIR coefficients", file.name, firTapCount));
       }
       render();
+      return selection?.file === file;
+    }
+    fileField.addEventListener("change", reviewFile);
+    importForms.set(grid, async (file) => {
+      if (!canWrite() || !form.isConnected || uploading) throw new Error(t("Channel settings are not ready"));
+      const transfer = new DataTransfer();
+      transfer.items.add(file);
+      fileField.files = transfer.files;
+      const ready = await reviewFile();
+      if (ready) requestAnimationFrame(() => {
+        apply.scrollIntoView({ block: "nearest" });
+        (apply.disabled ? nameField : apply).focus({ preventScroll: true });
+      });
+      return ready;
     });
     nameField.addEventListener("input", render);
 
@@ -286,7 +292,7 @@ export function createChannelView(device, settings, forms, channelSelect, channe
               headers: { "Content-Type": "text/plain" },
               body: bytes,
             }, undefined, 32000);
-            if (data?.ok !== true) throw new Error(t("Router did not confirm the readback"));
+            if (data?.ok !== true) throw new Error(t("The response did not confirm the change"));
             discardSelection();
             initialName = name;
             feedback(result, "success", t("{0} · {1} FIR coefficients read back and verified", channel, firTapCount));
@@ -340,6 +346,26 @@ export function createChannelView(device, settings, forms, channelSelect, channe
       channelControls.append(workspace);
       return;
     }
+
+    const painter = button(t("FIR Painter"), "button", "eq");
+    painter.className = "channel-painter-launch";
+    painter.setAttribute("aria-haspopup", "dialog");
+    const updatePainter = () => {
+      const firProfile = device.firmware === "FIR408 V0113P";
+      painter.hidden = !(firImportSupported(channel, false) ||
+        firProfile && (outputIds.includes(channel) || channel === "InA" || channel === "InB"));
+    };
+    const painterActions = element("div", "settings-actions");
+    painterActions.append(painter);
+    workspace.prepend(painterActions);
+    updatePainter();
+    onStatusUpdate(updatePainter);
+    painter.addEventListener("click", async () => {
+      const { openFirPainter } = await import("./fir-painter.js");
+      if (!sameView(token) || painter.hidden) return;
+      const prepareUpload = firImportSupported(channel) ? importForms.get(fir) : undefined;
+      openFirPainter({ channel, prepareUpload });
+    });
 
     if (liveConsole) {
       channelControls.append(workspace);
