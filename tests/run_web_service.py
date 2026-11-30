@@ -31,10 +31,7 @@ class ConfiguredDevice:
     broker: bool = False
 
     def paths(self, base: str) -> tuple[str, str]:
-        if self.id == "default":
-            return meter_paths(base)
-        runtime = Path(meter_paths(base)[1]).parent
-        return str(runtime / f"device-{self.id}.lock"), str(runtime / f"device-{self.id}.sock")
+        return meter_paths(base, self.id)
 
 
 def unicast_address(address):
@@ -171,7 +168,10 @@ def service_archive(binary: bytes | Path, sample: bytes | Path | None, cert_der:
     return payload.getvalue()
 
 
-def meter_paths(base: str) -> tuple[str, str]:
+def meter_paths(base: str, device_id: str = "default") -> tuple[str, str]:
+    if device_id != "default":
+        runtime = Path(meter_paths(base)[1]).parent
+        return str(runtime / f"device-{device_id}.lock"), str(runtime / f"device-{device_id}.sock")
     if base == SERVICE_BASE:
         return LIVE_LOCK, f"{METER_RUNTIME}/meter.sock"
     return f"{base}/dsp.lock", f"{base}/meter.sock"

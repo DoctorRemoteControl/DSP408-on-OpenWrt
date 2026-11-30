@@ -30,15 +30,24 @@ stop_lock_wait() {
     fi
 }
 
+update_target() {
+    case "$1" in
+        init.dsp408) printf '%s\n' "$init" ;;
+        *) printf '%s\n' "$base/$1" ;;
+    esac
+}
+
 restore() {
-    "$init" stop >&2 || return
+    stopped=1
+    "$init" stop >&2 || stopped=0
     while IFS= read -r file; do
+        target="$(update_target "$file")"
         if [ -f "$stage/old/$file" ]; then
-            if [ ! "$stage/old/$file" -ef "$base/$file" ]; then
-                mv -f "$stage/old/$file" "$base/$file" || return
+            if [ ! "$stage/old/$file" -ef "$target" ]; then
+                mv -f "$stage/old/$file" "$target" || return
             fi
         else
-            rm -f -- "$base/$file" || return
+            rm -f -- "$target" || return
         fi
     done < "$stage/new/UPDATE_FILES"
     for name in $wlan_assets; do
@@ -55,6 +64,8 @@ restore() {
     if [ -L "$stage/old/dspctl.link" ]; then
         mv -T "$stage/old/dspctl.link" "$cli_link" || return
     fi
+    # A replacement that failed to start may also reject stop.
+    if [ "$stopped" -eq 0 ]; then "$init" stop >&2 || :; fi
     "$init" start >&2
 }
 
@@ -79,7 +90,7 @@ finish() {
 trap finish EXIT
 trap 'exit 1' HUP INT TERM PIPE
 
-mkdir "$stage/new" "$stage/old" "$stage/old/www" "$stage/retired"
+mkdir -p "$stage/new" "$stage/old/www/cgi-bin" "$stage/retired"
 exec 5>"$stage/rollback.log"
 tar -xf "$archive" -C "$stage/new"
 (
@@ -89,23 +100,37 @@ tar -xf "$archive" -C "$stage/new"
 
 while IFS= read -r file; do
     case "$file" in
+        www/cgi-bin/dsp)
+            [ -d "$base/www/cgi-bin" ] && [ ! -L "$base/www/cgi-bin" ]
+            chmod 755 "$stage/new/$file"
+            sh -n "$stage/new/$file"
+            ;;
         www/*/*|www/initial-status.json|*[!a-zA-Z0-9/._-]*) exit 1 ;;
+        init.dsp408)
+            chmod 755 "$stage/new/$file"
+            sh -n "$stage/new/$file"
+            ;;
+        usb-required) chmod 600 "$stage/new/$file" ;;
         dsp408-info|dsp408-wlan.sh|dspctl) chmod 700 "$stage/new/$file" ;;
         www/[a-zA-Z0-9]*) chmod 644 "$stage/new/$file" ;;
         *) exit 1 ;;
     esac
-    [ ! -L "$base/$file" ]
-    if [ -e "$base/$file" ]; then
-        [ -f "$base/$file" ]
+    target="$(update_target "$file")"
+    [ ! -L "$target" ]
+    if [ -e "$target" ]; then
+        [ -f "$target" ]
         # Installation replaces each file by rename, so a hard link keeps its
         # original contents and metadata without a second copy in flash.
-        ln "$base/$file" "$stage/old/$file" 2>/dev/null ||
-            cp -p "$base/$file" "$stage/old/$file"
+        ln "$target" "$stage/old/$file" 2>/dev/null ||
+            cp -p "$target" "$stage/old/$file"
     fi
 done < "$stage/new/UPDATE_FILES"
 
 ("$stage/new/dsp408-info" --capabilities >/dev/null)
-if [ -f "$base/usb-required" ] && ! "$stage/new/dsp408-info" --help | grep -q -- '--cgi --usb-device'; then
+usb_requirements="$base/usb-required"
+if [ -f "$stage/new/usb-required" ]; then usb_requirements="$stage/new/usb-required"; fi
+if [ -f "$usb_requirements" ] && grep -qx 1 "$usb_requirements" &&
+        ! "$stage/new/dsp408-info" --help | grep -q -- '--cgi --usb-device'; then
     printf '%s\n' 'The configured USB devices require a USB-enabled DSP408 binary.' >&2
     exit 1
 fi
@@ -182,7 +207,7 @@ for name in $wlan_assets; do
     fi
 done
 while IFS= read -r file; do
-    mv -f "$stage/new/$file" "$base/$file"
+    mv -f "$stage/new/$file" "$(update_target "$file")"
 done < "$stage/new/UPDATE_FILES"
 if [ "$retire_cli" -eq 1 ]; then
     if [ -n "$cli_link" ] && [ -L "$cli_link" ] && [ "$(readlink -- "$cli_link")" = "$cli_target" ]; then

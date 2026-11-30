@@ -107,7 +107,7 @@ def running_ram_console():
     return directory, sample
 
 
-def verify_service(sample, context, authorization, *, expected_spec=None, devices=(),
+def verify_service(sample, context, authorization, *, expected_spec=None, devices=None,
                    listen=LISTEN, http_port=HTTP_PORT, https_port=HTTPS_PORT):
     get = partial(fetch, listen=listen, http_port=http_port, https_port=https_port)
     marker = f'data-live-edit-port="{https_port}"'.encode()
@@ -137,7 +137,7 @@ def verify_service(sample, context, authorization, *, expected_spec=None, device
         raise ValueError("The authenticated API did not report write access.")
     if get(f"{API_PATH}/capabilities", context=context, authorization=authorization)[0] != 200:
         raise ValueError("The authenticated API did not return capabilities.")
-    if devices:
+    if devices is not None:
         status, body = get(f"{API_PATH}/devices")
         expected = ["default", *(item["id"] for item in devices)]
         if status != 200 or [item["id"] for item in json.loads(body)["devices"]] != expected:

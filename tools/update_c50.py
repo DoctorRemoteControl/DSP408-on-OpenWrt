@@ -23,12 +23,14 @@ PROJECT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT / "tests"))
 from install_web_service import (HTTP_PORT, HTTPS_PORT, INIT, LISTEN, SNAPSHOT, fetch,
                                  service_access, verify_control_state, verify_service)
-from run_web_service import CONTROL_COMMAND, SERVICE_BASE, STAGE_BASE, console_files, meter_paths
+from run_web_service import (CONTROL_COMMAND, SERVICE_BASE, STAGE_BASE, cgi_wrapper, console_files,
+                             meter_paths, procd_script, unicast_address)
 
 
 UPLOAD_PATH = re.compile(r"/tmp/dsp408-update\.[A-Za-z0-9]{8}")
 PUBLIC_FILE = re.compile(r"www/[a-zA-Z0-9][a-zA-Z0-9._-]*")
 ROOT_FILES = {"dsp408-info", "dsp408-wlan.sh", "dspctl"}
+CONFIG_FILES = {"init.dsp408", "www/cgi-bin/dsp", "usb-required"}
 
 
 class Release(NamedTuple):
@@ -55,15 +57,40 @@ def build_release(project, ref, toolchain, https_port, *, usb=False):
                        cwd=checkout, env=dict(os.environ, STAGING_DIR=str(toolchain.resolve())), check=True)
         location = "build/openwrt/usb" if usb else "build/openwrt"
         files = console_files(checkout / location / "dsp408-info", https_port, checkout)
+    return release_with_manifest(revision, files)
+
+
+def release_with_manifest(revision, files):
+    files = {name: entry for name, entry in files.items() if name != "www/release.json"}
     digests = {name: sha256(body).hexdigest() for name, (body, _) in files.items()}
     manifest = {"git_commit": revision, "sha256": digests}
     files["www/release.json"] = ((json.dumps(manifest, sort_keys=True) + "\n").encode(), 0o644)
     return Release(revision, files)
 
 
+def device_configuration(base, listen, http_port, https_port, instances, devices):
+    command = instances.get("meterd", {}).get("command", [])
+    lock, socket = meter_paths(base)
+    if (not isinstance(command, list) or command[:2] != [f"{base}/dsp408-info", "--meterd"] or
+            command[4:6] != [lock, socket] or
+            command[6:] not in ([], ["--meters-only"])):
+        raise ValueError("Could not identify the installed primary DSP configuration")
+    address, port = command[2:4]
+    port = int(port)
+    if not 1 <= port <= 65535:
+        raise ValueError("Invalid port in the installed primary DSP configuration")
+    address = unicast_address(address)
+    wrapper = cgi_wrapper(base, address, port, listen, http_port, https_port, devices=devices)
+    init = procd_script(base, listen, http_port, https_port, address, port,
+                        meters_only=bool(command[6:]), devices=devices)
+    usb = any(device["transport"] == "usb" for device in devices)
+    return {"init.dsp408": (init.encode(), 0o755), "www/cgi-bin/dsp": (wrapper.encode(), 0o755),
+            "usb-required": (b"1\n" if usb else b"0\n", 0o600)}
+
+
 def package_release(files):
     for name in files:
-        if name not in ROOT_FILES and (not PUBLIC_FILE.fullmatch(name) or name == "www" + SNAPSHOT):
+        if name not in ROOT_FILES | CONFIG_FILES and (not PUBLIC_FILE.fullmatch(name) or name == "www" + SNAPSHOT):
             raise ValueError(f"Unexpected update file: {name}")
     if "dsp408-info" not in files:
         raise ValueError("Update contains no DSP408 binary")
@@ -132,13 +159,15 @@ def run_update(command, verify):
 
 def verify_web_files(files, get):
     for name, (data, _) in files.items():
-        if name.startswith("www/"):
+        if PUBLIC_FILE.fullmatch(name):
             path = "/" + name.removeprefix("www/")
             if get(path, limit=len(data) + 1) != (200, data):
                 raise ValueError(f"Unexpected content served for {name}")
 
 
-def apply_release(args, release, package):
+def apply_release(args, release, *, devices=None):
+    if devices is not None and "www/devices.html" not in release.files:
+        raise ValueError("The selected release does not provide the device registry console")
     context, authorization = service_access(args.credentials)
     network = dict(listen=args.listen, http_port=args.http_port, https_port=args.https_port)
     get = partial(fetch, **network)
@@ -151,8 +180,21 @@ def apply_release(args, release, package):
     init = f"{base}/init.dsp408" if args.stage_dir else INIT
     lock, socket = meter_paths(base)
 
+    def service_instances():
+        name = Path(init).name
+        state = json.loads(subprocess.check_output(
+            [*setup, shlex.join(["ubus", "call", "service", "list", json.dumps({"name": name})])],
+            timeout=8))
+        return state.get(name, {}).get("instances", {})
+
     if not args.stage_dir:
         subprocess.run([*setup, shlex.join([INIT, "enabled"])], check=True, timeout=10)
+    if devices is not None:
+        config = device_configuration(base, args.listen, args.http_port, args.https_port, service_instances(), devices)
+        if config["usb-required"][0] == b"1\n" and not args.usb:
+            raise ValueError("The configured USB devices require --usb")
+        release = release_with_manifest(release.revision, release.files | config)
+    package = package_release(release.files)
     upload = subprocess.check_output(
         [*setup, "umask 077; mktemp -d /tmp/dsp408-update.XXXXXXXX"], text=True, timeout=12).strip()
     if not UPLOAD_PATH.fullmatch(upload):
@@ -166,15 +208,18 @@ def apply_release(args, release, package):
                                       "" if args.stage_dir else cli_path])]
 
         def verify():
-            verify_service(snapshot[1], context, authorization, expected_spec=release.files["www/openapi.json"][0], **network)
+            verify_service(snapshot[1], context, authorization, expected_spec=release.files["www/openapi.json"][0],
+                           devices=devices, **network)
             verify_web_files(release.files, get)
-            state = json.loads(subprocess.check_output(
-                [*setup, shlex.join(["ubus", "call", "service", "list",
-                                     json.dumps({"name": Path(init).name})])], timeout=8))
-            instances = state.get(Path(init).name, {}).get("instances", {})
-            if not all(instances.get(name, {}).get("running") for name in ("http", "https", "meterd")):
-                raise ValueError("The HTTP, HTTPS and meter service instances did not all start")
-            subprocess.run([*setup, f"test -S {shlex.quote(socket)}"], check=True, timeout=8)
+            instances = service_instances()
+            added = [device["id"] for device in devices or ()]
+            meters = [f"meterd-{device_id}" for device_id in added]
+            if not all(instances.get(name, {}).get("running") for name in ("http", "https", "meterd", *meters)):
+                raise ValueError("The HTTP, HTTPS and configured meter services did not all start")
+            sockets = [socket, *(meter_paths(base, device_id)[1] for device_id in added)]
+            readiness = " && ".join(shlex.join(["test", "-S", path]) for path in sockets)
+            subprocess.run([*setup, f"for attempt in 1 2 3 4 5; do {readiness} && exit 0; sleep 1; done; exit 1"],
+                           check=True, timeout=8)
             if "dspctl" in release.files:
                 response = subprocess.check_output(
                     [*setup, shlex.join(["env", f"DSP408_LOCK_FILE={lock}", f"DSP408_METER_SOCKET={socket}",
@@ -197,6 +242,7 @@ def main():
     parser.add_argument("--ref", default="HEAD", help="committed Git revision")
     parser.add_argument("--build-only", action="store_true", help="build a local archive without connecting to the C50")
     parser.add_argument("--usb", action="store_true", help="build the USB-enabled DSP408 binary")
+    parser.add_argument("--devices", type=Path, help="replace additional devices using a JSON file")
     parser.add_argument("--router", default="archer-c50", help="OpenSSH alias")
     parser.add_argument("--credentials", type=Path, default=Path.home() / ".local/share/dsp408/web-access")
     parser.add_argument("--listen", type=IPv4Address, default=IPv4Address(LISTEN))
@@ -210,17 +256,21 @@ def main():
     if args.stage_dir and (not STAGE_BASE.fullmatch(args.stage_dir) or
                            {args.http_port, args.https_port} & {HTTP_PORT, HTTPS_PORT}):
         parser.error("a staging service requires its own directory and ports")
+    if args.devices and args.build_only:
+        parser.error("--devices uses the primary target of an installed service")
     try:
+        devices = json.loads(args.devices.read_text(encoding="utf-8")) if args.devices else None
+        if args.devices and not isinstance(devices, list):
+            raise ValueError("Expected a JSON array of additional DSPs")
         release = build_release(PROJECT, args.ref, args.toolchain, args.https_port, usb=args.usb)
-        package = package_release(release.files)
         if args.build_only:
             suffix = "-usb" if args.usb else ""
             target = PROJECT / "build/releases" / f"{release.revision}-{args.https_port}{suffix}.tar"
             target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(package)
+            target.write_bytes(package_release(release.files))
             print(target)
         else:
-            apply_release(args, release, package)
+            apply_release(args, release, devices=devices)
             print(f"DSP408 service updated and verified ({release.revision[:12]}).")
     except (OSError, ValueError, RuntimeError, HTTPException, subprocess.SubprocessError) as exc:
         print(f"DSP408 update failed: {exc}", file=sys.stderr)

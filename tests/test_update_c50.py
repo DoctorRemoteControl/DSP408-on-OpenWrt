@@ -15,6 +15,7 @@ from run_web_preview import PROJECT
 from run_web_service import console_files
 
 sys.path.insert(0, str(PROJECT / "tools"))
+import update_c50
 from update_c50 import build_release, package_release, receive, run_update, verify_web_files
 
 
@@ -115,6 +116,54 @@ class UpdateTest(unittest.TestCase):
                     response.read.side_effect = BytesIO(served).read
                     with self.assertRaisesRegex(ValueError, "Unexpected content served for www/openapi.json"):
                         verify_web_files(files, fetch_service)
+
+    def test_device_update_preserves_the_installed_primary_and_meter_mode(self):
+        base = "/etc/dsp408"
+        lock, socket = update_c50.meter_paths(base)
+        instances = {"meterd": {"command": [f"{base}/dsp408-info", "--meterd",
+                                             "192.0.2.77", "9762", lock, socket, "--meters-only"]}}
+        devices = [{"id": "fill", "label": "Fill", "transport": "tcp", "address": "192.0.2.78"}]
+        files = update_c50.device_configuration(base, "192.0.2.1", 8080, 8443, instances, devices)
+        init = files["init.dsp408"][0]
+        self.assertIn(f"--meterd 192.0.2.77 9762 {lock} {socket} --meters-only".encode(), init)
+        self.assertIn(b"start_meter meterd-fill", init)
+        self.assertIn(b'"/v1/', files["www/cgi-bin/dsp"][0])
+        self.assertEqual(files["usb-required"][0], b"0\n")
+        with self.assertRaisesRegex(ValueError, "primary DSP"):
+            update_c50.device_configuration(base, "192.0.2.1", 8080, 8443, {}, devices)
+
+    def test_device_update_replaces_and_rolls_back_the_active_init_and_cgi(self):
+        base, init = self.service()
+        cgi = base / "www/cgi-bin/dsp"
+        cgi.parent.mkdir()
+        cgi.write_bytes(b"#!/bin/sh\n# original CGI\n")
+        old_init = init.read_bytes()
+        new_init = b'#!/bin/sh\n# updated service\n[ "$1" != stop ]\n'
+        new_cgi = b"#!/bin/sh\n# updated CGI\n"
+        binary = b"#!/bin/sh\nprintf '{}\\n'\n"
+        files = {"dsp408-info": (binary, 0o700), "init.dsp408": (new_init, 0o755),
+                 "www/cgi-bin/dsp": (new_cgi, 0o755), "usb-required": (b"0\n", 0o600)}
+        payload = self.root / "registry-update.tar"
+        payload.write_bytes(package_release(files))
+        command = ["busybox", "sh", str(PROJECT / "tools/update_c50.sh"), str(base), str(init),
+                   str(self.root / "dsp.lock"), str(payload)]
+
+        def verify():
+            self.assertEqual(init.read_bytes(), new_init)
+            self.assertEqual(cgi.read_bytes(), new_cgi)
+            self.assertTrue(cgi.stat().st_mode & 0o100)
+
+        def reject():
+            verify()
+            raise ValueError("readiness failed")
+
+        with self.assertRaisesRegex(ValueError, "readiness failed"):
+            run_update(command, reject)
+        self.assertEqual(init.read_bytes(), old_init)
+        self.assertIn(b"original CGI", cgi.read_bytes())
+        self.assertFalse((base / "usb-required").exists())
+        run_update(command, verify)
+        verify()
 
     def service(self):
         base = self.root / "service"

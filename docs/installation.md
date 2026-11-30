@@ -217,6 +217,10 @@ if a client uses a different DNS server.
 
 Pass `--devices /path/to/dsp408-devices.json` to the service installer to
 configure additional targets alongside the primary C50 Ethernet device.
+For an existing service, pass the same option to `tools/update_c50.py`.
+The array replaces the additional devices and keeps the primary DSP
+address, port and metering mode. An empty array also enables the device
+registry on older installations that have only the primary DSP.
 Keep actual addresses and local device aliases in your installation files.
 This example adds an Ethernet DSP and a USB Mini.
 
@@ -275,11 +279,17 @@ to the existing service, run the updater without `--build-only`.
 python3 tools/update_c50.py --toolchain "$dsp_toolchain"
 ```
 
+To update the package and configure additional devices together, add
+`--devices /path/to/dsp408-devices.json`. Omit this option to keep the current
+device configuration. Add `--usb` when the service uses USB targets.
+
 The updater applies the release over SSH. It waits up to 12 seconds for
 the settings lock before stopping the service, then up to 12 seconds for
 the DSP session lock. It restores the prior files if the service checks
 fail or the SSH connection drops before the router receives confirmation.
-The update retains credentials and the initial status. If rollback fails,
+The update retains credentials and the initial status. With `--devices`,
+it also checks the registry and each configured meter service before
+committing. If rollback fails,
 the router keeps `rollback.log` and the remaining backups in the
 `/etc/dsp408/.update.*` directory named in the error.
 After updating, `http://192.168.0.2:8080/release.json` identifies the
