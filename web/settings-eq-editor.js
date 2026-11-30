@@ -6,7 +6,7 @@ import { showWorkspaceDialog } from "./workspace-fullscreen.js";
 const bandValues = (band) => !band ? ["", "", "", "", ""] : [band.frequency_hz.toFixed(2), band.q.toFixed(3), band.gain_db.toFixed(1),
   band.type, band.bypass ? "on" : "off"];
 
-function configurePhonePages(editor, plot, controls, fullscreen, mode, signal) {
+function configurePhonePages(editor, plot, controls, fullscreen, mode, onPageChange, signal) {
   const landscape = window.matchMedia("(pointer: coarse) and (orientation: landscape) and (min-width: 32rem) and (max-height: 32rem)");
   const switcher = element("div", "eq-page-switch");
   switcher.setAttribute("role", "group");
@@ -42,6 +42,7 @@ function configurePhonePages(editor, plot, controls, fullscreen, mode, signal) {
     mode.hidden = page !== "curve";
     curve.setAttribute("aria-pressed", String(page === "curve"));
     band.setAttribute("aria-pressed", String(page === "band"));
+    onPageChange(paged && page === "curve");
   }
 
   const sync = () => show(page);
@@ -191,7 +192,7 @@ export function openEqEditor(device, { channel, count, specs, readBands, onStatu
   fields.append(...controls.map(({ label }) => label));
   const apply = button(t("Apply"), "submit", "apply");
   form.append(fields, apply);
-  const result = status(form);
+  const result = status(form, "control-feedback eq-write-feedback");
   const readOnly = status(form);
   readOnly.textContent = t("Read only · Editing requires current channel status and write access");
   const bypassStatus = element("p", "eq-bypass-state");
@@ -200,7 +201,10 @@ export function openEqEditor(device, { channel, count, specs, readBands, onStatu
   editor.append(plot, sidebar);
   const content = [header, loading, editor];
   (inline ?? dialog).append(...content);
-  const pages = configurePhonePages(editor, plot, sidebar, fullscreen, phoneMode, signal);
+  const pages = configurePhonePages(editor, plot, sidebar, fullscreen, phoneMode, onCurvePage => {
+    if (onCurvePage) plot.after(result);
+    else readOnly.before(result);
+  }, signal);
 
   const drafts = new Map();
   let bands = [];
@@ -210,14 +214,30 @@ export function openEqEditor(device, { channel, count, specs, readBands, onStatu
   let view = "magnitude";
   let saving = false;
   let needsRead = false;
+  let previousDragDraft;
   const active = () => !signal.aborted && (dialog.open || inline?.isConnected);
   const editable = () => Boolean(bands[selected]) && active() && isCurrent() && !saving && !needsRead && canEdit();
   const curve = createEqCurve(plot, {
     count, selectBand, editable, valuesForBand, phoneLayout: pages.landscape,
-    dragBand(frequency, gain) {
+    dragBand(index, frequency, gain) {
+      previousDragDraft ??= { draft: drafts.get(index), values: valuesForBand(index) };
+      selectBand(index);
       controls[0].field.value = frequency;
       if (gain !== undefined) controls[2].field.value = gain;
       updateDraft();
+    },
+    finishDrag(index, commit) {
+      const { draft, values } = previousDragDraft;
+      previousDragDraft = undefined;
+      const current = valuesForBand(index);
+      const moved = [0, 2].some(field => !sameNumericInput(controls[field].field, values[field], current[field]));
+      if (commit && moved && editable() && selected === index) {
+        void saveBand();
+      } else {
+        if (draft) drafts.set(index, draft);
+        else drafts.delete(index);
+        showBand();
+      }
     },
   });
 
@@ -336,9 +356,7 @@ export function openEqEditor(device, { channel, count, specs, readBands, onStatu
     }
   }
 
-  form.addEventListener("input", updateDraft, { signal });
-  form.addEventListener("submit", async (event) => {
-    event.preventDefault();
+  async function saveBand() {
     const draft = drafts.get(selected);
     if (saving || !draft?.valid) return;
     if (!editable()) {
@@ -385,6 +403,12 @@ export function openEqEditor(device, { channel, count, specs, readBands, onStatu
       saving = false;
       if (active()) showBand();
     }
+  }
+
+  form.addEventListener("input", updateDraft, { signal });
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    void saveBand();
   }, { signal });
 
   function requestClose() {

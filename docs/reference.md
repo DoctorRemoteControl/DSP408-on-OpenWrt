@@ -69,15 +69,16 @@ clips. The marker stays until a newer clip, a firmware change, or a page reload.
   the top of the controls to return, or tap **Curve** and **Band** in the header.
   Turning the phone or changing pages keeps the selection and drafts. Larger landscape screens show
   the plot and controls side by side.
-  On a landscape phone the green curve includes all enabled bands. The dashed
-  curve previews the selected filter even while it is bypassed.
-  Drag a numbered point to set frequency and, for peak or shelf filters, gain.
+  The green curve includes all enabled bands. The dashed curve previews the
+  selected filter even while it is bypassed.
+  Drag a numbered point to change frequency and, for peak or shelf filters, gain.
+  Release the point to send the change to the DSP and read back the stored values.
   Use the fields for precise settings, Q, filter type, and bypass. The browser
   previews the response from 20 Hz to 20 kHz as you edit. **Magnitude** shows
   the estimated level in dB and **Phase** shows the estimated phase shift in
   degrees. **Band values** lists every band's settings, including drafts.
-  Select a band number in the table to edit that band. **Apply** sends only the
-  selected band to the DSP and reads back the stored values.
+  Select a band number in the table to edit that band. Use **Apply** to send
+  values entered in the selected band's fields and read back the stored values.
   [Audio EQ Cookbook](https://www.w3.org/TR/audio-eq-cookbook/)
 - **Crossovers** compares the confirmed IIR high-pass and low-pass settings of
   all eight outputs on one logarithmic scale from 20 Hz to 20 kHz. Each row

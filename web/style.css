@@ -1463,6 +1463,10 @@ body:has(.workspace-dialog[open]) {
   grid-template-rows: minmax(0, 1fr);
 }
 
+.eq-editor-layout > .eq-write-feedback:empty {
+  display: none;
+}
+
 .eq-editor[data-eq-page] .eq-curve {
   grid-template-rows: minmax(0, 1fr) auto;
   gap: 0;

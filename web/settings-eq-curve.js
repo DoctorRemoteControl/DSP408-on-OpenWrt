@@ -56,7 +56,7 @@ export function eqResponse(bands, frequency, selected, mode = "magnitude", previ
   return [channelBypass ? 0 : values.reduce((sum, value) => sum + value, 0), selectedValue];
 }
 
-function sampleResponse(bands, selected, mode, previewBypass, channelBypass) {
+function sampleResponse(bands, selected, mode, channelBypass) {
   const points = Array.from({ length: 257 }, (_, index) => minFrequency * Math.exp(logSpan * index / 256));
   for (const band of bands) {
     if (!band) continue;
@@ -67,7 +67,7 @@ function sampleResponse(bands, selected, mode, previewBypass, channelBypass) {
   points[256] = maxFrequency;
   return points.filter((frequency) => frequency >= minFrequency && frequency <= maxFrequency)
     .sort((first, second) => first - second)
-    .map((frequency) => [frequency, ...eqResponse(bands, frequency, selected, mode, previewBypass, channelBypass)]);
+    .map((frequency) => [frequency, ...eqResponse(bands, frequency, selected, mode, true, channelBypass)]);
 }
 
 function drawResponse(canvas, rows, mode, fixedRange, phone) {
@@ -149,7 +149,7 @@ function drawResponse(canvas, rows, mode, fixedRange, phone) {
   return { x, y, low, high, plotWidth: right - left, plotHeight: bottom - top };
 }
 
-export function createEqCurve(parent, { count, selectBand, editable, valuesForBand, dragBand, phoneLayout }) {
+export function createEqCurve(parent, { count, selectBand, editable, valuesForBand, dragBand, finishDrag, phoneLayout }) {
   const figure = element("figure", "eq-curve");
   const caption = element("figcaption");
   const plot = element("div", "eq-plot");
@@ -171,6 +171,28 @@ export function createEqCurve(parent, { count, selectBand, editable, valuesForBa
   let scale;
   let drag;
 
+  function moveDrag(event) {
+    if (drag?.pointerId !== event.pointerId || !editable()) return;
+    const dx = event.clientX - drag.x;
+    const dy = event.clientY - drag.y;
+    if (!drag.moved && Math.hypot(dx, dy) < 3) return;
+    drag.moved = true;
+    const { band, scale: start } = drag;
+    const frequency = dx === 0 ? drag.frequency
+      : clamp(band.frequency_hz * Math.exp(logSpan * dx / start.plotWidth), minFrequency, maxFrequency).toFixed(2);
+    const gain = gainTypes.has(band.type) ? (dy === 0 ? drag.gain
+      : clamp(band.gain_db - dy * (start.high - start.low) / start.plotHeight, -12, 12).toFixed(1)) : undefined;
+    dragBand(drag.index, frequency, gain);
+  }
+
+  function endDrag(commit) {
+    const { index, pointerId, moved } = drag;
+    drag = undefined;
+    if (handles[index].hasPointerCapture(pointerId)) handles[index].releasePointerCapture(pointerId);
+    if (moved) finishDrag(index, commit);
+    render();
+  }
+
   const handles = Array.from({ length: count }, (_, index) => {
     const control = button(String(index + 1));
     control.className = "eq-point";
@@ -178,34 +200,23 @@ export function createEqCurve(parent, { count, selectBand, editable, valuesForBa
     control.setAttribute("aria-label", t("Select band {0} on graph", index + 1));
     control.addEventListener("click", () => selectBand(index));
     control.addEventListener("pointerdown", (event) => {
-      if (event.button !== 0 || drag || !scale || !editable()) return;
+      if (event.button !== 0 || drag || !scale || !bands[index] || !editable()) return;
       const [frequency, , gain] = valuesForBand(index);
       drag = { index, pointerId: event.pointerId, x: event.clientX, y: event.clientY, scale,
         band: bands[index], frequency, gain };
       control.setPointerCapture(event.pointerId);
     });
-    control.addEventListener("pointermove", (event) => {
-      if (drag?.pointerId !== event.pointerId || !editable()) return;
-      const dx = event.clientX - drag.x;
-      const dy = event.clientY - drag.y;
-      if (!drag.moved && Math.hypot(dx, dy) < 3) return;
-      drag.moved = true;
-      selectBand(drag.index);
-      const { band, scale: start } = drag;
-      const frequency = dx === 0 ? drag.frequency
-        : clamp(band.frequency_hz * Math.exp(logSpan * dx / start.plotWidth), minFrequency, maxFrequency).toFixed(2);
-      let gain;
-      if (gainTypes.has(band.type)) {
-        gain = dy === 0 ? drag.gain
-          : clamp(band.gain_db - dy * (start.high - start.low) / start.plotHeight, -12, 12).toFixed(1);
-      }
-      dragBand(frequency, gain);
-    });
-    control.addEventListener("lostpointercapture", (event) => {
+    control.addEventListener("pointermove", moveDrag);
+    control.addEventListener("pointerup", (event) => {
       if (drag?.pointerId !== event.pointerId) return;
-      drag = undefined;
-      render();
+      moveDrag(event);
+      endDrag(true);
     });
+    for (const type of ["pointercancel", "lostpointercapture"]) {
+      control.addEventListener(type, (event) => {
+        if (drag?.pointerId === event.pointerId) endDrag(false);
+      });
+    }
     plot.append(control);
     return control;
   });
@@ -226,15 +237,15 @@ export function createEqCurve(parent, { count, selectBand, editable, valuesForBa
 
   function updatePlot() {
     if (figure.hidden || !bands.length) return;
-    const phone = phoneLayout.matches;
     handles.forEach((handle, index) => { handle.hidden = mode === "phase" || !bands[index]; });
     const partial = bands.some(band => !band);
-    rows = bands.some(Boolean) ? sampleResponse(bands, selected, mode, phone || channelBypass, channelBypass) : [];
+    rows = bands.some(Boolean) ? sampleResponse(bands, selected, mode, channelBypass) : [];
     canvas.hidden = !rows.length;
     caption.textContent = mode === "phase" ? t("Estimated PEQ phase") : t("Estimated PEQ magnitude");
-    totalLabel.textContent = channelBypass ? t("Channel PEQ bypassed") : partial ? t("Known bands only") : phone && bands.every(band => band.bypass) ? t("All bands bypassed") : t("All active bands");
-    selectedLabel.textContent = !bands[selected] ? t("Band data unavailable") : (channelBypass || (phone && bands[selected].bypass)) ? t("Band {0} · Bypass preview", selected + 1)
-      : `Band ${selected + 1}${bands[selected].bypass ? t(" · Bypassed") : ""}`;
+    totalLabel.textContent = channelBypass ? t("Channel PEQ bypassed") : partial ? t("Known bands only")
+      : bands.every(band => band.bypass) ? t("All bands bypassed") : t("All active bands");
+    selectedLabel.textContent = !bands[selected] ? t("Band data unavailable") : (channelBypass || bands[selected].bypass)
+      ? t("Band {0} · Bypass preview", selected + 1) : t("Band {0}", selected + 1);
     canvas.setAttribute("aria-label", partial || channelBypass ? [caption.textContent, totalLabel.textContent, selectedLabel.textContent].join(" · ") : t("{0} from 20 Hz to 20 kHz for all active bands and {1}", caption.textContent, selectedLabel.textContent));
     render();
   }
@@ -244,11 +255,7 @@ export function createEqCurve(parent, { count, selectBand, editable, valuesForBa
   phoneLayout.addEventListener("change", updatePlot);
   return {
     show(view) {
-      if (drag) {
-        const { index, pointerId } = drag;
-        drag = undefined;
-        if (handles[index].hasPointerCapture(pointerId)) handles[index].releasePointerCapture(pointerId);
-      }
+      if (drag) endDrag(false);
       figure.hidden = view === "bands";
       if (figure.hidden) return;
       mode = view;

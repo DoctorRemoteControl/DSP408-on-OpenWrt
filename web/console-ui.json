@@ -1,5 +1,5 @@
 {
-  "revision": "ed0443e625c3fe8455ba1508814d956e641285e9",
+  "revision": "9b849962db9f8063a22eb805127c9c02d305398a",
   "sha256": {
     "app.js": "e87f1f317bacc00f745fe7cd4c663eae1323425d210ce45462dde71a78a313c9",
     "assistant-chat.js": "7eaa74b39d700ea26c3f3b65fbb71e808bd1c79fcfafd5fa10ea1c56d0547865",
@@ -35,8 +35,8 @@
     "settings-crossover.js": "5cdf8764dd175de7e2fb459573f66e79510884a5460865bd131c5cbc2194c433",
     "settings-diagnostics.js": "1bf40a51b1befa93df01835363db20cadb417c956b2ecfb3d57f1b89a8db8fa0",
     "settings-dynamics.js": "cb90388c5830cdaf42ca6d8e06ede1dbfa708380f83b6401b81f4081f9cfa44b",
-    "settings-eq-curve.js": "3185813d8c433f12331547e66b477f39aae38be18a4900af71785f6585a6a4dc",
-    "settings-eq-editor.js": "df5c5075f095b674f89c4d8b614629490741595709905e686cd366793d5ae4fe",
+    "settings-eq-curve.js": "86487e365061ca2fd5e2a6201ede3bf5a5f9c4a6d612b749f174466197577cf0",
+    "settings-eq-editor.js": "62f2028b57d64282f3c9c31347a44af8ff6db45153768c4f15cefa420dd110ee",
     "settings-eq.js": "41875fda7fad654442ece1718c6c107187861dec8986530e66ca97ea7903ee58",
     "settings-fields.js": "2b05a3233b75d94e65e849d58cc15cba1257c11ff529aa4cb17b04196bbbbb9e",
     "settings-fir.js": "85d1c60b832d87cc4a0ad824f1d0230cccef8f6f83ce97c5408ca2a9dc664d35",
@@ -48,7 +48,7 @@
     "settings-presets.js": "a8d09d42f5d1c221fee47148095d922f1477e87b3b4ce2b10bc659db7a9ae58a",
     "settings-routing.js": "872e41fb5437e648fe0a535c015b8264b06c465eb74c5f0677dc11dc0e5fe5ee",
     "settings.js": "55ce11e0b977d2a75904c4d6ef644acb6d42e61d6096382670b8c3fa1e3c5a4f",
-    "style.css": "3799839a7a53ba1d20f88182dfc8f0892cfadf52c34e6264638fd37210095fa6",
+    "style.css": "4f1d7e20e25cbf2917f6dc4edf532e1205d99f63a80b159af1b57588294e40b3",
     "test-tone.js": "af2e37f0ad2bd28b5f5f47ba17dbf7798139b374e99cbf51960f9ab75688e082",
     "workspace-fullscreen.js": "6d36400ae6c9e2d22432e24816b07ac770a40ffb56cfe476184da234ab06bff1"
   }
