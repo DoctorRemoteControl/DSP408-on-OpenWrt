@@ -287,7 +287,8 @@ The updater applies the release over SSH. It waits up to 12 seconds for
 the settings lock before stopping the service, then up to 12 seconds for
 the DSP session lock. It restores the prior files if the service checks
 fail or the SSH connection drops before the router receives confirmation.
-The update retains credentials and the initial status. With `--devices`,
+The updater extracts the package in RAM and stages only changed files in
+flash. The update retains credentials and the initial status. With `--devices`,
 it also checks the registry and each configured meter service before
 committing. If rollback fails,
 the router keeps `rollback.log` and the remaining backups in the

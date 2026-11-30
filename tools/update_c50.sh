@@ -16,6 +16,7 @@ if ! flock -xn 9; then
     exit 1
 fi
 stage="$(mktemp -d "$base/.update.XXXXXXXX")"
+unpacked=
 changed=0
 linked=0
 retire_cli=0
@@ -81,63 +82,73 @@ finish() {
         else
             cat "$stage/rollback.log" >&2 || :
             printf 'ROLLBACK_FAILED %s\n' "$stage" || :
+            if [ -n "$unpacked" ]; then rm -rf -- "$unpacked"; fi
             exit 1
         fi
     fi
     rm -rf -- "$stage"
+    if [ -n "$unpacked" ]; then rm -rf -- "$unpacked"; fi
     exit "$result"
 }
 trap finish EXIT
 trap 'exit 1' HUP INT TERM PIPE
 
-mkdir -p "$stage/new" "$stage/old/www/cgi-bin" "$stage/retired"
+mkdir -p "$stage/new/www/cgi-bin" "$stage/old/www/cgi-bin" "$stage/retired"
 exec 5>"$stage/rollback.log"
-tar -xf "$archive" -C "$stage/new"
+unpacked="$(mktemp -d "${archive%/*}/files.XXXXXXXX")"
+tar -xf "$archive" -C "$unpacked"
 (
-    cd "$stage/new"
+    cd "$unpacked"
     sha256sum -c SHA256SUMS >&2
 )
 
+: > "$stage/new/UPDATE_FILES"
 while IFS= read -r file; do
     case "$file" in
         www/cgi-bin/dsp)
             [ -d "$base/www/cgi-bin" ] && [ ! -L "$base/www/cgi-bin" ]
-            chmod 755 "$stage/new/$file"
-            sh -n "$stage/new/$file"
+            mode=755
+            sh -n "$unpacked/$file"
             ;;
         www/*/*|www/initial-status.json|*[!a-zA-Z0-9/._-]*) exit 1 ;;
         init.dsp408)
-            chmod 755 "$stage/new/$file"
-            sh -n "$stage/new/$file"
+            mode=755
+            sh -n "$unpacked/$file"
             ;;
-        usb-required) chmod 600 "$stage/new/$file" ;;
-        dsp408-info|dsp408-wlan.sh|dspctl) chmod 700 "$stage/new/$file" ;;
-        www/[a-zA-Z0-9]*) chmod 644 "$stage/new/$file" ;;
+        usb-required) mode=600 ;;
+        dsp408-info|dsp408-wlan.sh|dspctl) mode=700 ;;
+        www/[a-zA-Z0-9]*) mode=644 ;;
         *) exit 1 ;;
     esac
     target="$(update_target "$file")"
     [ ! -L "$target" ]
     if [ -e "$target" ]; then
         [ -f "$target" ]
+        if [ -n "$(find "$target" -prune -perm "$mode" -print)" ] && cmp -s "$unpacked/$file" "$target"; then
+            continue
+        fi
         # Installation replaces each file by rename, so a hard link keeps its
         # original contents and metadata without a second copy in flash.
         ln "$target" "$stage/old/$file" 2>/dev/null ||
             cp -p "$target" "$stage/old/$file"
     fi
-done < "$stage/new/UPDATE_FILES"
+    cp "$unpacked/$file" "$stage/new/$file"
+    chmod "$mode" "$stage/new/$file"
+    printf '%s\n' "$file" >> "$stage/new/UPDATE_FILES"
+done < "$unpacked/UPDATE_FILES"
 
-("$stage/new/dsp408-info" --capabilities >/dev/null)
+("$unpacked/dsp408-info" --capabilities >/dev/null)
 usb_requirements="$base/usb-required"
-if [ -f "$stage/new/usb-required" ]; then usb_requirements="$stage/new/usb-required"; fi
+if [ -f "$unpacked/usb-required" ]; then usb_requirements="$unpacked/usb-required"; fi
 if [ -f "$usb_requirements" ] && grep -qx 1 "$usb_requirements" &&
-        ! "$stage/new/dsp408-info" --help | grep -q -- '--cgi --usb-device'; then
+        ! "$unpacked/dsp408-info" --help | grep -q -- '--cgi --usb-device'; then
     printf '%s\n' 'The configured USB devices require a USB-enabled DSP408 binary.' >&2
     exit 1
 fi
-if [ -f "$stage/new/dsp408-wlan.sh" ]; then sh -n "$stage/new/dsp408-wlan.sh"; fi
-if [ -f "$stage/new/dspctl" ]; then
-    sh -n "$stage/new/dspctl"
-    "$stage/new/dspctl" --help >/dev/null
+if [ -f "$unpacked/dsp408-wlan.sh" ]; then sh -n "$unpacked/dsp408-wlan.sh"; fi
+if [ -f "$unpacked/dspctl" ]; then
+    sh -n "$unpacked/dspctl"
+    "$unpacked/dspctl" --help >/dev/null
     if [ -n "$cli_link" ] && { [ -e "$cli_link" ] || [ -L "$cli_link" ]; }; then
         if [ ! -L "$cli_link" ] || [ "$(readlink -- "$cli_link")" != "$cli_target" ]; then
             printf 'The DSP408 command path %s is already in use.\n' "$cli_link"
@@ -201,7 +212,7 @@ fi
 exec 6>&-
 for name in $wlan_assets; do
     installed="$base/www/$name"
-    if [ ! -e "$stage/new/www/$name" ] && [ ! -L "$installed" ] && [ -f "$installed" ] &&
+    if [ ! -e "$unpacked/www/$name" ] && [ ! -L "$installed" ] && [ -f "$installed" ] &&
         grep -Fq 'DSP408 C50 managed WLAN asset' "$installed"; then
         mv "$installed" "$stage/retired/$name"
     fi

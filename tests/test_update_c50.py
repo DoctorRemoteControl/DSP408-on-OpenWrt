@@ -285,6 +285,15 @@ class UpdateTest(unittest.TestCase):
         self.assertEqual(binary.stat().st_mode & 0o777, 0o751)
         self.assertEqual(list(base.glob(".update.*")), [])
 
+    def test_update_keeps_identical_flash_files_without_replacing_them(self):
+        base, init = self.service()
+        app = base / "www/app.js"
+        app.write_bytes(b"new")
+        app.chmod(0o644)
+        inode = app.stat().st_ino
+        self.apply(base, init, lambda: self.assertEqual(app.stat().st_ino, inode))
+        self.assertEqual(app.stat().st_ino, inode)
+
     def test_rollback_copies_the_original_when_a_hard_link_is_unavailable(self):
         base, init = self.service()
         app = base / "www/app.js"
