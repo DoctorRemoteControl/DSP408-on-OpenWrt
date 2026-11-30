@@ -7,6 +7,7 @@
   <title data-i18n>DSP408 · Control Panel</title>
   <link rel="stylesheet" href="./style.css">
   <link rel="stylesheet" href="./eq-inline.css">
+  <link rel="stylesheet" href="./settings-geq.css">
   <link rel="stylesheet" href="./control-icons.css">
   <script type="module" src="./app.js"></script>
 </head>
@@ -36,15 +37,23 @@
     <div id="mini-input-flags" class="mini-input-flags" hidden><span><span data-i18n>Input signal</span> <output>—</output></span><span><span data-i18n>Input clip</span> <output>—</output></span></div>
     <noscript><p lang="en">Enable JavaScript to connect to the DSP.</p><p lang="de">Für die Verbindung zum DSP bitte JavaScript aktivieren.</p></noscript>
     <nav class="view-nav" data-i18n-aria aria-label="Control panel views">
-      <div class="view-tabs">
-        <button id="nav-overview" data-icon="meters" type="button" data-view="overview" aria-controls="view-overview" aria-current="page" data-i18n>Overview</button>
-        <button id="nav-routing" data-icon="routing" type="button" data-view="routing" aria-controls="view-routing" data-i18n>Routing</button>
-        <button id="nav-channel" data-icon="channel" type="button" data-view="channel" aria-controls="view-channel" data-i18n>Channels</button>
-        <button id="nav-eq" data-icon="eq" type="button" data-view="eq" aria-controls="view-eq">EQ</button>
-        <button id="nav-crossover" data-icon="crossover" type="button" data-view="crossover" aria-controls="view-crossover" data-i18n>Crossovers</button>
-        <button id="nav-dynamics" data-icon="dynamics" type="button" data-view="dynamics" aria-controls="view-dynamics" data-i18n>Dynamics</button>
-        <button id="nav-presets" data-icon="presets" type="button" data-view="presets" aria-controls="view-presets" data-i18n>Presets</button>
+      <div class="view-tabs" role="group" data-i18n-aria aria-label="Control panel views">
+        <button id="nav-common" type="button" data-group="common" aria-current="page" aria-controls="common-tabs" data-i18n>Common</button>
+        <button id="nav-inputs" type="button" data-group="inputs" aria-controls="input-tabs" data-i18n>Inputs</button>
+        <button id="nav-outputs" type="button" data-group="outputs" aria-controls="output-tabs" data-i18n>Outputs</button>
       </div>
+      <div id="common-tabs" class="context-tabs" role="group" aria-labelledby="nav-common">
+        <button id="nav-overview" type="button" data-view="overview" aria-controls="view-overview" aria-current="page">Gain</button>
+        <button id="nav-gate" type="button" data-view="gate" aria-controls="view-gate">Gate</button>
+        <button id="nav-compressor" type="button" data-view="compressor" aria-controls="view-compressor" data-i18n>Compressor</button>
+        <button id="nav-limiter" type="button" data-view="limiter" aria-controls="view-limiter">Limiter</button>
+        <button id="nav-delay" type="button" data-view="delay" aria-controls="view-delay">Delay</button>
+        <button id="nav-routing" type="button" data-view="routing" aria-controls="view-routing">Matrix</button>
+        <button id="nav-geq" type="button" data-view="geq" aria-controls="view-geq">GEQ</button>
+      </div>
+      <div id="input-tabs" class="context-tabs" role="group" aria-labelledby="nav-inputs" hidden></div>
+      <div id="output-tabs" class="context-tabs" role="group" aria-labelledby="nav-outputs" hidden></div>
+      <button id="nav-links-only" type="button" aria-controls="view-channel" data-i18n hidden>Channel links</button>
       <button id="nav-diagnostics" class="icon-only" data-icon="settings" type="button" data-view="diagnostics"
         aria-controls="view-diagnostics" title="Device settings" data-i18n-title data-i18n>Device settings</button>
       <div id="level-leds" class="level-leds" role="group" data-i18n-aria aria-label="Channel level indicators"></div>
@@ -52,11 +61,18 @@
 
     <div id="live-access" class="live-access" hidden>
       <a id="live-edit-login" href="./" hidden data-i18n>Sign in to edit</a>
-      <p id="live-edit-hint" hidden data-i18n>Read the current channel status in Overview before making changes to the DSP.</p>
+      <p id="live-edit-hint" hidden data-i18n>Read the channel status under Common → Gain before making changes to the DSP.</p>
     </div>
-    <div id="shared-channel-picker" class="channel-picker" hidden>
-      <label for="channel-select" data-i18n>Select channel</label>
-      <select id="channel-select"></select>
+    <div id="channel-tools" class="channel-tools" role="group" data-i18n-aria aria-label="Channel controls" hidden>
+      <button id="nav-channel" type="button" data-icon="channel" data-view="channel" aria-controls="view-channel" data-i18n>Channel settings</button>
+      <button id="nav-eq" type="button" data-icon="eq" data-view="eq" aria-controls="view-eq">PEQ</button>
+      <button id="nav-channel-geq" type="button" data-icon="eq" data-view="geq" aria-controls="view-geq" hidden>GEQ</button>
+      <button id="nav-crossover" type="button" data-icon="crossover" data-view="crossover" aria-controls="view-crossover" data-i18n>Crossovers</button>
+      <div id="nav-dynamics" class="processor-tabs" role="group" data-i18n-aria aria-label="Dynamics processors">
+        <button type="button" data-view="dynamics" data-processor="gate" aria-controls="view-dynamics">Gate</button>
+        <button type="button" data-view="dynamics" data-processor="compressor" aria-controls="view-dynamics" data-i18n>Compressor</button>
+        <button type="button" data-view="dynamics" data-processor="limiter" aria-controls="view-dynamics">Limiter</button>
+      </div>
     </div>
 
     <div id="view-overview" class="view" role="region" aria-labelledby="nav-overview">
@@ -142,10 +158,15 @@
         </header>
       </dialog>
     </div>
-    <div id="view-dynamics" class="view" role="region" aria-labelledby="nav-dynamics" hidden>
+    <div id="view-dynamics" class="view" role="region" data-i18n-aria aria-label="Dynamics processors" hidden>
       <div id="dynamics-controls"></div>
     </div>
-    <div id="view-presets" class="view" role="region" aria-labelledby="nav-presets" hidden>
+    <div id="view-gate" class="view" role="region" aria-labelledby="nav-gate" hidden><div id="gate-controls"></div></div>
+    <div id="view-compressor" class="view" role="region" aria-labelledby="nav-compressor" hidden><div id="compressor-controls"></div></div>
+    <div id="view-limiter" class="view" role="region" aria-labelledby="nav-limiter" hidden><div id="limiter-controls"></div></div>
+    <div id="view-delay" class="view" role="region" aria-labelledby="nav-delay" hidden><div id="delay-controls"></div></div>
+    <div id="view-geq" class="view" role="region" aria-labelledby="nav-geq" hidden><div id="geq-controls"></div></div>
+    <div id="view-presets" class="view" role="region" aria-labelledby="open-presets" hidden>
       <div id="preset-controls"></div>
     </div>
     <div id="view-diagnostics" class="view" role="region" aria-labelledby="diagnostic-view-title" hidden>

@@ -31,13 +31,14 @@ function savePlan(plan) {
   }
 }
 
-export function mountLinkEdits(panel, device, settings, token) {
+export function mountLinkEdits(panel, device, settings, token, channel) {
   const controls = element("div", "settings-actions");
   const read = button(t("Read channel links"));
   const operation = element("select");
   operation.append(option("create", t("Create link group")), option("dissolve", t("Dissolve link group")));
   const bank = element("select");
   bank.append(option("inputs", t("Inputs")), option("outputs", t("Outputs")));
+  if (device.outputIds.includes(channel)) bank.value = "outputs";
   const preview = button(t("Review link edit"));
   const choices = element("fieldset");
   const legend = element("legend", "", t("Channels"));

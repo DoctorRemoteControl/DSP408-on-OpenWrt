@@ -864,14 +864,14 @@ ssh -T archer-c50 flock -xn /tmp/dsp408-live-meters.lock.manual \
 ```
 
 In the browser, sign in over HTTPS and wait for the C50 to synchronize.
-Under **Channels**, select `InA`, `InB` or `Out8`, then choose
-**Import FIR file**. Save the current coefficients with **Device settings →
+Choose `InA` or `InB` under **Inputs**, or `Out8` under **Outputs**, then open
+**Channel settings → Import FIR file**. Save the current coefficients with **Device settings →
 Prepare FIR backup → Download FIR file** before replacing a filter. For
 restoration, upload that text file and enter the stored name shown with
 the backup. The file contains only the coefficients. The output's
 signal path and filter type are separate settings.
 
-**Channels** shows the stored FIR filename from the C50 snapshot.
+**Channel settings** shows the stored FIR filename from the C50 snapshot.
 The name is independent of the signal path.[^channel-bench] `--fir-file-name <Channel> <IPv4> [Port]`
 provides the same read over SSH. On `Out8`, the filter takes effect in FIR mode.
 Set it in the **Signal path** panel. The FIR408 returned all 512

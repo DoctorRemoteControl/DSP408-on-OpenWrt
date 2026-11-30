@@ -69,7 +69,7 @@ trap - EXIT HUP INT TERM
 """
 
 
-def fetch(path, *, context=None, authorization=None, method="GET",
+def fetch(path, *, context=None, authorization=None, method="GET", limit=128 * 1024,
           listen=LISTEN, http_port=HTTP_PORT, https_port=HTTPS_PORT):
     port = https_port if context is not None else http_port
     headers = {"Host": f"{listen}:{port}"}
@@ -82,7 +82,7 @@ def fetch(path, *, context=None, authorization=None, method="GET",
     try:
         connection.request(method, path, headers=headers)
         response = connection.getresponse()
-        return response.status, response.read(128 * 1024)
+        return response.status, response.read(limit)
     finally:
         connection.close()
 
@@ -135,7 +135,7 @@ def verify_service(sample, context, authorization, *, expected_spec=None,
         raise ValueError("The authenticated API did not return capabilities.")
     if expected_spec is None:
         expected_spec = (PROJECT / "web" / "openapi.json").read_bytes()
-    if get("/openapi.json") != (200, expected_spec):
+    if get("/openapi.json", limit=len(expected_spec) + 1) != (200, expected_spec):
         raise ValueError("The console did not return the matching OpenAPI document.")
 
 

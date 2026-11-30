@@ -168,10 +168,10 @@ export function createPresetsView(device, settings, presetControls) {
   };
 }
 
-export function mountChannelLinks(grid, device, settings, token) {
+export function mountChannelLinks(grid, device, settings, token, channel) {
   const editable = device.linkEditorOnly || !device.host ? device.liveWrites :
     device.canRead("link-edit-capabilities") && device.canWriteOp("link-edit-preview") && device.canWriteOp("link-edit-apply");
-  if (editable) return mountLinkEdits(controlCard(grid, t("Channel links")), device, settings, token);
+  if (editable) return mountLinkEdits(controlCard(grid, t("Channel links")), device, settings, token, channel);
   if (device.linkEditorOnly || !device.host || !device.canRead("links-json")) return;
   const run = viewRunner(device, settings, token, sync);
   const render = mountHostLinks(grid, run, settings);

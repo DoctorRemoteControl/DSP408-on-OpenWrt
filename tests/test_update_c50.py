@@ -1,4 +1,5 @@
 import fcntl
+from io import BytesIO
 import json
 from pathlib import Path
 import subprocess
@@ -8,7 +9,7 @@ from threading import Event, Thread
 import unittest
 from unittest.mock import patch
 
-from install_web_service import service_access, verify_service
+from install_web_service import fetch as fetch_service, service_access, verify_service
 from run_web_preview import PROJECT
 
 sys.path.insert(0, str(PROJECT / "tools"))
@@ -285,8 +286,10 @@ class UpdateTest(unittest.TestCase):
 
     def test_readiness_waits_for_https_after_http_is_already_up(self):
         https_attempts = 0
+        spec = b"x" * (150 * 1024)
+        served = spec
 
-        def fetch(path, *, context=None, method="GET", **_):
+        def fetch(path, *, context=None, method="GET", **kwargs):
             nonlocal https_attempts
             if path == "/" and context is not None:
                 https_attempts += 1
@@ -304,12 +307,19 @@ class UpdateTest(unittest.TestCase):
             if path == "/cgi-bin/dsp/v1/capabilities":
                 return 200, b"{}"
             if path == "/openapi.json":
-                return 200, b"spec"
+                with patch("install_web_service.HTTPConnection") as connection:
+                    response = connection.return_value.getresponse.return_value
+                    response.status = 200
+                    response.read.side_effect = BytesIO(served).read
+                    return fetch_service(path, **kwargs)
             raise AssertionError(path)
 
         with patch("install_web_service.fetch", side_effect=fetch), patch("install_web_service.time.sleep"):
-            verify_service(b"snapshot", object(), "local-test", https_port=18447, expected_spec=b"spec")
-        self.assertEqual(https_attempts, 2)
+            verify_service(b"snapshot", object(), "local-test", https_port=18447, expected_spec=spec)
+            self.assertEqual(https_attempts, 2)
+            served += b"!"
+            with self.assertRaisesRegex(ValueError, "matching OpenAPI"):
+                verify_service(b"snapshot", object(), "local-test", https_port=18447, expected_spec=spec)
 
 
 if __name__ == "__main__":

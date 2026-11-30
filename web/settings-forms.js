@@ -190,7 +190,7 @@ export function createSettingForms(device, { onStatusUpdate, sameView, settingSu
         try {
           if (liveWrites && (!sameView(token) || !writableStatus())) {
             report("error", cachedSettings ? t("Channel settings are not ready") :
-              t("Read the current channel status in Overview first"));
+              t("Read the channel status under Common → Gain first"));
             return;
           }
           try {

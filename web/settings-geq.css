@@ -1,0 +1,35 @@
+.geq-bands {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(4.3rem, 1fr));
+  gap: .75rem .25rem;
+  margin: 1rem 0 0;
+}
+.geq-band {
+  text-align: center;
+  font: .76rem/1.4 var(--mono);
+}
+.geq-band dt {
+  color: var(--muted);
+}
+.geq-band dd {
+  margin: 0;
+}
+.geq-track {
+  display: block;
+  position: relative;
+  height: 3.5rem;
+  margin: .25rem 0;
+  border-block: 1px solid var(--line);
+  background: linear-gradient(to bottom, transparent calc(50% - 1px), var(--line) calc(50% - 1px) 50%, transparent 50%);
+}
+.geq-level {
+  position: absolute;
+  inset-inline: 38%;
+  bottom: 50%;
+  min-height: 2px;
+  background: var(--accent);
+}
+.geq-level.cut {
+  top: 50%;
+  bottom: auto;
+}

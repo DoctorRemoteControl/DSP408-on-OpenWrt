@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { locale, t as translate } from "../web/i18n.js";
-import { createDynamicsView } from "../web/settings-dynamics.js";
+import { channelProcessor, createDynamicsView } from "../web/settings-dynamics.js";
 import { populateFirGenerator } from "../web/settings-fir.js";
 import { populateCrossovers } from "../web/settings-crossover.js";
 import { createSettingForms } from "../web/settings-forms.js";
@@ -143,7 +143,7 @@ async function filterWorkspace(t, view = "crossover") {
   };
   const forms = createSettingForms(device, settings);
   if (view === "dynamics") {
-    createDynamicsView(device, settings, forms, { value: "Out1" }, controls)();
+    createDynamicsView(device, settings, forms, { value: "Out1" }, controls)("limiter");
   } else {
     const render = view === "generator" ? (panel) => populateFirGenerator(panel, device, settings, forms, "Out1", 1) :
       (panel, invalidateRead) => populateCrossovers(panel, device, settings, forms, 1, {
@@ -154,7 +154,7 @@ async function filterWorkspace(t, view = "crossover") {
   await flush();
   return {
     form: (op) => controls.querySelectorAll("form").find((form) => form.dataset.op === op),
-    controls,
+    controls, device,
     pass: (index) => controls.querySelectorAll("form").filter((form) => form.dataset.op === "crossover")[index],
     async refresh(next) {
       current = next;
@@ -200,10 +200,8 @@ test("a FIR generator draft requires review when the DSP changes its window, cut
 
 test("the dynamics workspace reads the selected output limiter and submits its snapshot version", async (t) => {
   const view = await filterWorkspace(t, "dynamics");
-  const tabs = view.controls.querySelector(".processor-tabs").querySelectorAll("button");
-  assert.deepEqual(tabs.map((tab) => [tab.textContent, tab.disabled]), [
-    ["Gate", true], ["Compressor", true], ["Limiter", false],
-  ]);
+  assert.deepEqual(["gate", "compressor", "limiter"].filter(kind => channelProcessor(view.device, "Out1", kind)), ["limiter"]);
+  assert.equal(view.controls.querySelector(".control-card").id, "channel-limiter");
   const form = view.form("limiter");
   assert.deepEqual(values(form), ["0.0", "0", "1", "10", "0"]);
   draftNumber(form, "-6");

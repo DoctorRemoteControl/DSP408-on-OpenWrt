@@ -27,9 +27,9 @@ The C50 serves these assets locally and provides its own DSP HTTP API and Wi-Fi 
 3. Connect your phone to the C50's LAN Wi-Fi. Open [the HTTPS console](https://192.168.0.2:8443/) and sign in as `dsp` with the password generated during setup. If you configured local DNS, use [dsp408.lan](https://dsp408.lan:8443/).
 4. Open **Soundcheck meters** for all twelve channels. For monitoring without signing in, use [the read-only HTTP console](http://192.168.0.2:8080/).
 
-Open **Dynamics**, choose an input and select **Compressor**, or choose
-an output and select **Limiter**. Under **EQ** you can adjust the selected
-channel’s parametric EQ. Changes use the authenticated HTTPS console.
+Open **Inputs**, choose a channel and select **Compressor**, or open
+**Outputs**, choose a channel and select **Limiter**. **PEQ** opens the selected
+channel’s parametric EQ. **Common** shows the cross-channel comparisons and routing matrix. Changes use the authenticated HTTPS console.
 
 The reference setup uses an Archer C50 (EU) v6 with OpenWrt 25.12.6
 (`ramips/mt76x8`). The first-install script expects the router at

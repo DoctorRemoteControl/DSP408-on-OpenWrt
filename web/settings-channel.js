@@ -38,7 +38,7 @@ export function createChannelView(device, settings, forms, channelSelect, channe
     const current = device.channels.get(channel);
     const canImport = current && liveWrites && firImportSupported(channel);
     if (!current) {
-      feedback(status(controlCard(basic, t("Channel status"))), "error", t("Read the current channel status in Overview first"));
+      feedback(status(controlCard(basic, t("Channel status"))), "error", t("Read the channel status under Common → Gain first"));
     } else if (liveWrites && writableStatus()) {
       basicSettings(basic, channel, token, current);
     } else {
@@ -270,7 +270,7 @@ export function createChannelView(device, settings, forms, channelSelect, channe
           if (!sameView(token) || selection?.file !== file) return;
           if (!canWrite()) {
             feedback(result, "error", cachedSettings ? t("Channel settings are not ready") :
-              t("Read the current channel status in Overview first"));
+              t("Read the channel status under Common → Gain first"));
             return;
           }
           try {
@@ -308,7 +308,7 @@ export function createChannelView(device, settings, forms, channelSelect, channe
     return render;
   }
 
-  return function showChannel() {
+  return function showChannel(preferredField) {
     const channel = channelSelect.value;
     const token = beginView();
     channelControls.replaceChildren();
@@ -317,8 +317,20 @@ export function createChannelView(device, settings, forms, channelSelect, channe
     const fir = element("div", "channel-fir-file");
     const links = element("div", "control-grid");
     workspace.append(basic, fir, links);
-    const syncLinks = mountChannelLinks(links, device, settings, token);
+    const syncLinks = mountChannelLinks(links, device, settings, token, channel);
     if (syncLinks) onStatusUpdate(syncLinks);
+    // Reads can finish after the channel opens. Focus the requested field once it exists.
+    let focusField;
+    if (preferredField === "delay") {
+      focusField = new MutationObserver(() => {
+        const field = basic.querySelector('form[data-op="delay"] input:enabled');
+        if (field && sameView(token)) {
+          field.focus();
+          focusField.disconnect();
+        }
+      });
+      focusField.observe(basic, { childList: true, subtree: true, attributes: true, attributeFilter: ["disabled"] });
+    }
     if (device.linkEditorOnly) {
       channelControls.append(workspace);
       return;
@@ -328,7 +340,7 @@ export function createChannelView(device, settings, forms, channelSelect, channe
       channelControls.append(workspace);
       if (cachedSettings) showCachedChannelStatus(basic, fir, channel, token);
       else void showLiveChannelStatus(basic, fir, channel, token);
-      return;
+      return () => focusField?.disconnect();
     }
 
     reloadButton(channelControls, refresh);
@@ -358,5 +370,6 @@ export function createChannelView(device, settings, forms, channelSelect, channe
       });
     }
     refresh();
+    return () => focusField?.disconnect();
   };
 }
