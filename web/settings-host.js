@@ -114,7 +114,7 @@ export function mountHostPresets(panel, run, device, settings) {
   const load = presetAction(button(t("Load preset")), "recall");
   const save = presetAction(button(t("Save preset")), "save");
   actions.append(load, save);
-  let rows = [], activeSlot, version, ready = false;
+  let rows = [], activeSlot, activeName, version, ready = false;
 
   const normalizedName = name => name.replace(/ +$/, "");
   function sync(busy = device.busy) {
@@ -161,8 +161,9 @@ export function mountHostPresets(panel, run, device, settings) {
       [row.slot, row.available === false ? t("Empty") : row.name].filter(Boolean).join(" · "))));
     // A name can occur in several slots, and the device can report a slot without a name.
     slot.field.value = rows.some(row => row.slot === previous) ? previous : activeSlot ?? "";
-    const activeName = typeof data?.active_name === "string" ? data.active_name || t("(unnamed)") : device.presetName;
-    summary.textContent = t("Active preset · {0}", [activeSlot, activeName]
+    activeName = typeof data?.active_name === "string" ? data.active_name : undefined;
+    const displayName = activeName === undefined ? device.presetName : activeName || t("(unnamed)");
+    summary.textContent = t("Active preset · {0}", [activeSlot, displayName]
       .filter(value => value && value !== "—").join(" · ") || t("Unknown"));
     slots.update(rows, activeSlot);
     ready = true;
@@ -195,14 +196,19 @@ export function mountHostPresets(panel, run, device, settings) {
       await device.refreshStatus();
       await readDirectory();
       const stored = rows.find(row => row.slot === target.slot);
-      if (reply.outcome === "verified" && (saving && directory &&
-          (!stored || stored.available === false || typeof stored.name !== "string" || normalizedName(stored.name) !== fields.arg1) ||
-          !saving && activeSlot && activeSlot !== target.slot)) {
+      const checksActive = !saving || device.firmware === "FIR408 V0113P";
+      const expectedName = saving ? requestedName : target.name;
+      const wrongDirectory = saving && directory && (!stored || stored.available === false ||
+        typeof stored.name !== "string" || normalizedName(stored.name) !== requestedName);
+      const wrongActive = checksActive && activeSlot != null && (activeSlot !== target.slot ||
+        (activeName !== undefined && typeof expectedName === "string" &&
+         normalizedName(activeName) !== normalizedName(expectedName)));
+      if (reply.outcome === "verified" && (wrongDirectory || wrongActive)) {
         ready = false;
         throw new Error(t("Preset readback does not match the request."));
       }
-      if (saving && reply.outcome === "verified") name.field.value = "";
-      const confirmed = reply.outcome === "verified" && (saving || activeSlot === target.slot);
+      const confirmed = reply.outcome === "verified" && (!checksActive || activeSlot === target.slot);
+      if (saving && confirmed) name.field.value = "";
       feedback(result, confirmed ? "success" : "", confirmed ? t("Change confirmed") : t("DSP acknowledged the preset command"));
     });
   }

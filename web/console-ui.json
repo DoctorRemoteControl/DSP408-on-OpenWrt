@@ -1,5 +1,5 @@
 {
-  "revision": "d34423f0e9c8d0011af686fc199dfac1f7fd08a3",
+  "revision": "ae9ac248f9be7f8f9338b445b4df1923e1cbc0d6",
   "sha256": {
     "app.js": "d7191898f552204a0a91b8fc1dd326baa1c081b6a32a121b6a719a2b5b447cab",
     "assistant-device.js": "d0d94b0a9700e241f293a23e341f09cad54e2ee0a3104f97d98bc627b8b9194b",
@@ -40,7 +40,7 @@
     "settings-forms.js": "93d7a18e87defae266a0d8369b9500fd8a2da68030b0e39925bd9ebd495991ce",
     "settings-geq.css": "a1669d176a57115896d5c2bbc8fade013830d394bb79d5335ad0a33c33c9c547",
     "settings-geq.js": "220119af2bf71c06dfc0a1a6e415c82beec58abf3630e21c16540f36852bba7d",
-    "settings-host.js": "2cb927c45762f55453c99227c17a86b243850bfbadffd75d2a8ceb71875b73fd",
+    "settings-host.js": "2cee05fe6f8b7ecd95b10998ee399856872ff8f97e9b97ab1557d8afeae5968c",
     "settings-links.js": "b1e4655ab088b3334f463eb222c9ccbd48cf43d75470d824f4f9c931d9cc082d",
     "settings-presets.js": "bc4452673b9a563a1a535e37f59650bdf287ebd52ac795d5d34005751e6c28fd",
     "settings-routing.js": "872e41fb5437e648fe0a535c015b8264b06c465eb74c5f0677dc11dc0e5fe5ee",
