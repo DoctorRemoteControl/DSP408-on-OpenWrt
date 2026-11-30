@@ -48,7 +48,7 @@ export function crossoverResponse(filter, frequency, highPass) {
   return -10 * Math.log10(1 + ratio ** (slope / 3));
 }
 
-export function createCrossoverPlot(parent, { canDrag, dragCutoff }) {
+export function createCrossoverPlot(parent, { canDrag, dragCutoff } = {}) {
   const figure = element("figure", "crossover-plot");
   const caption = element("figcaption");
   const track = element("div", "crossover-plot-track");
@@ -60,7 +60,8 @@ export function createCrossoverPlot(parent, { canDrag, dragCutoff }) {
   figure.append(caption, track);
   parent.append(figure);
   let activePair;
-  const handles = [["hp", t("High-pass"), -7], ["lp", t("Low-pass"), -16]].map(([pass, name, position]) => {
+  const draggable = canDrag ? [["hp", t("High-pass"), -7], ["lp", t("Low-pass"), -16]] : [];
+  const handles = draggable.map(([pass, name, position]) => {
     const handle = button("");
     handle.className = "crossover-plot-point";
     handle.dataset.pass = pass;

@@ -1137,7 +1137,7 @@ if (host && !host.state.connected) {
   scheduleRead(0);
 }
 
-if (!host || host.state.connected) syncSettings = mountSettings({
+const consoleDevice = {
   host: host?.state,
   get readChannels() { return host?.state.readChannels; },
   canRead(op, channel) {
@@ -1178,7 +1178,40 @@ if (!host || host.state.connected) syncSettings = mountSettings({
       renderControls(card);
     }
   },
-});
+};
+
+if (!host || host.state.connected) syncSettings = mountSettings(consoleDevice);
+
+async function openAssistant() {
+  await liveStatusReady;
+  if (linkEditorOnly) return;
+  const [{ createAssistantDevice }, { mountAssistant }] = await Promise.all([
+    import("./assistant-device.js"), import("./assistant-panel.js"),
+  ]);
+  const device = createAssistantDevice({
+    async status() {
+      const channels = await refreshStatus();
+      return { firmware: deviceFirmware, channels: [...channels.values()] };
+    },
+    async capabilities() {
+      await getCapabilities();
+      return capabilities;
+    },
+    read: (operation, query) => request(operationUrl(operation, query)),
+    canRead: consoleDevice.canRead,
+    canWrite: () => writableStatus() && (Boolean(host) || deviceFirmware !== "DSP408 V0104"),
+    identity: () => JSON.stringify([location.origin, host?.state.identity, host?.state.target, host?.state.transport]),
+    queue: queueTask,
+    async postSetting(...args) {
+      try { return await postSetting(...args); }
+      catch (error) { handleWriteError(error); throw error; }
+    },
+    translate: t,
+  });
+  mountAssistant({ device });
+}
+
+if ((!host || host.state.connected) && document.querySelector("#assistant-panel")) void openAssistant();
 
 if (host?.state.connected) {
   document.querySelector("#host-connection").addEventListener("disconnecting", event => {

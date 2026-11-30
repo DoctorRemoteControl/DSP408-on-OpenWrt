@@ -1,0 +1,27 @@
+[
+  {
+    "name": "dsp_status",
+    "description": "Read the selected DSP firmware and the physical channel IDs and names.",
+    "inputSchema": {"type": "object", "properties": {}, "required": [], "additionalProperties": false}
+  },
+  {
+    "name": "dsp_read_crossovers",
+    "description": "Read the stored IIR high-pass and low-pass crossovers, link state and signal path of each available channel. A FIR signal path uses a separate filter.",
+    "inputSchema": {"type": "object", "properties": {}, "required": [], "additionalProperties": false}
+  },
+  {
+    "name": "dsp_propose_crossover",
+    "description": "Prepare one IIR crossover change for local review. Returns original and desired values. Only the operator can apply it.",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "channel": {"type": "string", "enum": ["InA", "InB", "InC", "InD", "Out1", "Out2", "Out3", "Out4", "Out5", "Out6", "Out7", "Out8"]},
+        "pass": {"type": "string", "enum": ["hp", "lp"]},
+        "frequency_hz": {"type": "number", "minimum": 19.686266, "maximum": 20160},
+        "mode": {"type": "string", "enum": ["bypass", "bw6", "bs6", "bw12", "bs12", "lr12", "bw18", "bs18", "bw24", "bs24", "lr24", "bw30", "bs30", "bw36", "bs36", "lr36", "bw42", "bs42", "bw48", "bs48", "lr48"]}
+      },
+      "required": ["channel", "pass", "frequency_hz", "mode"]
+    }
+  }
+]

@@ -34,6 +34,51 @@
   </header>
 
   <main class="shell">
+    <details id="assistant-panel" class="assistant-panel" hidden>
+      <summary><span data-i18n>Chat &amp; MCP</span><span id="assistant-badge" aria-live="polite"></span></summary>
+      <form id="assistant-pairing" autocomplete="off">
+        <p data-i18n>Start the DSP408 companion on your computer. Paste the supplied pairing token or copy it from the private token file.</p>
+        <code>${XDG_CONFIG_HOME:-~/.config}/dsp408-assistant/token</code>
+        <div class="assistant-fields">
+          <label class="field"><span data-i18n>Companion address</span><input id="assistant-address" type="url" value="http://127.0.0.1:17840" required spellcheck="false" autocapitalize="none"></label>
+          <label class="field"><span data-i18n>Pairing token</span><input id="assistant-token" type="password" required autocomplete="off" spellcheck="false"></label>
+        </div>
+        <p data-i18n>On a phone, enter the HTTPS address of your computer’s companion. Pairing gives its MCP clients access to this console.</p>
+        <div class="settings-actions">
+          <button id="assistant-pair" type="submit" data-i18n>Pair</button>
+          <button id="assistant-disconnect" type="button" hidden data-i18n>Disconnect</button>
+        </div>
+      </form>
+      <p id="assistant-connection" role="status" class="control-feedback"></p>
+      <section id="assistant-review" class="assistant-review" aria-labelledby="assistant-review-heading" hidden>
+        <h3 id="assistant-review-heading" data-i18n>Review change</h3>
+        <p id="assistant-target"></p>
+        <dl>
+          <div><dt data-i18n>Current · solid line</dt><dd id="assistant-original"></dd></div>
+          <div><dt data-i18n>Proposed · dashed line</dt><dd id="assistant-desired"></dd></div>
+        </dl>
+        <div id="assistant-curve" class="crossover-layout"></div>
+        <div class="settings-actions">
+          <button id="assistant-apply" type="button" data-i18n>Apply</button>
+          <button id="assistant-discard" type="button" data-i18n>Discard</button>
+        </div>
+      </section>
+      <p id="assistant-readback" role="status" class="control-feedback"></p>
+      <section id="assistant-chat" aria-labelledby="assistant-chat-heading" hidden>
+        <h3 id="assistant-chat-heading">OpenAI Chat</h3>
+        <p data-i18n>The paired companion sends your messages and requested DSP data to OpenAI. Enter your own API key or use the key configured on your companion.</p>
+        <form id="assistant-compose" autocomplete="off">
+          <div class="assistant-fields">
+            <label class="field"><span data-i18n>OpenAI API key</span><input id="assistant-key" type="password" autocomplete="off" spellcheck="false"></label>
+            <label class="field"><span data-i18n>Model</span><input id="assistant-model" value="gpt-5.4-mini" required spellcheck="false" autocapitalize="none"></label>
+          </div>
+          <div id="assistant-messages" role="log" aria-labelledby="assistant-chat-heading"></div>
+          <label class="field"><span data-i18n>Message</span><textarea id="assistant-message" rows="2" required></textarea></label>
+          <button id="assistant-send" type="submit" data-i18n>Send</button>
+          <p id="assistant-chat-status" role="status" class="control-feedback"></p>
+        </form>
+      </section>
+    </details>
     <div id="mini-input-flags" class="mini-input-flags" hidden><span><span data-i18n>Input signal</span> <output>—</output></span><span><span data-i18n>Input clip</span> <output>—</output></span></div>
     <noscript><p lang="en">Enable JavaScript to connect to the DSP.</p><p lang="de">Für die Verbindung zum DSP bitte JavaScript aktivieren.</p></noscript>
     <nav class="view-nav" data-i18n-aria aria-label="Control panel views">

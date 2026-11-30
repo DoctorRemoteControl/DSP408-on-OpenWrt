@@ -223,9 +223,7 @@ export function createSettingForms(device, { onStatusUpdate, sameView, settingSu
             if (submit !== apply) submit.disabled = !writableStatus();
           }
         }
-        fields.disabled = !canEdit() || Boolean(getSettingsVersion && !getSettingsVersion());
-        apply.disabled = fields.disabled || !writableStatus();
-        if (requireDraft) enableForms(view);
+        enableForms(view);
       });
     });
     return (actual) => {

@@ -36,13 +36,13 @@ function matrixTable(inputIds, outputIds, channels, onSelect) {
     });
   });
   function update(rows) {
-    rows.forEach(({ inputs, values, unknown }, out) => {
+    rows.forEach(({ switches, values }, out) => {
       inputIds.forEach((input, index) => {
         const { cell, state, gain } = cells[out][index];
-        const enabled = inputs.includes(input);
-        state.textContent = unknown.includes(input) ? t("Unknown") : enabled ? t("On") : t("Off");
+        const enabled = switches[index];
+        state.textContent = enabled === null ? t("Unknown") : enabled ? t("On") : t("Off");
         gain.textContent = values[index] == null ? "—" : displayDecimal(values[index]);
-        cell.dataset.enabled = unknown.includes(input) ? "unknown" : String(enabled);
+        cell.dataset.enabled = enabled === null ? "unknown" : String(enabled);
         cell.setAttribute("aria-label",
           t("{0} to {1}, {2}, {3} dB", channelLabel(channels, input), channelLabel(channels, outputIds[out]), state.textContent, gain.textContent));
       });
@@ -84,18 +84,16 @@ export function createRoutingView(device, settings, forms, routingControls) {
       throw new Error(t("Incomplete routing matrix response for {0}", channel));
     }
     const values = row.inputs.map((point, index) => {
-      if (point?.channel !== inputIds[index] || (!Number.isFinite(point.gain_db) && !(device.host && point.gain_db === null)) ||
-          (typeof point.enabled !== "boolean" && !(device.host && point.enabled === null))) {
+      if (point?.channel !== inputIds[index] || (!Number.isFinite(point.gain_db) && point.gain_db !== null) ||
+          (typeof point.enabled !== "boolean" && point.enabled !== null)) {
         throw new Error(t("Invalid routing matrix crosspoint for {0}", channel));
       }
       return point.gain_db === null ? null : point.gain_db.toFixed(1);
     });
-    const inputs = row.inputs.filter((point) => point.enabled).map((point) => point.channel);
-    const unknown = row.inputs.filter(point => point.enabled === null).map(point => point.channel);
-    return { inputs, values, unknown };
+    return { switches: row.inputs.map(point => point.enabled), values };
   }
 
-  function routeForm(panel, channel, token, { values, readBack, fromCache, getSettingsVersion }) {
+  function routeForm(panel, channel, token, { values, readBack, fromCache, getSettingsVersion, canEdit }) {
     const fields = element("fieldset", "route-grid");
     const toggles = inputIds.map((id) => {
       const label = element("label", "field settings-toggle");
@@ -107,7 +105,10 @@ export function createRoutingView(device, settings, forms, routingControls) {
       return check;
     });
     const updateToggles = (selected) => {
-      for (const check of toggles) check.checked = selected.includes(check.value);
+      toggles.forEach((check, index) => {
+        check.checked = selected[index] === true;
+        check.indeterminate = selected[index] === null;
+      });
     };
     updateToggles(values);
 
@@ -118,9 +119,12 @@ export function createRoutingView(device, settings, forms, routingControls) {
     }
 
     const payload = () => [toggles.filter((check) => check.checked).map((check) => check.value).join("+") || "off"];
-    const fieldValues = (selected) => toggles.map((check) => selected.includes(check.value));
+    const fieldValues = (selected) => selected.map((value, index) => {
+      toggles[index].indeterminate = value === null;
+      return value === true;
+    });
     return changeForm(panel, "route", channel, token, payload, readBack, fieldValues, fields, t("Apply routes"),
-      fromCache, getSettingsVersion);
+      fromCache, getSettingsVersion, [], { canEdit });
   }
 
   async function populateRouting(grid, channels, token) {
@@ -148,6 +152,7 @@ export function createRoutingView(device, settings, forms, routingControls) {
     matrix.update(initial.rows);
     grid.append(matrix.table, detail);
 
+    let currentRows = initial.rows;
     const records = [];
     const bind = (select, renderForm) => {
       const record = { select, values: select(initial.rows), settingsVersion: initial.settingsVersion };
@@ -155,7 +160,8 @@ export function createRoutingView(device, settings, forms, routingControls) {
       const readBack = async () => {
         record.settingsVersion = undefined;
         const latest = await readMatrix();
-        matrix.update(latest.rows);
+        currentRows = latest.rows;
+        matrix.update(currentRows);
         for (const other of records) {
           const current = other.select(latest.rows);
           const changed = current.length !== other.values.length ||
@@ -179,15 +185,16 @@ export function createRoutingView(device, settings, forms, routingControls) {
       title.dataset.refreshFocus = `${channel}-title`;
       panel.dataset.channel = channel;
       panel.append(element("h4", "", t("Inputs routed to {0}", channel)));
-      if (initial.rows[index].unknown.length) panel.append(element("p", "", t("Unknown")));
-      else bind((rows) => rows[index].inputs, (state) => routeForm(panel, channel, token, state));
+      const canEdit = () => currentRows[index].switches.every(value => value !== null) &&
+        (!settingSupported("matrix-gain", channel) || currentRows[index].values.every(value => value !== null));
+      bind((rows) => rows[index].switches, (state) => routeForm(panel, channel, token, { ...state, canEdit }));
       panel.append(element("h4", "", t("Crosspoint gain")));
       const gains = inputIds.map((input, inputIndex) => {
         const gain = element("div", "routing-gain");
         panel.append(gain);
         bind((rows) => [rows[index].values[inputIndex]], (state) => valueFields(gain, {
           op: "matrix-gain", channel, token, specs: [matrixGainField(input)], prefix: [input],
-          ...state, values: state.values.map(value => value ?? "—"),
+          ...state, canEdit,
         }));
         return gain;
       });
