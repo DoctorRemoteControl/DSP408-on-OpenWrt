@@ -11,6 +11,10 @@ the offline copy, run `python3 tools/export_console.py /path/to/DSP408-on-OpenWr
 from that repository. The pinned revision and asset hashes are in `web/console-ui.json`.
 The C50 serves these assets locally and provides its own DSP HTTP API and Wi-Fi settings tool.
 
+## Optional chat and MCP
+
+Open **Chat & MCP** on the connected console to pair an assistant running on the operator’s computer. It can read the device and prepare a crossover change for local review. Start the companion with `python3 assistant/service.py` in the shared UI checkout corresponding to this console’s pinned revision. The same checkout includes the MCP stdio entry point and Windows instructions in `docs/assistant.md`. [Shared UI and assistant setup](https://github.com/DoctorRemoteControl/dsp408-console-ui)
+
 ## Get started
 
 | Your setup | Start here |

@@ -41,7 +41,8 @@ def web_assets(project=PROJECT):
     modules = sorted(path.name for path in web.glob("*.js") if path.name != "live.js")
     styles = sorted(path.name for path in web.glob("*.css"))
     images = sorted(path.name for path in web.glob("*.svg"))
-    return (*styles, *images, "openapi.json", *modules)
+    extras = ("assistant-tools.json",) if (web / "assistant-tools.json").is_file() else ()
+    return (*styles, *images, "openapi.json", *extras, *modules)
 
 
 WEB_ASSETS = web_assets()

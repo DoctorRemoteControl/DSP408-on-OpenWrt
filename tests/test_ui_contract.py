@@ -30,6 +30,11 @@ class UIContractTest(unittest.TestCase):
                 self.assertFalse((web / name).is_symlink())
                 self.assertEqual(sha256((web / name).read_bytes()).hexdigest(), expected)
 
+    def test_packaged_console_includes_the_shared_assistant_contract(self):
+        from run_web_preview import web_assets
+
+        self.assertIn("assistant-tools.json", web_assets())
+
     def assert_field_matches(self, field, schema):
         if "choices" in field:
             choices = [choice[0] if isinstance(choice, list) else choice for choice in field["choices"]]
