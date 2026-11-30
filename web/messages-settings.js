@@ -285,7 +285,6 @@ export const settingsMessages = {
   "Estimated PEQ phase": "Berechneter PEQ-Phasenverlauf",
   " · Bypassed": " · Umgangen",
   "{0} from 20 Hz to 20 kHz for all active bands and {1}": "{0} von 20 Hz bis 20 kHz für alle aktiven Bänder und {1}",
-  "Q (estimate)": "Q (Schätzwert)",
   "EQ band values": "EQ-Bandwerte",
   "Select band {0} in table{1}": "Band {0} in der Tabelle auswählen{1}",
   " · Draft": " · Entwurf",

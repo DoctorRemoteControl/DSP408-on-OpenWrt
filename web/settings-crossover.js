@@ -338,10 +338,11 @@ export async function populateCrossovers(panel, device, settings, forms, token, 
         record.link.state === "independent" && record.output[pass].writable !== false;
       record.plot = createCrossoverPlot(parent, {
         canDrag,
+        cutoffValue: pass => record.cutoffs.get(pass).value,
         dragCutoff(pass, hz) {
           const field = record.cutoffs.get(pass);
           if (!canDrag(pass) || !field.matches(":enabled")) return;
-          field.value = hz.toFixed(2);
+          field.value = hz;
           field.dispatchEvent(new Event("input", { bubbles: true }));
         },
       });

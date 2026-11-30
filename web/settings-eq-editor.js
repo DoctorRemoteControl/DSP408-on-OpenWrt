@@ -85,7 +85,7 @@ function createBandTable(count, selectBand, signal) {
   const table = element("table");
   table.setAttribute("aria-label", t("EQ band values"));
   const header = table.createTHead().insertRow();
-  for (const label of ["Band", "Hz", t("Q (estimate)"), "dB", t("Type"), "Bypass"]) {
+  for (const label of ["Band", "Hz", "Q", "dB", t("Type"), "Bypass"]) {
     const column = element("th", "", label);
     column.scope = "col";
     header.append(column);

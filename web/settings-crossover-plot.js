@@ -1,4 +1,5 @@
 import { t } from "./i18n.js";
+import { frequencyHz, frequencySelector, maxFrequencySelector } from "./filter-frequency.js";
 import { button, displayDecimal, element } from "./settings-fields.js";
 
 const minHz = 20;
@@ -48,7 +49,7 @@ export function crossoverResponse(filter, frequency, highPass) {
   return -10 * Math.log10(1 + ratio ** (slope / 3));
 }
 
-export function createCrossoverPlot(parent, { canDrag, dragCutoff } = {}) {
+export function createCrossoverPlot(parent, { canDrag, cutoffValue, dragCutoff } = {}) {
   const figure = element("figure", "crossover-plot");
   const caption = element("figcaption");
   const track = element("div", "crossover-plot-track");
@@ -66,24 +67,29 @@ export function createCrossoverPlot(parent, { canDrag, dragCutoff } = {}) {
     handle.className = "crossover-plot-point";
     handle.dataset.pass = pass;
     handle.style.setProperty("--y", graphY(position) / height * 100 + "%");
-    let pointer;
+    let drag;
     handle.addEventListener("pointerdown", (event) => {
-      if (event.button !== 0) return;
-      pointer = event.pointerId;
-      handle.setPointerCapture(pointer);
+      if (event.button !== 0 || !activePair || !canDrag(pass)) return;
+      drag = { id: event.pointerId, x: event.clientX, hz: activePair[pass].frequency_hz, original: cutoffValue(pass) };
+      handle.setPointerCapture(event.pointerId);
     });
     handle.addEventListener("pointermove", (event) => {
-      if (event.pointerId !== pointer) return;
-      const bounds = canvas.getBoundingClientRect();
-      const graphOffset = (event.clientX - bounds.left) / bounds.width * width - left;
-      dragCutoff(pass, minHz * Math.exp(span * Math.min(1, Math.max(0, graphOffset / (right - left)))));
+      if (event.pointerId !== drag?.id || !activePair || !canDrag(pass)) return;
+      const dx = event.clientX - drag.x;
+      if (dx === 0 && activePair[pass].frequency_hz === drag.hz) return;
+      const plotWidth = canvas.getBoundingClientRect().width * (right - left) / width;
+      const hz = drag.hz * Math.exp(span * dx / plotWidth);
+      const bounded = Math.max(frequencyHz(0), Math.min(frequencyHz(maxFrequencySelector), hz));
+      dragCutoff(pass, dx === 0 ? drag.original : bounded.toFixed(2));
     });
-    handle.addEventListener("lostpointercapture", () => { pointer = undefined; });
+    handle.addEventListener("lostpointercapture", () => { drag = undefined; });
     handle.addEventListener("keydown", (event) => {
-      if (!activePair || !["ArrowLeft", "ArrowRight"].includes(event.key)) return;
+      if (!activePair || !canDrag(pass) || !["ArrowLeft", "ArrowRight"].includes(event.key)) return;
       event.preventDefault();
+      const current = frequencySelector(activePair[pass].frequency_hz);
       const direction = event.key === "ArrowRight" ? 1 : -1;
-      dragCutoff(pass, activePair[pass].frequency_hz * (event.shiftKey ? 1.1 : 1.01) ** direction);
+      const next = Math.max(0, Math.min(maxFrequencySelector, current + direction * (event.shiftKey ? 4 : 1)));
+      if (next !== current) dragCutoff(pass, frequencyHz(next).toFixed(2));
     });
     track.append(handle);
     return { pass, name, handle };

@@ -62,6 +62,8 @@ function mountTestTone(grid, device, settings, run) {
       if (field.disabled || !canWrite() || !field.reportValidity()) return;
       const firmware = current.firmware;
       const version = current.settings_version;
+      const expectedSelector = operation === "test-tone-sine" ? Number(value) :
+        current.sine_frequency_hz === null ? 0 : current.sine_selector_raw;
       run(result, t("Sending change…"), async () => {
         setCurrent(undefined);
         const reply = await device.request(device.operationUrl(operation), {
@@ -70,9 +72,9 @@ function mountTestTone(grid, device, settings, run) {
           body: new URLSearchParams(version ? { value, settings_version: version } : { value }),
         });
         const actual = checkedTestTone(reply?.readback);
-        const matches = operation === "test-tone-source" ? actual.source === value
-          : actual.source === "sine" && actual.sine_selector_raw === Number(value);
-        if (reply.ok !== true || actual.firmware !== firmware || !matches)
+        const expectedSource = operation === "test-tone-source" ? value : "sine";
+        if (reply.ok !== true || actual.firmware !== firmware || actual.source !== expectedSource ||
+            actual.sine_selector_raw !== expectedSelector)
           throw new Error(t("The response did not confirm the change"));
         setCurrent(actual);
         feedback(result, "success", t("Change confirmed"));
@@ -89,7 +91,7 @@ function mountTestTone(grid, device, settings, run) {
     if (current) {
       const frequency = current.sine_frequency_hz;
       display(testToneValues(current));
-      source.field.value = frequency === null ? "analog" : current.source ?? "";
+      source.field.value = frequency === null && current.source !== "analog" ? "" : current.source ?? "";
       sine.field.value = frequency === null ? "" : String(current.sine_selector_raw);
     }
     sync();

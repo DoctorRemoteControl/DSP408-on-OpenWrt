@@ -1,8 +1,9 @@
 // Both the browser console and the local MCP host bind these operations to their selected DSP.
+import { frequencyHz, frequencySelector } from "./filter-frequency.js";
+
 const channelId = /^(In[A-D]|Out[1-8])$/;
 const modeId = /^(bypass|(?:bw|bs)(?:6|12|18|24|30|36|42|48)|lr(?:12|24|36|48))$/;
 const minHz = 19.686266, maxHz = 20160;
-const frequencyStep = 1.023373891996775;
 const invalidCall = "Invalid assistant tool or arguments.";
 const unavailable = "Unavailable for this device connection";
 const stale = "DSP settings changed. Review the current values before applying again.";
@@ -21,9 +22,7 @@ function filterValue(filter) {
 
 function matchesRequested(actual, desired) {
   if (!actual || actual.mode !== desired.mode) return false;
-  const position = 170 + Math.log(desired.frequency_hz / 1000) / Math.log(frequencyStep);
-  const word = Math.ceil(position - 0.5);
-  const hz = 1000 * frequencyStep ** (word - 170);
+  const hz = frequencyHz(frequencySelector(desired.frequency_hz));
   return Math.abs(actual.frequency_hz - hz) <= 0.005001 || actual.frequency_hz === desired.frequency_hz;
 }
 
