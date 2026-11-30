@@ -12,7 +12,8 @@
 #include <unistd.h>
 
 static const char legacy_cache_magic[] = "FIR408\1";
-static const char cache_magic[] = "FIR408\2";
+static const char names_cache_magic[] = "FIR408\2";
+static const char cache_magic[] = "FIR408\3";
 
 // Store the state, little-endian time, raw configuration and presets, and FNV-1a checksum without padding.
 enum {
@@ -21,9 +22,13 @@ enum {
     CONFIG_OFFSET = TIME_OFFSET + 8,
     PRESET_MASK_OFFSET = CONFIG_OFFSET + FIR_CONFIG_SIZE,
     PRESET_NAMES_OFFSET = PRESET_MASK_OFFSET + 4,
-    CHECKSUM_OFFSET = PRESET_NAMES_OFFSET + PRESET_COUNT * PRESET_NAME_SIZE,
+    ACTIVE_SLOT_OFFSET = PRESET_NAMES_OFFSET + PRESET_COUNT * PRESET_NAME_SIZE,
+    FLAGS_KNOWN_OFFSET = ACTIVE_SLOT_OFFSET + 1,
+    OCCUPIED_OFFSET = FLAGS_KNOWN_OFFSET + 1,
+    CHECKSUM_OFFSET = OCCUPIED_OFFSET + 4,
     CHECKSUM_SIZE = 4,
     LEGACY_CACHE_SIZE = PRESET_MASK_OFFSET + CHECKSUM_SIZE,
+    NAMES_CACHE_SIZE = ACTIVE_SLOT_OFFSET + CHECKSUM_SIZE,
     CACHE_SIZE = CHECKSUM_OFFSET + CHECKSUM_SIZE
 };
 
@@ -109,9 +114,9 @@ int load_dsp_cache(const char *socket_path, struct dsp_cache *cache)
         return close_with_error(fd, errno);
     if (!S_ISREG(info.st_mode) || info.st_uid != geteuid() || (info.st_mode & 0777) != 0600)
         return close_with_error(fd, EACCES);
-    if (info.st_size != CACHE_SIZE && info.st_size != LEGACY_CACHE_SIZE)
+    if (info.st_size != CACHE_SIZE && info.st_size != NAMES_CACHE_SIZE && info.st_size != LEGACY_CACHE_SIZE)
         return close_with_error(fd, EINVAL);
-    bool has_presets = info.st_size == CACHE_SIZE;
+    bool has_presets = info.st_size != LEGACY_CACHE_SIZE;
     size_t size = (size_t)info.st_size;
     FILE *file = fdopen(fd, "rb");
     if (file == NULL)
@@ -128,10 +133,17 @@ int load_dsp_cache(const char *socket_path, struct dsp_cache *cache)
         return -1;
     }
 
-    const char *magic = has_presets ? cache_magic : legacy_cache_magic;
+    bool has_metadata = size == CACHE_SIZE;
+    const char *magic = has_metadata ? cache_magic : has_presets ? names_cache_magic : legacy_cache_magic;
     size_t checksum_offset = size - CHECKSUM_SIZE;
     uint32_t slots = has_presets ? (uint32_t)read_le(data + PRESET_MASK_OFFSET, 4) : 0;
     uint64_t timestamp = read_le(data + TIME_OFFSET, 8);
+    uint32_t occupied = has_metadata ? (uint32_t)read_le(data + OCCUPIED_OFFSET, 4) : 0;
+    if (has_metadata && (data[ACTIVE_SLOT_OFFSET] > PRESET_COUNT + 1 || data[FLAGS_KNOWN_OFFSET] > 1 ||
+                         (occupied & ~PRESET_ALL_SLOTS))) {
+        errno = EINVAL;
+        return -1;
+    }
     if (memcmp(data, magic, sizeof(cache_magic)) != 0 || data[STATE_OFFSET] > DSP_CACHE_OFFLINE ||
         timestamp > INT64_MAX || (data[STATE_OFFSET] == DSP_CACHE_READY && timestamp == 0) ||
         (slots & ~PRESET_ALL_SLOTS) != 0 ||
@@ -143,6 +155,9 @@ int load_dsp_cache(const char *socket_path, struct dsp_cache *cache)
     cache->recorded_at_ms = (int64_t)timestamp;
     memcpy(cache->config, data + CONFIG_OFFSET, FIR_CONFIG_SIZE);
     cache->presets.slots = slots;
+    cache->presets.active_plus_one = has_metadata ? data[ACTIVE_SLOT_OFFSET] : 0;
+    cache->presets.availability_known = has_metadata && data[FLAGS_KNOWN_OFFSET];
+    cache->presets.occupied = occupied;
     if (has_presets)
         memcpy(cache->presets.names, data + PRESET_NAMES_OFFSET, sizeof(cache->presets.names));
     else
@@ -152,7 +167,8 @@ int load_dsp_cache(const char *socket_path, struct dsp_cache *cache)
 
 int save_dsp_cache(const char *socket_path, const struct dsp_cache *cache)
 {
-    if ((unsigned)cache->state > DSP_CACHE_OFFLINE || (cache->presets.slots & ~PRESET_ALL_SLOTS) != 0 ||
+    if ((unsigned)cache->state > DSP_CACHE_OFFLINE || cache->presets.active_plus_one > PRESET_COUNT + 1 ||
+        ((cache->presets.slots | cache->presets.occupied) & ~PRESET_ALL_SLOTS) != 0 ||
         (cache->state == DSP_CACHE_READY && cache->recorded_at_ms <= 0)) {
         errno = EINVAL;
         return -1;
@@ -170,6 +186,9 @@ int save_dsp_cache(const char *socket_path, const struct dsp_cache *cache)
     }
     write_le(data + PRESET_MASK_OFFSET, 4, cache->presets.slots);
     memcpy(data + PRESET_NAMES_OFFSET, cache->presets.names, sizeof(cache->presets.names));
+    data[ACTIVE_SLOT_OFFSET] = cache->presets.active_plus_one;
+    data[FLAGS_KNOWN_OFFSET] = cache->presets.availability_known;
+    write_le(data + OCCUPIED_OFFSET, 4, cache->presets.occupied);
     write_le(data + CHECKSUM_OFFSET, CHECKSUM_SIZE, cache_checksum(data, CHECKSUM_OFFSET));
 
     int fd = mkostemp(temporary, O_CLOEXEC);

@@ -1779,9 +1779,11 @@ class InfoTest(unittest.TestCase):
         recall = bytes.fromhex("10 02 00 01 02 20 00 10 03 22")
         active = block_fields(0x00, (2, b"Default Preset"))
         result = self.exchange(
-            (*RESPONSES, (6.4, ACK), active_slot_response(0), active, *(BLOCKS[index] for index in range(1, 32))),
+            (*RESPONSES, (6.4, ACK), active_slot_response(0), active, *(BLOCKS[index] for index in range(1, 32)),
+             active, active_slot_response(0)),
             options=("--recall-preset", "F00"),
-            requests=(*REQUESTS, recall, ACTIVE_SLOT_REQUEST, *(block_request(index) for index in range(32))),
+            requests=(*REQUESTS, recall, ACTIVE_SLOT_REQUEST, *(block_request(index) for index in range(32)),
+                      block_request(0), ACTIVE_SLOT_REQUEST),
             timeout=16,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -1801,10 +1803,11 @@ class InfoTest(unittest.TestCase):
         ):
             with self.subTest(fault=fault):
                 result = self.exchange(
-                    (*RESPONSES, directory, ACK, active_slot_response(19), block_zero,
+                    (*RESPONSES, directory, preset_flags_response(bytes(18) + b"\xff"), ACK,
+                     active_slot_response(19), block_zero,
                      *(BLOCKS[index] for index in range(1, 31)), final),
                     options=("--recall-preset", "U19"),
-                    requests=(*REQUESTS, preset_request(0x12), recall, ACTIVE_SLOT_REQUEST,
+                    requests=(*REQUESTS, preset_request(0x12), PRESET_FLAGS_REQUEST, recall, ACTIVE_SLOT_REQUEST,
                               *(block_request(index) for index in range(32))),
                 )
                 self.assertEqual(result.returncode, 1, result.stderr)
@@ -1826,9 +1829,11 @@ class InfoTest(unittest.TestCase):
 
     def test_recall_rejects_an_ack_when_active_slot_does_not_match(self):
         result = self.exchange(
-            (*RESPONSES, preset_response(0x11, b"Demo Preset 19"), ACK, active_slot_response(19)),
+            (*RESPONSES, preset_response(0x11, b"Demo Preset 19"), preset_flags_response(b"\xff" * 19),
+             ACK, active_slot_response(19)),
             options=("--recall-preset", "U18"),
-            requests=(*REQUESTS, preset_request(0x11), preset_write_request(0x20, 18), ACTIVE_SLOT_REQUEST),
+            requests=(*REQUESTS, preset_request(0x11), PRESET_FLAGS_REQUEST, preset_write_request(0x20, 18),
+                      ACTIVE_SLOT_REQUEST),
         )
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertEqual(result.stdout, "")
@@ -1841,11 +1846,11 @@ class InfoTest(unittest.TestCase):
         store = bytes.fromhex("10 02 00 01 02 21 01 10 03 22")
         flags = preset_flags_response(b"\xff" + bytes(18))
         result = self.exchange(
-            (*RESPONSES, empty, preset_details_ack(19, name), empty, (8.1, ACK), ACK, flags,
+            (*RESPONSES, empty, preset_details_ack(19, name), empty, active_slot_response(19), (8.1, ACK), ACK, flags,
              saved, active, active_slot_response(1)),
             options=("--store-preset", "U01", "Copied preset", ""),
             requests=(*REQUESTS, preset_request(0x00), preset_rename_request(name),
-                      preset_request(0x00), store, SESSION_CONFIRM_REQUEST, PRESET_FLAGS_REQUEST,
+                      preset_request(0x00), ACTIVE_SLOT_REQUEST, store, SESSION_CONFIRM_REQUEST, PRESET_FLAGS_REQUEST,
                       preset_request(0x00), block_request(0x00), ACTIVE_SLOT_REQUEST),
             timeout=16,
         )

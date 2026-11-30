@@ -508,6 +508,13 @@ static int publish_loan_settings(struct dsp_broker *broker, const struct dsp_cap
     if ((!capture->blocks && !capture->presets.slots) || (complete && capture->blocks != UINT32_MAX) ||
         cache.state != DSP_CACHE_READY)
         return -1;
+    if (capture->blocks == 1 && capture->presets.slots == PRESET_ALL_SLOTS) {
+        // A directory read verifies block zero only. A different preset needs a full configuration read.
+        if ((cache.presets.active_plus_one && capture->presets.active_plus_one != cache.presets.active_plus_one) ||
+            memcmp(cache.config + ACTIVE_PRESET_NAME_OFFSET, capture->config + ACTIVE_PRESET_NAME_OFFSET,
+                   PRESET_NAME_SIZE) != 0)
+            return -1;
+    }
     for (unsigned block = 0; block < FIR_BLOCK_COUNT; block++) {
         if (capture->blocks & (UINT32_C(1) << block)) {
             unsigned size = block == FIR_BLOCK_COUNT - 1 ? FIR_LAST_BLOCK_SIZE : BLOCK_DATA_SIZE;
@@ -515,12 +522,26 @@ static int publish_loan_settings(struct dsp_broker *broker, const struct dsp_cap
             memcpy(cache.config + offset, capture->config + offset, size);
         }
     }
+    bool directory_changed = false;
     for (unsigned index = 0; index < PRESET_COUNT; index++) {
-        if (capture->presets.slots & (UINT32_C(1) << index))
+        uint32_t bit = UINT32_C(1) << index;
+        if (capture->presets.slots & bit) {
+            if (!(cache.presets.slots & bit) ||
+                memcmp(cache.presets.names[index], capture->presets.names[index], PRESET_NAME_SIZE) != 0)
+                directory_changed = true;
             memcpy(cache.presets.names[index], capture->presets.names[index], PRESET_NAME_SIZE);
+        }
     }
     cache.presets.slots |= capture->presets.slots;
-    if (capture->blocks) {
+    if (capture->presets.active_plus_one)
+        cache.presets.active_plus_one = capture->presets.active_plus_one;
+    if (capture->presets.availability_known) {
+        if (!cache.presets.availability_known || cache.presets.occupied != capture->presets.occupied)
+            directory_changed = true;
+        cache.presets.availability_known = true;
+        cache.presets.occupied = capture->presets.occupied;
+    }
+    if (capture->blocks || directory_changed) {
         if (!dsp_configuration_valid(cache.config))
             return -1;
         int64_t time = dsp_wall_time_ms();

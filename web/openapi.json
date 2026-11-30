@@ -3816,6 +3816,7 @@
         "type": "object",
         "properties": {
           "firmware": {"type": "string", "enum": ["DSP408 V0104", "FIR408 V0113P", "4x4MINI V010", "4x4MINIPRO V010"]},
+          "active_slot": {"type": "string", "pattern": "^(F00|U0[1-9]|U1[0-9])$", "description": "Active FIR408 slot confirmed by the session broker."},
           "active_name": {"type": "string", "maxLength": 14, "pattern": "^[ -~]*$"},
           "slots": {
             "type": "array",
@@ -3831,7 +3832,7 @@
           "properties": {
             "slots": {
               "maxItems": 19,
-              "items": {"properties": {"available": false, "slot": {"pattern": "^(U0[1-9]|U1[0-9])$"}}}
+              "items": {"properties": {"slot": {"pattern": "^(U0[1-9]|U1[0-9])$"}}}
             }
           }
         },

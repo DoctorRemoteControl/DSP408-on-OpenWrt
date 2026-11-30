@@ -18,7 +18,7 @@ from urllib.parse import urlencode
 
 from api_contract import validate_response
 from test_info import (ACK, BLOCKS, GAIN_REQUEST, METER_REQUEST, METER_RESPONSE, OUT6_LIMITER_REQUEST,
-                       RESPONSES, RUNNER, fir_meter_response, fir_window_response, preset_flags_response,
+                       RESPONSES, RUNNER, preset_details_ack, fir_meter_response, fir_window_response, preset_flags_response,
                        preset_response, with_checksum)
 from web_mock import BLOCK_PREFIX, LIMITER_LOCATIONS, PRESET_NAME, PreviewConnection, PreviewDSP, address
 
@@ -27,6 +27,8 @@ HOST = "127.0.0.1"
 ORIGIN = "https://dsp408.lan:8443"
 CONFIG_REQUESTS = [bytes([0x27, index]) for index in range(32)]
 PRESET_REQUESTS = [bytes([0x29, slot]) for slot in range(19)]
+ACTIVE_PRESET_CHECK = [b"\x14", b"\x27\x00", b"\x14"]
+DIRECTORY_READ = [b"\x14", b"\x27\x00", *PRESET_REQUESTS, b"\x22", b"\x27\x00", b"\x14"]
 STARTUP_REQUESTS = [b"\x10", b"\x13", b"\x2c", b"\x22", b"\x14",
                     *PRESET_REQUESTS,
                     *(b"\x56\x00" + offset.to_bytes(2, "little") for offset in
@@ -312,6 +314,64 @@ class DspCacheTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout), meters)
 
+    def test_legacy_cache_versions_keep_channel_settings_and_refresh_missing_preset_metadata(self):
+        self.dsp.active_slot = 7
+        self.dsp.first_connection_replies[b"\x22"] = preset_flags_response(bytes(18) + b"\xff")
+        self.start_worker()
+        initial = self.ready()
+        cache = Path(self.socket + ".state")
+        config = b"".join(self.dsp.blocks[index][BLOCK_PREFIX:-2] for index in range(32))
+        old_version = initial["settings_version"]
+        timestamp = int(old_version).to_bytes(8, "little")
+        # Version 1 stored only the configuration. Version 2 added the known-name mask and 19 names.
+        old_directory = ((1 << 19) - 1).to_bytes(4, "little") + b"Old slot name " * 19
+        for version, directory_bytes in ((1, b""), (2, old_directory)):
+            with self.subTest(version=version):
+                data = b"FIR408" + bytes([version, 0, 1]) + timestamp + config + directory_bytes
+                checksum = 2166136261
+                for byte in data:
+                    checksum = ((checksum ^ byte) * 16777619) & 0xffffffff
+                cache.write_bytes(data + checksum.to_bytes(4, "little"))
+                before = self.dsp.commands
+                self.assertEqual(self.call("cached-status"), initial)
+                self.assertEqual(self.dsp.commands, before)
+
+                directory = self.call("presets-json")
+                self.assertEqual(directory["active_slot"], "U07")
+                self.assertEqual([row["slot"] for row in directory["slots"] if row["available"]], ["U19"])
+                self.assertEqual(directory["slots"][-1]["name"], "Test Preset 19")
+                self.assertEqual(self.call("presets-json"), directory)
+                self.call("preset-recall", "POST", expected=409, form={
+                    "value": "U19", "settings_version": old_version,
+                })
+                self.assertEqual(self.dsp.commands[len(before):], DIRECTORY_READ)
+
+    def check_external_recall_before_directory_read(self, same_name):
+        # A missing name or active slot makes the first directory request read from the DSP.
+        missed = b"\x29\x07" if same_name else b"\x14"
+        self.dsp.drop_replies[missed] = 2
+        self.start_worker()
+        initial = self.ready()
+        before = self.dsp.commands
+        preset = self.dsp.presets[2]
+        if same_name:
+            preset[0][PRESET_NAME] = self.dsp.blocks[0][PRESET_NAME]
+        preset[0x1c][BLOCK_PREFIX + 24:BLOCK_PREFIX + 26] = bytes.fromhex("8b 00")
+        self.dsp.blocks = {index: frame.copy() for index, frame in preset.items()}
+        self.dsp.active_slot = 2
+
+        self.call("presets-json", expected=502)
+        recovered = self.ready(after=initial["recorded_at"])
+        self.assertEqual(self.call("presets-json")["active_slot"], "U02")
+        self.assertEqual(recovered["status"]["channels"][-1]["gain_db"], -14.1)
+        self.assertEqual(self.dsp.sessions, [[*before, *DIRECTORY_READ], STARTUP_COMPLETE])
+
+    def test_directory_read_refuses_an_external_recall_with_the_same_name_and_a_different_slot(self):
+        self.check_external_recall_before_directory_read(same_name=True)
+
+    def test_directory_read_refuses_a_changed_active_name_when_the_old_slot_is_unknown(self):
+        self.check_external_recall_before_directory_read(same_name=False)
+
     def test_start_write_recall_and_refresh_reuse_one_connection(self):
         self.assertEqual(self.call("cached-status"), {"state": "syncing", "recorded_at": None, "status": None})
         self.assertEqual(self.dsp.connections, 0)
@@ -333,8 +393,9 @@ class DspCacheTest(unittest.TestCase):
         self.call("fir")
         directory = self.call("presets-json")
         self.assertEqual(directory["active_name"], initial["status"]["preset_name"])
+        self.assertEqual(directory["active_slot"], "F00")
         self.assertEqual(directory["slots"], [
-            {"slot": f"U{slot:02d}", "name": f"Test Preset {slot:02d}"} for slot in range(1, 20)
+            {"slot": f"U{slot:02d}", "name": f"Test Preset {slot:02d}", "available": True} for slot in range(1, 20)
         ])
         self.assertEqual(self.call("presets")["text"].splitlines(), [
             "DSP: FIR408 V0113P", f"Active preset name: {directory['active_name']}",
@@ -355,20 +416,23 @@ class DspCacheTest(unittest.TestCase):
         preset = self.call("cached-status")
         self.assertGreater(preset["recorded_at"], changed["recorded_at"])
         self.assertEqual(preset["status"]["preset_name"], "Test Preset 02")
-        self.assertEqual(self.dsp.commands[after_startup + 2:], [b"\x29\x01", b"\x20\x02", b"\x14", *CONFIG_REQUESTS])
+        recall_commands = [b"\x29\x01", b"\x22", b"\x20\x02", b"\x14", *CONFIG_REQUESTS, b"\x27\x00", b"\x14"]
+        self.assertEqual(self.dsp.commands[after_startup + 2:], recall_commands)
 
         self.dsp.presets[19][0][PRESET_NAME] = b"Updated preset"
         self.call("refresh-status", expected=202)
         refreshed = self.ready(after=preset["recorded_at"])
         self.assertEqual(refreshed["status"], preset["status"])
         self.assertEqual(self.dsp.commands[-32:], CONFIG_REQUESTS)
-        self.assertEqual(len(self.dsp.commands), after_startup + 2 + 3 + 32 + 32)
+        self.assertEqual(len(self.dsp.commands), after_startup + 2 + len(recall_commands) + len(CONFIG_REQUESTS))
         config_refresh = self.dsp.commands
         updated_directory = self.call("presets-json")
         self.assertEqual(updated_directory["active_name"], "Test Preset 02")
-        self.assertEqual(updated_directory["slots"], [*directory["slots"][:-1], {"slot": "U19", "name": "Updated preset"}])
+        self.assertEqual(updated_directory["active_slot"], "U02")
+        self.assertEqual(updated_directory["slots"], [*directory["slots"][:-1],
+                                                     {"slot": "U19", "name": "Updated preset", "available": True}])
         self.assertEqual(self.call("presets-json"), updated_directory)
-        self.assertEqual(self.dsp.sessions, [[*config_refresh, b"\x27\x00", *PRESET_REQUESTS]])
+        self.assertEqual(self.dsp.sessions, [[*config_refresh, *DIRECTORY_READ]])
 
     def test_dynamics_writes_with_a_settings_version_reject_a_stale_preset(self):
         preset = self.dsp.presets[2]
@@ -742,7 +806,13 @@ class DspCacheTest(unittest.TestCase):
         self.assertIn("name in the preset slot has changed", reply["error"])
         self.assertEqual(self.dsp.commands[len(after_gain):], [b"\x29\x11"])
 
+        repaired = self.call("cached-status")
+        self.assertEqual(repaired["status"], current["status"])
+        self.assertNotEqual(repaired["settings_version"], current["settings_version"])
         store["arg2"] = self.call("presets-json")["slots"][17]["name"]
+        self.call("preset-store", "POST", form=store, expected=409)
+        self.assertEqual(self.dsp.commands[len(after_gain):], [b"\x29\x11"])
+        store["settings_version"] = repaired["settings_version"]
         self.call("preset-store", "POST", form=store)
         saved = self.call("cached-status")
         self.assertEqual(saved["status"]["preset_name"], "Reviewed")
@@ -753,6 +823,72 @@ class DspCacheTest(unittest.TestCase):
         self.call("preset-recall", "POST", form={**recall, "settings_version": saved["settings_version"]})
         self.assertEqual(self.call("cached-status")["status"]["preset_name"], "Test Preset 02")
         self.assertEqual(self.dsp.connections, 1)
+
+    def test_directory_uses_active_slot_and_flags_from_startup_without_extra_reads(self):
+        self.dsp.active_slot = 7
+        self.dsp.first_connection_replies[b"\x22"] = preset_flags_response(bytes(18) + b"\xff")
+        self.start_worker()
+        self.ready()
+        directory = self.call("presets-json")
+        self.assertEqual(directory.get("active_slot"), "U07")
+        self.assertEqual([row["slot"] for row in directory["slots"] if row.get("available")], ["U19"])
+        self.assertEqual(self.dsp.commands, STARTUP_COMPLETE)
+
+    def test_versioned_save_rejects_external_preset_switch_with_identical_name(self):
+        self.start_worker()
+        version = self.ready()["settings_version"]
+        self.dsp.active_slot = 3
+        self.call("preset-store", "POST", expected=409, form={
+            "value": "U19", "arg1": "Updated", "arg2": "Test Preset 19", "settings_version": version})
+        self.assertFalse(any(cmd[0] in (0x20, 0x21, 0x26) for cmd in self.dsp.commands))
+
+    def test_preset_recall_rechecks_an_empty_slot_even_if_its_name_is_unchanged(self):
+        self.start_worker()
+        version = self.ready()["settings_version"]
+        self.dsp.first_connection_replies[b"\x22"] = preset_flags_response(bytes(19))
+        self.call("preset-recall", "POST", expected=409, form={
+            "value": "U19", "arg1": "Test Preset 19", "settings_version": version})
+        self.assertNotIn(b"\x20\x13", self.dsp.commands)
+        snapshot = self.call("cached-status")
+        self.assertEqual(snapshot["state"], "ready")
+        self.assertNotEqual(snapshot["settings_version"], version)
+        self.assertFalse(self.call("presets-json")["slots"][18]["available"])
+        self.assertEqual(self.dsp.connections, 1)
+
+    def test_recall_does_not_publish_a_dump_after_an_external_slot_switch(self):
+        self.start_worker()
+        self.ready()
+        self.dsp.held_request = b"\x27\x1f"
+        with ThreadPoolExecutor() as executor:
+            result = executor.submit(self.call, "preset-recall", "POST", form={"value": "U02"}, expected=502)
+            try:
+                self.assertTrue(self.dsp.reply_waiting.wait(3))
+                self.dsp.active_slot = 7
+            finally:
+                self.dsp.release_held_reply()
+            result.result()
+        self.assertEqual(self.dsp.commands.count(b"\x20\x02"), 1)
+
+    def test_raw_slot_rename_expires_the_review_even_when_both_names_display_the_same(self):
+        original = b"Room\x80".ljust(14)
+        self.dsp.presets[19][0][PRESET_NAME] = original
+        self.start_worker()
+        version = self.ready()["settings_version"]
+        self.dsp.presets[19][0][PRESET_NAME] = original.replace(b"\x80", b"\x81")
+        form = {"value": "U19", "arg1": "New", "arg2": "Room?", "settings_version": version}
+        self.call("preset-store", "POST", expected=409, form=form)
+        self.assertNotEqual(self.call("cached-status")["settings_version"], version)
+        self.call("preset-store", "POST", expected=409, form=form)
+        self.assertFalse(any(cmd[0] in (0x26, 0x21) for cmd in self.dsp.commands))
+
+    def test_mismatched_detailed_preset_ack_stops_flash(self):
+        self.start_worker()
+        version = self.ready()["settings_version"]
+        name = b"Updated".ljust(14)
+        self.dsp.first_connection_replies[b"\x26" + name] = preset_details_ack(3, name)
+        self.call("preset-store", "POST", expected=502, form={
+            "value": "U19", "arg1": "Updated", "arg2": "Test Preset 19", "settings_version": version})
+        self.assertNotIn(b"\x21\x13", self.dsp.commands)
 
     def test_store_updates_cached_directory_and_active_name_from_readback(self):
         self.start_worker()
@@ -765,11 +901,11 @@ class DspCacheTest(unittest.TestCase):
         self.assertGreater(saved["recorded_at"], initial["recorded_at"])
         self.assertEqual(saved["status"]["preset_name"], "Saved preset")
         self.assertEqual(self.call("presets-json"), {
-            **directory, "active_name": "Saved preset",
-            "slots": [*directory["slots"][:-1], {"slot": "U19", "name": "Saved preset"}],
+            **directory, "active_name": "Saved preset", "active_slot": "U19",
+            "slots": [*directory["slots"][:-1], {"slot": "U19", "name": "Saved preset", "available": True}],
         })
         self.assertEqual(self.dsp.sessions, [[
-            *before_store, b"\x29\x12", b"\x26Saved preset  ", b"\x29\x12",
+            *before_store, b"\x29\x12", b"\x26Saved preset  ", b"\x29\x12", b"\x14",
             b"\x21\x13", b"\x12", b"\x22", b"\x29\x12", b"\x27\x00", b"\x14",
         ]])
 
@@ -794,14 +930,20 @@ class DspCacheTest(unittest.TestCase):
         reply = self.call("preset-recall", "POST", form=form, expected=409)
         self.assertIn("name in the preset slot has changed", reply["error"])
         self.assertEqual(self.dsp.commands, [*STARTUP_COMPLETE, b"\x29\x01"])
-        self.assertEqual(self.call("cached-status"), initial)
+        repaired = self.call("cached-status")
+        self.assertEqual(repaired["status"], initial["status"])
+        self.assertNotEqual(repaired["settings_version"], initial["settings_version"])
         self.assertEqual(self.call("presets-json")["slots"][1]["name"], "Renamed preset")
 
         form["arg1"] = "Renamed preset"
+        self.call("preset-recall", "POST", form=form, expected=409)
+        self.assertEqual(self.dsp.commands, [*STARTUP_COMPLETE, b"\x29\x01"])
+        form["settings_version"] = repaired["settings_version"]
         self.call("preset-recall", "POST", form=form)
         self.assertEqual(self.call("cached-status")["status"]["preset_name"], "Renamed preset")
         self.assertEqual(self.dsp.commands[len(STARTUP_COMPLETE) + 1:],
-                         [b"\x29\x01", b"\x20\x02", b"\x14", *CONFIG_REQUESTS])
+                         [b"\x29\x01", b"\x22", *ACTIVE_PRESET_CHECK, b"\x20\x02", b"\x14",
+                          *CONFIG_REQUESTS, b"\x27\x00", b"\x14"])
 
     def test_recall_with_invalid_channel_data_preserves_the_confirmed_snapshot(self):
         self.start_worker()
@@ -825,9 +967,11 @@ class DspCacheTest(unittest.TestCase):
 
         self.call("preset-store", "POST", form={"value": "U19", "arg1": "Saved preset", "arg2": "Test Preset 19"},
                   expected=409)
-        self.assertEqual(self.call("cached-status"), initial)
+        repaired = self.call("cached-status")
+        self.assertEqual(repaired["status"], initial["status"])
+        self.assertNotEqual(repaired["settings_version"], initial["settings_version"])
         self.assertEqual(self.call("presets-json"), {
-            **directory, "slots": [*directory["slots"][:-1], {"slot": "U19", "name": "test Preset 19"}],
+            **directory, "slots": [*directory["slots"][:-1], {"slot": "U19", "name": "test Preset 19", "available": True}],
         })
         self.assertEqual(self.dsp.sessions, [[*before_store, b"\x29\x12"]])
 
@@ -876,9 +1020,9 @@ class DspCacheTest(unittest.TestCase):
                 expected.append(request)
         self.assertEqual(self.dsp.sessions, [expected])
         directory = self.call("presets-json")
-        self.assertEqual(directory["slots"][7], {"slot": "U08", "name": "Test Preset 08"})
+        self.assertEqual(directory["slots"][7], {"slot": "U08", "name": "Test Preset 08", "available": True})
         self.assertEqual(self.call("presets-json"), directory)
-        self.assertEqual(self.dsp.sessions, [[*expected, b"\x27\x00", *PRESET_REQUESTS]])
+        self.assertEqual(self.dsp.sessions, [[*expected, *DIRECTORY_READ]])
 
     def test_startup_skips_optional_tail_when_configuration_still_replies(self):
         missed = STARTUP_REQUESTS[2:5]
@@ -891,9 +1035,9 @@ class DspCacheTest(unittest.TestCase):
         self.assertEqual(self.dsp.sessions, [attempted])
 
         directory = self.call("presets-json")
-        self.assertEqual(directory["slots"][-1], {"slot": "U19", "name": "Test Preset 19"})
+        self.assertEqual(directory["slots"][-1], {"slot": "U19", "name": "Test Preset 19", "available": True})
         self.assertEqual(self.call("presets-json"), directory)
-        self.assertEqual(self.dsp.sessions, [[*attempted, b"\x27\x00", *PRESET_REQUESTS]])
+        self.assertEqual(self.dsp.sessions, [[*attempted, *DIRECTORY_READ]])
 
     def test_startup_reconnects_when_every_reply_after_identity_is_missing(self):
         self.dsp.first_connection_replies = dict.fromkeys(STARTUP_COMPLETE[2:], b"")
@@ -1155,7 +1299,8 @@ class DspCacheTest(unittest.TestCase):
         interrupted_dump = CONFIG_REQUESTS[:14]
         initial, recovered = self.verify_recovery_without_replay(
             "preset-recall", {"value": "U02", "arg1": "Test Preset 02"},
-            [b"\x29\x01", b"\x20\x02", b"\x14", *interrupted_dump], interrupted_dump[-1])
+            [b"\x29\x01", b"\x22", *ACTIVE_PRESET_CHECK, b"\x20\x02", b"\x14", *interrupted_dump],
+            interrupted_dump[-1])
 
         self.assertEqual(recovered["status"]["preset_name"], "Test Preset 02")
         self.assertNotEqual(recovered["status"]["channels"][-1]["muted"],

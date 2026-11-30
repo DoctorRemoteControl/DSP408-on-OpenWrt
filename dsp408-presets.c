@@ -1,4 +1,5 @@
 #include "dsp408-cache.h"
+#include "dsp408-broker.h"
 
 #include <string.h>
 #include <strings.h>
@@ -29,7 +30,7 @@ bool parse_preset_store(struct preset_store *store, const char *name, const char
     return true;
 }
 
-static bool preset_ack(struct session *session, const uint8_t *body, uint8_t size, const char *operation)
+static bool preset_ack(struct session *session, const uint8_t *body, uint8_t size, const char *operation, unsigned *ack_slot)
 {
     const char *error = exchange(session, body, size, WRITE_ACK);
     if (error == NULL && session->response[4] != 1) {
@@ -39,6 +40,8 @@ static bool preset_ack(struct session *session, const uint8_t *body, uint8_t siz
             error = "unexpected ACK length";
         else if (reply[1] > PRESET_COUNT || memcmp(reply + 2, body + 1, PRESET_NAME_SIZE) != 0)
             error = "preset name or slot mismatch in the ACK";
+        else if (ack_slot)
+            *ack_slot = reply[1];
     }
     if (error == NULL)
         return true;
@@ -66,6 +69,8 @@ bool query_active_slot(struct session *session, unsigned *slot, unsigned max_slo
         return false;
     }
     *slot = session->response[HEADER_SIZE + 1];
+    if (session->capture && max_slot == PRESET_COUNT)
+        session->capture->presets.active_plus_one = (uint8_t)(*slot + 1);
     return true;
 }
 
@@ -90,10 +95,67 @@ static bool check_active_slot(struct session *session, unsigned slot, unsigned m
     return true;
 }
 
+static bool preset_record_matches(const uint8_t *a, const uint8_t *b)
+{
+    // Both NULs and spaces occur in the trailing padding. Preserve interior bytes.
+    size_t length = PRESET_NAME_SIZE;
+    while (length && (a[length - 1] == 0 || a[length - 1] == ' ') &&
+                     (b[length - 1] == 0 || b[length - 1] == ' '))
+        length--;
+    return memcmp(a, b, length) == 0;
+}
+
+static const struct dsp_cache *reviewed_preset(const struct session *session)
+{
+    return session->loan ? session->loan->reviewed : NULL;
+}
+
+// A front-panel recall can change all 32 blocks even if both presets have the same name.
+static int check_reviewed_active(struct session *session, const uint8_t *pending_name)
+{
+    const struct dsp_cache *reviewed = reviewed_preset(session);
+    if (!reviewed)
+        return 0;
+    unsigned first, last;
+    uint8_t name[PRESET_NAME_SIZE];
+    if (!query_active_slot(session, &first, PRESET_COUNT) ||
+        query_record(session, ACTIVE_PRESET_NAME_OFFSET, name, sizeof(name)) ||
+        !query_active_slot(session, &last, PRESET_COUNT))
+        return 1;
+    if (first + 1 != reviewed->presets.active_plus_one || last != first ||
+        (memcmp(name, reviewed->config + ACTIVE_PRESET_NAME_OFFSET, sizeof(name)) != 0 &&
+         (!pending_name || !preset_record_matches(name, pending_name)))) {
+        fputs("The active preset changed. Review the current configuration.\n", stderr);
+        return PRESET_CONTEXT_CHANGED;
+    }
+    return 0;
+}
+
+static int check_preset_target(struct session *session, unsigned slot, bool recall)
+{
+    // The preceding 0x29 refers to this exact slot. Compare the bytes before another query replaces it.
+    const struct dsp_cache *reviewed = reviewed_preset(session);
+    uint32_t bit = UINT32_C(1) << (slot - 1);
+    if (reviewed && (!(reviewed->presets.slots & bit) ||
+        memcmp(reviewed->presets.names[slot - 1], session->response + HEADER_SIZE + 2, PRESET_NAME_SIZE) != 0))
+        return PRESET_SLOT_CHANGED;
+    if (!reviewed && !recall)
+        return 0;
+    if (query_preset_availability(session, PRESET_COUNT))
+        return 1;
+    bool occupied = session->response[HEADER_SIZE + slot] == UINT8_MAX;
+    if ((recall && !occupied) || (reviewed && (!reviewed->presets.availability_known ||
+        occupied != ((reviewed->presets.occupied & bit) != 0)))) {
+        fputs("Preset slot availability changed or is unknown. Review the preset list.\n", stderr);
+        return PRESET_OCCUPANCY_CHANGED;
+    }
+    return 0;
+}
+
 int recall_preset(struct session *session, unsigned slot, const char *previous_name)
 {
+    uint8_t expected_raw[PRESET_NAME_SIZE] = "Default Preset";
     char expected[PRESET_NAME_SIZE + 1] = "Default Preset";
-    char active[PRESET_NAME_SIZE + 1];
     if (slot != 0 && read_preset_label(session, slot, expected, false) != 0)
         return 1;
     if (previous_name && strcmp(expected, previous_name) != 0) {
@@ -101,9 +163,16 @@ int recall_preset(struct session *session, unsigned slot, const char *previous_n
         return PRESET_SLOT_CHANGED;
     }
 
+    if (slot)
+        memcpy(expected_raw, session->response + HEADER_SIZE + 2, sizeof(expected_raw));
+    int checked = slot ? check_preset_target(session, slot, true) : 0;
+    if (!checked)
+        checked = check_reviewed_active(session, NULL);
+    if (checked)
+        return checked;
     uint8_t body[] = { RECALL_PRESET_CMD, (uint8_t)slot };
     if (reset_deadline_with_timeout(session, PRESET_ACK_TIMEOUT_MS) != 0 ||
-        !preset_ack(session, body, sizeof(body), "Recall preset") || reset_deadline(session) != 0 ||
+        !preset_ack(session, body, sizeof(body), "Recall preset", NULL) || reset_deadline(session) != 0 ||
         !check_active_slot(session, slot, PRESET_COUNT))
         return 1;
 
@@ -117,15 +186,21 @@ int recall_preset(struct session *session, unsigned slot, const char *previous_n
         const uint8_t *data = session->response + HEADER_SIZE + 2;
         if (!session->capture)
             memcpy(config + block * BLOCK_DATA_SIZE, data, configuration_block_size(block, false));
-        if (block == 0)
-            decode_name(active, data + ACTIVE_PRESET_NAME_OFFSET, PRESET_NAME_SIZE);
     }
-    if (strcmp(active, expected) != 0) {
-        fprintf(stderr, "Recall preset: active name '%s', expected '%s'.\n", active, expected);
+    const uint8_t *dump = session->capture ? session->capture->config : config;
+    if (!preset_record_matches(dump + ACTIVE_PRESET_NAME_OFFSET, expected_raw)) {
+        fputs("Recall preset: the active name differs from the selected preset.\n", stderr);
         return 1;
     }
-    if (!session->capture && !dsp_configuration_valid(config)) {
+    if (!dsp_configuration_valid(dump)) {
         fputs("Preset recalled. The readback contains invalid channel settings.\n", stderr);
+        return 1;
+    }
+
+    uint8_t final_name[PRESET_NAME_SIZE];
+    if (query_record(session, ACTIVE_PRESET_NAME_OFFSET, final_name, sizeof(final_name)) ||
+        !preset_record_matches(final_name, expected_raw) || !check_active_slot(session, slot, PRESET_COUNT)) {
+        fputs("Recall preset: the active preset could not be confirmed after the dump.\n", stderr);
         return 1;
     }
 
@@ -167,7 +242,7 @@ int recall_mini_preset(struct session *session, unsigned slot, const char *previ
         fprintf(stderr, "Recall preset: could not drain pending USB replies (%s).\n", error);
         return 1;
     }
-    if (!preset_ack(session, body, sizeof(body), "Recall preset") || reset_deadline(session) != 0)
+    if (!preset_ack(session, body, sizeof(body), "Recall preset", NULL) || reset_deadline(session) != 0)
         return 1;
 
     for (unsigned block = 0; block < MINI_BLOCK_COUNT; block++) {
@@ -200,7 +275,8 @@ int recall_mini_preset(struct session *session, unsigned slot, const char *previ
 
 int store_preset(struct session *session, unsigned slot, const struct preset_store *store)
 {
-    char saved[PRESET_NAME_SIZE + 1], active[PRESET_NAME_SIZE + 1];
+    char saved[PRESET_NAME_SIZE + 1];
+    uint8_t previous[PRESET_NAME_SIZE];
     if (read_preset_label(session, slot, saved, false) != 0)
         return 1;
     if (strcmp(saved, store->previous_name) != 0) {
@@ -208,23 +284,39 @@ int store_preset(struct session *session, unsigned slot, const struct preset_sto
         return PRESET_SLOT_CHANGED;
     }
 
+    memcpy(previous, session->response + HEADER_SIZE + 2, sizeof(previous));
+    int checked = check_preset_target(session, slot, false);
+    if (!checked)
+        checked = check_reviewed_active(session, NULL);
+    if (checked)
+        return checked;
+
+    unsigned ack_slot = PRESET_COUNT + 1;
     uint8_t name[1 + PRESET_NAME_SIZE] = { SET_PRESET_NAME_CMD };
     memset(name + 1, ' ', PRESET_NAME_SIZE);
     memcpy(name + 1, store->name, strlen(store->name));
-    if (!preset_ack(session, name, sizeof(name), "Name preset"))
+    if (!preset_ack(session, name, sizeof(name), "Name preset", &ack_slot))
         return 1;
 
     // A correlated directory reply separates the two writes' identical ACKs.
     if (read_preset_label(session, slot, saved, false) != 0)
         return 1;
-    if (strcmp(saved, store->previous_name) != 0) {
+    if (memcmp(previous, session->response + HEADER_SIZE + 2, sizeof(previous)) != 0) {
         fprintf(stderr, "Preset U%02u is now named '%s'. Read the current state and preset list again.\n", slot, saved);
         return 1;
     }
 
+    if (check_preset_target(session, slot, false) || check_reviewed_active(session, name + 1))
+        return 1;  // Naming may already have changed the device.
+    if (ack_slot <= PRESET_COUNT) {
+        const struct dsp_cache *reviewed = reviewed_preset(session);
+        if (reviewed ? ack_slot + 1 != reviewed->presets.active_plus_one :
+                       !check_active_slot(session, ack_slot, PRESET_COUNT))
+            return 1;
+    }
     uint8_t body[] = { STORE_PRESET_CMD, (uint8_t)slot };
     if (reset_deadline_with_timeout(session, PRESET_ACK_TIMEOUT_MS) != 0 ||
-        !preset_ack(session, body, sizeof(body), "Store preset") || reset_deadline(session) != 0)
+        !preset_ack(session, body, sizeof(body), "Store preset", NULL) || reset_deadline(session) != 0)
         return 1;
 
     // The editor follows the flash ACK with 0x12. Discard any duplicate store ACK first.
@@ -244,11 +336,13 @@ int store_preset(struct session *session, unsigned slot, const struct preset_sto
         fprintf(stderr, "Preset U%02u: DSP did not report an occupied slot after saving.\n", slot);
         return 1;
     }
-    if (read_preset_label(session, slot, saved, false) != 0 || read_preset_label(session, 0, active, false) != 0)
+    if (read_preset_label(session, slot, saved, false) != 0)
         return 1;
-    if (strcmp(saved, store->name) != 0 || strcmp(active, store->name) != 0) {
-        fprintf(stderr, "Preset U%02u: stored name '%s', active name '%s', expected '%s'.\n",
-                slot, saved, active, store->name);
+    bool stored_name_matches = preset_record_matches(session->response + HEADER_SIZE + 2, name + 1);
+    uint8_t active[PRESET_NAME_SIZE];
+    if (query_record(session, ACTIVE_PRESET_NAME_OFFSET, active, sizeof(active)) ||
+        !stored_name_matches || !preset_record_matches(active, name + 1)) {
+        fprintf(stderr, "Preset U%02u: could not confirm the stored and active names.\n", slot);
         return 1;
     }
     if (!check_active_slot(session, slot, PRESET_COUNT))

@@ -902,6 +902,21 @@ esac
                 ), 502)
                 self.assertIs(reply["ok"], False)
 
+    def test_preset_store_distinguishes_a_literal_question_mark_from_an_unprintable_byte(self):
+        target = preset_request(18)
+        old = preset_response(18, b"Old".ljust(14))
+        wanted = b"Mix?".ljust(14)
+        other = b"Mix\x80".ljust(14)
+        for stored_name, active_name in ((other, wanted), (wanted, other)):
+            with self.subTest(stored=stored_name, active=active_name):
+                operations = [*zip(REQUESTS, RESPONSES), (target, old), (preset_rename_request(wanted), ACK),
+                              (target, old), (preset_write_request(0x21, 19), ACK), (SESSION_CONFIRM_REQUEST, ACK),
+                              (PRESET_FLAGS_REQUEST, preset_flags_response(b"\xff" * 19)),
+                              (target, preset_response(18, stored_name)), (block_request(0), block_fields(0, (2, active_name)))]
+                # A correct implementation stops before looking up the active slot.
+                result = self.request(operations, method="POST", body="op=preset-store&value=U19&arg1=Mix%3F&arg2=Old")
+                self.assert_response(result, 502)
+
     def test_short_dsp_meter_frame_yields_gateway_error_without_partial_data(self):
         short_meter = bytes.fromhex("10 02 01 00 01 40 10 03 41")
         reply = self.assert_response(self.request([

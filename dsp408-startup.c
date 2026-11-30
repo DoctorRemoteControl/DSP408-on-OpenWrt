@@ -55,11 +55,16 @@ static const char *read_startup_step(struct session *session, unsigned step,
         const char *error = exchange(session, &command, 1, command);
         if (error != NULL)
             return error;
-        if (step == ZERO_BLOCK_STEP)
-            return session->response[4] == STARTUP_ZERO_BLOCK_SIZE ? NULL :
-                   invalid_reply("unexpected startup block reply length");
-        return session->response[4] == 2 && session->response[HEADER_SIZE + 1] <= PRESET_COUNT ? NULL :
-               invalid_reply("invalid active preset slot reply");
+        if (step == ZERO_BLOCK_STEP) {
+            if (session->response[4] != STARTUP_ZERO_BLOCK_SIZE)
+                return invalid_reply("unexpected startup block reply length");
+            record_preset_flags(presets, session->response + HEADER_SIZE + 1);
+        } else {
+            if (session->response[4] != 2 || session->response[HEADER_SIZE + 1] > PRESET_COUNT)
+                return invalid_reply("invalid active preset slot reply");
+            presets->active_plus_one = session->response[HEADER_SIZE + 1] + 1;
+        }
+        return NULL;
     }
     if (step < FIR_WINDOW_STEP)
         return query_preset_slot(session, step - PRESET_DIRECTORY_STEP, presets);

@@ -76,7 +76,7 @@ enum mode {
 };
 
 enum { HANDSHAKE_INIT_FRAME, HANDSHAKE_DEVICE_FRAME, HANDSHAKE_SYSTEM_FRAME, HANDSHAKE_FRAME_COUNT };
-enum { PRESET_SLOT_CHANGED = 3 };
+enum { PRESET_SLOT_CHANGED = 3, PRESET_CONTEXT_CHANGED = 20, PRESET_OCCUPANCY_CHANGED = 21 };
 enum { FIR_COEFFICIENTS_UNAVAILABLE = 4 };
 enum { DSP_SYSTEM_INFO_UNAVAILABLE = 5 };
 enum { CROSSOVER_SETTINGS_UNSUPPORTED = 6, CROSSOVER_CHANNEL_LINKED = 7, COMPACT_CHANNEL_LINKED = 8, MATRIX_SETTINGS_UNSUPPORTED = 9 };
@@ -101,6 +101,9 @@ struct block_location {
 
 struct dsp_preset_directory {
     uint32_t slots;
+    uint32_t occupied;
+    bool availability_known;
+    uint8_t active_plus_one;  // Zero means the active-slot query has not supplied a value.
     uint8_t names[PRESET_COUNT][PRESET_NAME_SIZE];
 };
 
@@ -250,6 +253,7 @@ int read_mini_links(struct session *session, const char *name, bool json);
 int read_status(struct session *session, const char *name, bool include_meters);
 int read_matrix(struct session *session, const char *name, bool json);
 int read_presets(struct session *session, const char *name, bool json);
+void record_preset_flags(struct dsp_preset_directory *directory, const uint8_t flags[PRESET_COUNT]);
 const char *query_preset_availability(struct session *session, unsigned count);
 const char *query_preset_slot(struct session *session, unsigned index, struct dsp_preset_directory *directory);
 void write_preset_directory(FILE *out, const char *firmware, const char *active,

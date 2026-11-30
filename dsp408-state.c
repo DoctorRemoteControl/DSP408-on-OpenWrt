@@ -589,12 +589,16 @@ int read_preset_name(struct session *session, const char *name, unsigned slot, b
 }
 
 static void write_preset_list(FILE *out, const char *firmware, const char *active, const uint8_t *names,
-                              unsigned count, const uint8_t *flags, bool json)
+                              unsigned count, const uint8_t *flags, unsigned active_plus_one, bool json)
 {
     bool mini = mini_firmware_for(firmware) != NULL;
     if (json) {
         fputs("{\"firmware\":", out);
         write_json_string(out, firmware);
+        if (active_plus_one) {
+            unsigned slot = active_plus_one - 1;
+            fprintf(out, ",\"active_slot\":\"%c%02u\"", slot ? 'U' : 'F', slot);
+        }
         fputs(",\"active_name\":", out);
         write_json_string(out, active);
         fputs(",\"slots\":[", out);
@@ -622,7 +626,20 @@ static void write_preset_list(FILE *out, const char *firmware, const char *activ
 void write_preset_directory(FILE *out, const char *firmware, const char *active,
                             const struct dsp_preset_directory *directory, bool json)
 {
-    write_preset_list(out, firmware, active, (const uint8_t *)&directory->names, PRESET_COUNT, NULL, json);
+    uint8_t flags[PRESET_COUNT];
+    for (unsigned i = 0; i < PRESET_COUNT; i++)
+        flags[i] = (directory->occupied & (UINT32_C(1) << i)) ? UINT8_MAX : 0;
+    write_preset_list(out, firmware, active, (const uint8_t *)&directory->names, PRESET_COUNT,
+                      directory->availability_known ? flags : NULL, directory->active_plus_one, json);
+}
+
+void record_preset_flags(struct dsp_preset_directory *directory, const uint8_t flags[PRESET_COUNT])
+{
+    directory->occupied = 0;
+    for (unsigned i = 0; i < PRESET_COUNT; i++)
+        if (flags[i] == UINT8_MAX)
+            directory->occupied |= UINT32_C(1) << i;
+    directory->availability_known = true;
 }
 
 const char *query_preset_availability(struct session *session, unsigned count)
@@ -631,6 +648,8 @@ const char *query_preset_availability(struct session *session, unsigned count)
     const char *error = exchange(session, &command, 1, command);
     if (error == NULL && session->response[4] != 1 + count)
         return "unexpected preset availability reply length";
+    if (!error && session->capture && count == PRESET_COUNT)
+        record_preset_flags(&session->capture->presets, session->response + HEADER_SIZE + 1);
     return error;
 }
 
@@ -657,7 +676,7 @@ static int read_flagged_presets(struct session *session, const char *name, unsig
     char active[PRESET_NAME_SIZE + 1];
     if (read_preset_label(session, 0, active, mini_firmware_for(name) != NULL) != 0)
         return 1;
-    write_preset_list(stdout, name, active, names, count, flags, json);
+    write_preset_list(stdout, name, active, names, count, flags, 0, json);
     return 0;
 }
 
@@ -669,8 +688,12 @@ int read_presets(struct session *session, const char *name, bool json)
 
     char active[PRESET_NAME_SIZE + 1];
     struct dsp_preset_directory directory = {0};
-    if (read_preset_label(session, 0, active, false) != 0)
+    unsigned first_slot = 0;
+    uint8_t first_name[PRESET_NAME_SIZE];
+    if ((session->capture && !query_active_slot(session, &first_slot, PRESET_COUNT)) ||
+        query_record(session, ACTIVE_PRESET_NAME_OFFSET, first_name, sizeof(first_name)))
         return 1;
+    decode_name(active, first_name, sizeof(first_name));
     for (unsigned index = 0; index < PRESET_COUNT; index++) {
         const char *error = query_preset_slot(session, index, &directory);
         if (error != NULL) {
@@ -678,8 +701,19 @@ int read_presets(struct session *session, const char *name, bool json)
             return 1;
         }
     }
-    if (session->capture)
+    if (session->capture) {
+        unsigned slot;
+        uint8_t last_name[PRESET_NAME_SIZE];
+        if (query_preset_availability(session, PRESET_COUNT))
+            return 1;
+        record_preset_flags(&directory, session->response + HEADER_SIZE + 1);
+        if (query_record(session, ACTIVE_PRESET_NAME_OFFSET, last_name, sizeof(last_name)) ||
+            !query_active_slot(session, &slot, PRESET_COUNT) || first_slot != slot ||
+            memcmp(first_name, last_name, sizeof(first_name)) != 0)
+            return 1;
+        directory.active_plus_one = slot + 1;
         session->capture->presets = directory;
+    }
     write_preset_directory(stdout, name, active, &directory, json);
     return 0;
 }

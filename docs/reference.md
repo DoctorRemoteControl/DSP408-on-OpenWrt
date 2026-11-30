@@ -449,8 +449,9 @@ Operation paths include the operation name in the URL. The `query` and
 list and `capabilities` are available without a DSP connection.
 In the persistent installation, channel status, matrix, EQ, dynamics,
 crossover, and FIR metadata reads use the verified RAM snapshot. The
-preset directory uses its cache when complete. FIR coefficients, meters,
-and diagnostic dumps are read from the DSP.
+preset directory uses its cache when complete, including the active slot and
+occupancy flags from startup. FIR coefficients, meters, and diagnostic dumps
+are read from the DSP.
 
 ```sh
 dsp_api=http://192.168.0.2:8080/cgi-bin/dsp/v1
@@ -486,7 +487,7 @@ curl -fsS -H 'X-HTTP-Method-Override: GET' "$dsp_api/live-meters"
 | `links-json` | | `inputs` and `outputs` with each channel's link state, group owner and members on DSP204, DSP206 and DSP408 V0104 and V0104P, and FIR408 V0113P and V0115P |
 | `fir-mode-json` | `channel=Out1` through `Out8` | Channel and active FIR/IIR mode |
 | `active-preset-slot` | | `F00` or the active user slot |
-| `presets-json` | | `active_name` and `slots` with user preset names. Slot counts are 19 for FIR408 V0113P, 20 for DSP408 V0104 and 30 for USB Mini and Mini Pro V010. V0104 and the two Mini profiles also report availability. |
+| `presets-json` | | `active_name` and `slots` with user preset names. Slot counts are 19 for FIR408 V0113P, 20 for DSP408 V0104 and 30 for USB Mini and Mini Pro V010. V0104, both Mini profiles, and broker-backed FIR408 directories also report availability. The broker returns the confirmed FIR408 slot in `active_slot`. |
 | `preset-name-json` | `value=active` or a user slot supported by the firmware | `slot` and `name` |
 
 `fir-backup` returns HTTP 409 when the DSP reports an empty first
@@ -585,9 +586,12 @@ Send `arg1=` for an unnamed slot. For `preset-store`, supply the user slot
 in `value`, the new name in `arg1`, and the previously read name in
 `arg2`. Send `arg2=` if the previous name was empty. Both requests accept the
 `settings_version` from `cached-status` when the action was confirmed.
-The router rejects either command with HTTP 409 if that version or the
-supplied slot name has changed. A recall updates the RAM snapshot after
-all 32 blocks pass validation. If the readback is invalid, the API reports
+For versioned requests, the broker checks the reviewed active slot, its original name bytes, and the
+target slot against fresh replies before writing. A changed selection, name,
+or occupancy returns HTTP 409. A failed check after the rename prevents the
+flash command. After recall, the broker publishes the 32 validated blocks
+once a final name and slot check confirms the same preset is still active.
+If the readback is invalid, the API reports
 HTTP 502 and the broker starts a new synchronization. A store reports
 success after confirming the target slot is occupied and the slot and
 active names match the requested name.
@@ -722,10 +726,10 @@ It reports `F00` for the factory preset and `U01` through the
 firmware's last user slot.
 
 `--recall-preset <F00|U01..U19> <IPv4> [Port]` loads the factory preset or
-a user slot and replaces the active configuration. After the DSP ACK,
-it checks the active slot number, reads all 32 configuration blocks, and
-checks the channel settings and compares the active name with the expected
-name. Use `--recall-preset-if-name <U01..U19> <Expected-Name> <IPv4> [Port]`
+an occupied user slot and replaces the active configuration. It checks user-slot
+occupancy before recall. After the ACK, it reads the active slot and all 32
+configuration blocks. It validates the channel settings, then checks the active
+name and slot again. Use `--recall-preset-if-name <U01..U19> <Expected-Name> <IPv4> [Port]`
 to compare the slot name before sending the recall command. If the name
 has changed, the command exits with code 3.
 
@@ -733,8 +737,9 @@ has changed, the command exits with code 3.
 active configuration to a user slot. The new name must be 1 to 14
 printable ASCII characters. Pass the exact current name read from the
 target slot, or `''` if the name was empty. If the name has changed
-before the first write, the command exits with code 3. After the DSP
-acknowledges `0x21`, the command sends the editor's `0x12` session notice
+before the first write, the command exits with code 3. When the rename ACK
+includes a slot, the program verifies that it is the active slot before sending
+the flash command. After the DSP acknowledges `0x21`, the command sends the editor's `0x12` session notice
 and waits for its acknowledgment. It checks the target slot's occupied flag in
 the 19-slot `0x22` reply, the target name, the active slot, and the active
 name. To check all saved parameters, recall the preset and compare the

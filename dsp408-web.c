@@ -651,6 +651,11 @@ static int respond_local_dsp(const char *socket_path, const char *operation)
     return 0;
 }
 
+static bool preset_directory_complete(const struct dsp_preset_directory *presets)
+{
+    return presets->slots == PRESET_ALL_SLOTS && presets->active_plus_one && presets->availability_known;
+}
+
 static int respond_cached_presets(const struct dsp_cache *cache, bool text)
 {
     char active[PRESET_NAME_SIZE + 1];
@@ -966,7 +971,7 @@ static int run_service_request(const char *binary, const char *address, const ch
                 if (cache.state != DSP_CACHE_READY)
                     return response_error("503 Service Unavailable", "The DSP is not ready. Waiting for synchronization.");
                 if (preset_directory) {
-                    if (cache.presets.slots == PRESET_ALL_SLOTS)
+                    if (preset_directory_complete(&cache.presets))
                         return respond_cached_presets(&cache, text);
                 } else {
                     cached_config = cache.config;
@@ -1045,7 +1050,7 @@ static int run_service_request(const char *binary, const char *address, const ch
             }
             // Another request may have filled the directory while this request was acquiring its loan.
             if (borrowed && preset_directory && load_web_dsp_cache(meter_socket, &cache) == 0 &&
-                cache.state == DSP_CACHE_READY && cache.presets.slots == PRESET_ALL_SLOTS) {
+                cache.state == DSP_CACHE_READY && preset_directory_complete(&cache.presets)) {
                 finish_dsp_session(&loan, true, NULL, false);
                 return respond_cached_presets(&cache, text);
             }
@@ -1095,7 +1100,8 @@ static int run_service_request(const char *binary, const char *address, const ch
         status = capture_cli(args, NULL, output, &length, borrowed ? &loan : NULL, capture, cached_config);
     }
     if (borrowed) {
-        bool preset_conflict = (store || recall) && status == PRESET_SLOT_CHANGED;
+        bool preset_conflict = (store || recall) &&
+                               (status == PRESET_SLOT_CHANGED || status == PRESET_OCCUPANCY_CHANGED);
         bool link_conflict = write && status == CROSSOVER_CHANNEL_LINKED;
         bool matrix_observed = write && (status == MATRIX_ROW_CHANGED ||
                                          (status == MATRIX_SETTINGS_UNSUPPORTED && !loan.reviewed));
@@ -1113,6 +1119,10 @@ static int run_service_request(const char *binary, const char *address, const ch
         close(lock);
     if (priority >= 0)
         close(priority);
+    if ((store || recall) && status == PRESET_CONTEXT_CHANGED)
+        return response_error("409 Conflict", "The active preset changed. Review the current settings and preset list.");
+    if ((store || recall) && status == PRESET_OCCUPANCY_CHANGED)
+        return response_error("409 Conflict", "Preset slot availability changed or the slot is empty. Review the preset list.");
     if ((store || recall) && status == PRESET_SLOT_CHANGED)
         return response_error("409 Conflict", "The name in the preset slot has changed. Reload the preset list.");
     if ((recall || store) && status != 0)
