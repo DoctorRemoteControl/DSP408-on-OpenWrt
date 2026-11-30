@@ -28,11 +28,20 @@ API_PATH = "/cgi-bin/dsp/v1"
 
 
 def web_assets(project=PROJECT):
-    modules = sorted(path.name for path in (project / "web").glob("*.js") if path.name != "live.js")
-    styles = sorted(path.name for path in (project / "web").glob("*.css"))
-    images = sorted(path.name for path in (project / "web").glob("*.svg"))
-    manifest = ("console-ui.json",) if (project / "web" / "console-ui.json").is_file() else ()
-    return (*styles, *images, "openapi.json", *manifest, *modules)
+    web = project / "web"
+    manifest = web / "console-ui.json"
+    if manifest.is_file():
+        names = json.loads(manifest.read_bytes())["sha256"].keys()
+        if any(not re.fullmatch(r"[a-z0-9][a-z0-9.-]*", name) for name in names):
+            raise ValueError("Expected flat filenames in the shared console manifest.")
+        # Each full-console entry supplies its own index.html with host-specific flags.
+        return ("openapi.json", manifest.name, *sorted(names - {"index.html"}))
+
+    # Older releases predate the shared console export.
+    modules = sorted(path.name for path in web.glob("*.js") if path.name != "live.js")
+    styles = sorted(path.name for path in web.glob("*.css"))
+    images = sorted(path.name for path in web.glob("*.svg"))
+    return (*styles, *images, "openapi.json", *modules)
 
 
 WEB_ASSETS = web_assets()

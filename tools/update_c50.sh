@@ -34,7 +34,9 @@ restore() {
     "$init" stop >&2 || return
     while IFS= read -r file; do
         if [ -f "$stage/old/$file" ]; then
-            mv -f "$stage/old/$file" "$base/$file" || return
+            if [ ! "$stage/old/$file" -ef "$base/$file" ]; then
+                mv -f "$stage/old/$file" "$base/$file" || return
+            fi
         else
             rm -f -- "$base/$file" || return
         fi
@@ -95,7 +97,10 @@ while IFS= read -r file; do
     [ ! -L "$base/$file" ]
     if [ -e "$base/$file" ]; then
         [ -f "$base/$file" ]
-        cp -p "$base/$file" "$stage/old/$file"
+        # Installation replaces each file by rename, so a hard link keeps its
+        # original contents and metadata without a second copy in flash.
+        ln "$base/$file" "$stage/old/$file" 2>/dev/null ||
+            cp -p "$base/$file" "$stage/old/$file"
     fi
 done < "$stage/new/UPDATE_FILES"
 

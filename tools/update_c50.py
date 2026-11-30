@@ -129,6 +129,14 @@ def run_update(command, verify):
                 raise RuntimeError(result or "Router commit could not be confirmed")
 
 
+def verify_web_files(files, get):
+    for name, (data, _) in files.items():
+        if name.startswith("www/"):
+            path = "/" + name.removeprefix("www/")
+            if get(path, limit=len(data) + 1) != (200, data):
+                raise ValueError(f"Unexpected content served for {name}")
+
+
 def apply_release(args, release, package):
     context, authorization = service_access(args.credentials)
     network = dict(listen=args.listen, http_port=args.http_port, https_port=args.https_port)
@@ -158,9 +166,7 @@ def apply_release(args, release, package):
 
         def verify():
             verify_service(snapshot[1], context, authorization, expected_spec=release.files["www/openapi.json"][0], **network)
-            for name, (data, _) in release.files.items():
-                if name.startswith("www/") and get("/" + name.removeprefix("www/")) != (200, data):
-                    raise ValueError(f"Unexpected content served for {name}")
+            verify_web_files(release.files, get)
             state = json.loads(subprocess.check_output(
                 [*setup, shlex.join(["ubus", "call", "service", "list",
                                      json.dumps({"name": Path(init).name})])], timeout=8))

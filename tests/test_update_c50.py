@@ -1,4 +1,5 @@
 import fcntl
+from hashlib import sha256
 from io import BytesIO
 import json
 from pathlib import Path
@@ -11,9 +12,10 @@ from unittest.mock import patch
 
 from install_web_service import fetch as fetch_service, service_access, verify_service
 from run_web_preview import PROJECT
+from run_web_service import console_files
 
 sys.path.insert(0, str(PROJECT / "tools"))
-from update_c50 import build_release, package_release, receive, run_update
+from update_c50 import build_release, package_release, receive, run_update, verify_web_files
 
 
 class UpdateTest(unittest.TestCase):
@@ -76,11 +78,43 @@ class UpdateTest(unittest.TestCase):
         self.assertEqual(release.files["dspctl"], (b"#!/bin/sh\n", 0o700))
 
         previous = build_release(project, revision, self.root, 8443)
+        self.assertEqual(previous.files["www/app.js"], (b"app.js", 0o644))
+        for name in ("www/console-ui.json", "www/live.html", "www/live.js"):
+            self.assertNotIn(name, previous.files)
         self.assertNotIn("www/wlan.html", previous.files)
         self.assertNotIn("www/settings-routing.js", previous.files)
         self.assertNotIn("www/control-icons.svg", previous.files)
         self.assertNotIn("dspctl", previous.files)
         self.assertEqual(json.loads(previous.files["www/release.json"][0])["git_commit"], revision)
+
+    def test_full_console_includes_every_pinned_asset_with_router_flags_at_the_entry(self):
+        web = PROJECT / "web"
+        manifest = json.loads((web / "console-ui.json").read_bytes())["sha256"]
+        files = console_files(b"binary", 8443)
+        for name, digest in manifest.items():
+            with self.subTest(name=name):
+                data, mode = files["www/" + name]
+                self.assertEqual(mode, 0o644)
+                if name == "index.html":
+                    opening = b'<body data-live-console="true" data-live-metering="true" data-live-edit-port="8443"'
+                    self.assertIn(opening, data)
+                    data = data.replace(opening, b"<body", 1)
+                self.assertEqual(sha256(data).hexdigest(), digest)
+
+    def test_update_compares_the_entire_served_release_file(self):
+        body = b"x" * (175 * 1024)
+        files = {"www/openapi.json": (body, 0o644)}
+        with patch("install_web_service.HTTPConnection") as connection:
+            response = connection.return_value.getresponse.return_value
+            response.status = 200
+            response.read.side_effect = BytesIO(body).read
+            verify_web_files(files, fetch_service)
+            response.read.assert_called_once_with(len(body) + 1)
+            for served in (body + b"!", body[:-1], body[:-1] + b"?"):
+                with self.subTest(size=len(served)):
+                    response.read.side_effect = BytesIO(served).read
+                    with self.assertRaisesRegex(ValueError, "Unexpected content served for www/openapi.json"):
+                        verify_web_files(files, fetch_service)
 
     def service(self):
         base = self.root / "service"
@@ -181,6 +215,44 @@ class UpdateTest(unittest.TestCase):
         self.assertEqual((web / "wlan.css").read_text(), "locally maintained style")
         self.assertTrue((web / "wlan.js").is_symlink())
         self.assertEqual((web / "custom.js").read_text(), "local")
+
+    def test_partial_replacement_restores_original_inodes_on_limited_flash(self):
+        base, init = self.service()
+        app = base / "www/app.js"
+        binary = base / "dsp408-info"
+        binary.write_bytes(b"installed binary")
+        binary.chmod(0o751)
+        app_inode = app.stat().st_ino
+        binary_inode = binary.stat().st_ino
+        # Fail the second rename after the first file has already been replaced.
+        with init.open("a") as script:
+            script.write(f'if [ "$1" = stop ]; then rm -f "{base}"/.update.*/new/dsp408-info; fi\n')
+
+        with self.assertRaisesRegex(RuntimeError, "^ROLLED_BACK$"):
+            self.apply(base, init, lambda: self.fail("Incomplete release reached readiness"))
+
+        self.assertEqual((app.read_bytes(), app.stat().st_ino), (b"old", app_inode))
+        self.assertEqual((binary.read_bytes(), binary.stat().st_ino), (b"installed binary", binary_inode))
+        self.assertEqual(binary.stat().st_mode & 0o777, 0o751)
+        self.assertEqual(list(base.glob(".update.*")), [])
+
+    def test_rollback_copies_the_original_when_a_hard_link_is_unavailable(self):
+        base, init = self.service()
+        app = base / "www/app.js"
+        app.chmod(0o640)
+        marker = self.root / "link-attempt"
+        transaction = self.transaction(base, init)
+        refuse_links = f'ln() {{ touch "{marker}"; return 1; }}; . "$0"'
+        command = [*transaction[:2], "-c", refuse_links, *transaction[2:]]
+
+        def reject():
+            self.assertEqual(app.read_bytes(), b"new")
+            raise ValueError("readiness failed")
+
+        with self.assertRaisesRegex(ValueError, "readiness failed"):
+            run_update(command, reject)
+        self.assertTrue(marker.exists())
+        self.assertEqual((app.read_bytes(), app.stat().st_mode & 0o777), (b"old", 0o640))
 
     def test_failed_health_check_restores_original_files(self):
         base, init = self.service()
