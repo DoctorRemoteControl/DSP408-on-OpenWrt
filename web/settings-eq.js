@@ -8,7 +8,7 @@ const settingsVersionPattern = /^[1-9][0-9]{0,18}$/;
 export const filterFields = [
   frequencyField(),
   numberField("Q", 0.4, 128),
-  numberField(t("Gain (dB)"), -12, 12),
+  { ...numberField(t("Gain (dB)"), -12, 12), storedDb: db => Math.trunc(db * 10) / 10 },
   selectField(t("Filter type"), ["peak", "low-shelf", "high-shelf", "lp6", "lp12", "hp6", "hp12", "allpass1", "allpass2"]),
   selectField("Bypass", [["off", t("Off")], ["on", t("On")]]),
 ];

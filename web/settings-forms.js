@@ -1,6 +1,6 @@
 import { t } from "./i18n.js";
 import { appendButton, button, displayDecimal, element, feedback, gainAtPosition, gainPosition,
-  makeField, readOnlyValues, showGainSliderValue, status } from "./settings-fields.js";
+  makeField, readOnlyValues, showGainSliderValue, status, updateDbPreview } from "./settings-fields.js";
 
 export function createSettingForms(device, { onStatusUpdate, sameView, settingSupported }) {
   const { cachedSettings, handleWriteError, invalidateStatus, liveWrites, postSetting, queueTask,
@@ -40,7 +40,10 @@ export function createSettingForms(device, { onStatusUpdate, sameView, settingSu
       field.value = String(gainPosition(Number(value)));
       showGainSliderValue(field);
     } else if (field.type === "checkbox") field.checked = value;
-    else field.value = value;
+    else {
+      field.value = value;
+      updateDbPreview(field);
+    }
   };
 
   function changeForm(panel, op, channel, token, getPayload, readBack, fieldValues, fields, action = t("Apply"),

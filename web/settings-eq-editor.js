@@ -1,5 +1,5 @@
 import { t } from "./i18n.js";
-import { button, channelLabel, displayDecimal, element, feedback, makeField, status } from "./settings-fields.js";
+import { button, channelLabel, displayDecimal, element, feedback, makeField, status, updateDbPreview } from "./settings-fields.js";
 import { createEqCurve } from "./settings-eq-curve.js";
 import { showWorkspaceDialog } from "./workspace-fullscreen.js";
 
@@ -234,6 +234,7 @@ export function openEqEditor(device, { channel, count, specs, readBands, onStatu
   }
 
   function render() {
+    updateDbPreview(controls[2].field);
     syncWriteAccess();
     for (const [index, control] of bandButtons.entries()) {
       control.setAttribute("aria-pressed", String(index === selected));
@@ -246,7 +247,7 @@ export function openEqEditor(device, { channel, count, specs, readBands, onStatu
       const change = drafts.get(index);
       if (!change?.valid) return band;
       const [frequency, q, gain, type, bypass] = change.values;
-      return { frequency_hz: Number(frequency), q: Number(q), gain_db: Number(gain), type, bypass: bypass === "on" };
+      return { frequency_hz: Number(frequency), q: Number(q), gain_db: specs[2].storedDb(Number(gain)), type, bypass: bypass === "on" };
     }), selected, saving, channelBypass);
   }
 

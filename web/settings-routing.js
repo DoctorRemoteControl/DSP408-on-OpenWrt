@@ -3,7 +3,14 @@ import { button, channelLabel, controlCard, displayDecimal, element, feedback, n
   status } from "./settings-fields.js";
 import { showWorkspaceDialog } from "./workspace-fullscreen.js";
 
-export const matrixGainField = (input) => numberField(`${input} (dB)`, -60, 0);
+export const matrixGainField = (input) => ({
+  ...numberField(`${input} (dB)`, -60, 0),
+  storedDb(db) {
+    let tenths = Math.trunc(db * 10);
+    if (tenths / 10 < db) tenths++;
+    return tenths < -200 ? -20 + Math.trunc((tenths + 200) / 5) / 2 : tenths / 10;
+  },
+});
 
 function matrixTable(inputIds, outputIds, channels, onSelect) {
   const table = element("table", "routing-table");

@@ -7,8 +7,11 @@ const ratioLabels = ["1:1.0", "1:1.1", "1:1.3", "1:1.5", "1:1.7", "1:2.0", "1:2.
   "1:3.5", "1:4.0", "1:5.0", "1:6.0", "1:8.0", "1:10", "1:20", t("Limit")];
 const compressorTypeLabels = ["Bypass", "LC6", "LC12", "HC6", "HC12", "1.0", "2.0", "3.0", "5.0", "10.0"];
 const indexedChoices = (labels) => labels.map((label, index) => [String(index), displayDecimal(label)]);
+const thresholdField = (max) => ({
+  ...numberField(t("Threshold (dB)"), -90, max), storedDb: db => Math.trunc(db * 2) / 2,
+});
 const dynamicsFields = [
-  numberField(t("Threshold (dB)"), -90, 20),
+  thresholdField(20),
   selectField(t("Ratio"), indexedChoices(ratioLabels)),
   numberField(t("Attack (ms)"), 1, 999, 1),
   numberField(t("Release (ms)"), 10, 3000, 1),
@@ -20,7 +23,7 @@ export const gate = {
   api: "gates-json",
   op: "gate",
   keys: ["threshold_db", "attack_ms", "release_ms", "hold_ms"],
-  fields: [numberField(t("Threshold (dB)"), -90, 0), dynamicsFields[2], dynamicsFields[3], numberField(t("Hold (ms)"), 10, 999, 1)],
+  fields: [thresholdField(0), dynamicsFields[2], dynamicsFields[3], numberField(t("Hold (ms)"), 10, 999, 1)],
 };
 export const compressor = {
   title: t("Input compressor"),

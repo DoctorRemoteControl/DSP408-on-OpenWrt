@@ -1,5 +1,6 @@
 import { locale, t } from "./i18n.js";
 let fieldId = 0;
+const dbPreviews = new WeakMap();
 const decimalSeparator = new Intl.NumberFormat(locale).formatToParts(1.1).find(({ type }) => type === "decimal").value;
 
 // Keep the DSP precision, including significant trailing zeros, in display-only values.
@@ -18,7 +19,10 @@ export function gainAtPosition(position) {
 }
 
 export function gainPosition(db) {
-  return db <= -20 ? Math.round(db * 2) + 120 : Math.round(db * 10) + 280;
+  const scale = db <= -20 ? 2 : 10;
+  const lower = Math.floor(db * scale);
+  const step = db >= (lower + 0.5) / scale ? lower + 1 : lower;
+  return step + (scale === 2 ? 120 : 280);
 }
 
 export function configureGainSlider(slider) {
@@ -74,6 +78,16 @@ export function controlCard(parent, title) {
   return panel;
 }
 
+export function updateDbPreview(field) {
+  const preview = dbPreviews.get(field);
+  if (!preview) return;
+  const db = field.valueAsNumber;
+  const stored = Number.isFinite(db) && field.validity.valid ? preview.storedDb(db) : undefined;
+  const visible = stored !== undefined && stored !== db;
+  preview.output.hidden = !visible;
+  preview.output.textContent = visible ? t("DSP step · {0} dB", displayDecimal((stored || 0).toFixed(1))) : "";
+}
+
 export function makeField(spec) {
   const label = element("label", "field");
   const caption = element("span", "", spec.label);
@@ -104,6 +118,15 @@ export function makeField(spec) {
     if (spec.type === "number") field.inputMode = spec.step === 1 || spec.step === 32 ? "numeric" : "decimal";
   }
   label.append(field);
+  if (spec.storedDb) {
+    const output = element("output");
+    output.hidden = true;
+    output.id = `db-step-${fieldId}`;
+    field.setAttribute("aria-describedby", output.id);
+    dbPreviews.set(field, { storedDb: spec.storedDb, output });
+    field.addEventListener("input", () => updateDbPreview(field));
+    label.append(output);
+  }
   return { label, field };
 }
 
