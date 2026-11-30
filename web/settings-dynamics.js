@@ -16,7 +16,7 @@ const dynamicsFields = [
   selectField(t("Ratio"), indexedChoices(ratioLabels)),
   numberField(t("Attack (ms)"), 1, 999, 1),
   numberField(t("Release (ms)"), 10, 3000, 1),
-  numberField(t("Knee (dB)"), 0, 12, 1),
+  { ...numberField(t("Knee (dB)"), 0, 12, 1), storedDb: db => storedDbStep(db, "knee") },
 ];
 const dynamicsKeys = ["threshold_db", "ratio", "attack_ms", "release_ms", "knee_db"];
 export const gate = {

@@ -27,6 +27,7 @@ export function dbInRange(value, min, max) {
 export function storedDbStep(value, control) {
   const d = decimalHundredths(value);
   if (!d) return NaN;
+  if (control === "knee") return d.tail || d.whole % 100 ? NaN : d.whole / 100;
   if (control === "gain") {
     const lower = d.whole - (d.tail < 0 ? 1 : 0);
     const step = lower < -2000 ? 50 : 10;

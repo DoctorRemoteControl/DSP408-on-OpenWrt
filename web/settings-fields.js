@@ -92,9 +92,12 @@ export function updateDbPreview(field) {
   if (!preview) return;
   const { value } = field;
   const inRange = dbInRange(value, preview.spec.min, preview.spec.max);
-  field.setCustomValidity(value && !inRange ? t("Enter a value from {0} to {1} dB.", preview.spec.min, preview.spec.max) : "");
-  const stored = inRange ? preview.spec.storedDb(value) : undefined;
-  const visible = stored !== undefined && !dbInRange(value, stored, stored);
+  const stored = inRange ? preview.spec.storedDb(value) : NaN;
+  let error = "";
+  if (value && !inRange) error = t("Enter a value from {0} to {1} dB.", preview.spec.min, preview.spec.max);
+  else if (inRange && !Number.isFinite(stored)) error = t("Enter a whole number of dB.");
+  field.setCustomValidity(error);
+  const visible = Number.isFinite(stored) && !dbInRange(value, stored, stored);
   preview.output.hidden = !visible;
   preview.output.textContent = visible ? t("DSP step · {0} dB", displayDecimal((stored || 0).toFixed(1))) : "";
 }
