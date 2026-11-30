@@ -1310,7 +1310,7 @@ static void print_matrix_row_json(unsigned channel, unsigned route, const unsign
     for (unsigned input = IN_A; input < input_count; input++) {
         printf("%s{\"channel\":\"%s\",\"enabled\":%s,\"gain_db\":",
                input == IN_A ? "" : ",", channels[input], route & (1u << input) ? "true" : "false");
-        if (gains)
+        if (gains && gains[input] <= MATRIX_GAIN_RAW_MAX)
             printf("%.1f}", gain_db(gains[input]));
         else
             fputs("null}", stdout);
@@ -1366,7 +1366,7 @@ int read_matrix(struct session *session, const char *name, bool json)
                 fprintf(stderr, "DSP matrix %s: %s\n", channels[channel], error);
                 return 1;
             }
-            if (!valid_compact_matrix_row(channel, record))
+            if (!check_raw(channel, SET_ROUTE, read_u16(record), COMPACT_ROUTE_MASK_MAX))
                 return 1;
             state[row].route = read_u16(record);
             for (unsigned input = 0; input < input_count; input++)
@@ -1402,8 +1402,6 @@ int read_matrix(struct session *session, const char *name, bool json)
                 }
             }
             state[row].gain[input] = read_u16(data + gain.offset);
-            if (!check_raw(channel, SET_MATRIX_GAIN, state[row].gain[input], MATRIX_GAIN_RAW_MAX))
-                return 1;
         }
     }
 
@@ -1416,8 +1414,13 @@ int read_matrix(struct session *session, const char *name, bool json)
         }
         printf("%s Route ", channels[channel]);
         print_route(state[row].route);
-        for (unsigned input = IN_A; input < input_count; input++)
-            printf("  %s %.1f dB", channels[input], gain_db(state[row].gain[input]));
+        for (unsigned input = IN_A; input < input_count; input++) {
+            unsigned raw = state[row].gain[input];
+            if (raw <= MATRIX_GAIN_RAW_MAX)
+                printf("  %s %.1f dB", channels[input], gain_db(raw));
+            else
+                printf("  %s unknown", channels[input]);
+        }
         putchar('\n');
     }
     if (json)

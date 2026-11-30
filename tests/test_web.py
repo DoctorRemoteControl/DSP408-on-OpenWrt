@@ -1531,6 +1531,9 @@ printf '{"operation":"%s"}\n' "$PATH_INFO"
 
     def test_v0104_http_matrix_returns_stored_gain_for_inactive_crosspoints(self):
         blocks = v0104_matrix_blocks()
+        last = bytearray(blocks[0x1A][7:-3])
+        struct.pack_into("<H", last, 20, 0xFFFF)
+        blocks[0x1A] = configuration_frame(0x1A, last)
         result = self.request([*zip(REQUESTS, V0104_RESPONSES, strict=True),
                                *((block_request(index), frame) for index, frame in blocks.items())],
                               path_info="/v1/matrix-json")
@@ -1541,6 +1544,9 @@ printf '{"operation":"%s"}\n' "$PATH_INFO"
                          {"channel": "InB", "enabled": False, "gain_db": -20.5})
         self.assertEqual(reply["outputs"][3]["inputs"][1],
                          {"channel": "InB", "enabled": True, "gain_db": -3.9})
+
+        self.assertEqual(reply["outputs"][-1]["inputs"][-1],
+                         {"channel": "InD", "enabled": True, "gain_db": None})
 
     def test_presets_json_preserves_names_and_normalizes_slot_selectors(self):
         server = self.start_preview_dsp()

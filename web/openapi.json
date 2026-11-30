@@ -3226,10 +3226,10 @@
           "channel": {"type": "string", "enum": ["InA", "InB", "InC", "InD"]},
           "enabled": {"type": "boolean"},
           "gain_db": {
-            "type": "number",
+            "type": ["number", "null"],
             "minimum": -60,
             "maximum": 0,
-            "description": "Stored matrix gain in dB. The value is included even when the route is inactive."
+            "description": "Stored gain in dB, including inactive routes. Null means the gain word is outside the decoded range."
           }
         },
         "required": ["channel", "enabled", "gain_db"],

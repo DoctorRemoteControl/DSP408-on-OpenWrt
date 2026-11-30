@@ -2167,21 +2167,30 @@ class InfoTest(unittest.TestCase):
         self.assertEqual(lines[1], "Out1 Route InA+InC InA -60.0 dB InB -20.5 dB InC -20.0 dB InD -19.9 dB")
         self.assertEqual(lines[2], "Out2 Route off InA -16.0 dB InB -15.9 dB InC -15.8 dB InD -15.7 dB")
 
-    def test_v0104_matrix_rejects_invalid_data_without_reporting_partial_rows(self):
+    def test_v0104_matrix_rejects_truncated_block_without_partial_output(self):
+        blocks = v0104_matrix_blocks()
+        requests = (*REQUESTS, *(block_request(i) for i in blocks if i <= 0x12))
+        responses = (*V0104_RESPONSES, *(frame for i, frame in blocks.items() if i < 0x12),
+                     configuration_frame(0x12, bytes(48)))
+        result = self.exchange(responses, options=("--matrix-json",), requests=requests)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("unexpected block reply length", result.stderr)
+
+    def test_v0104_matrix_preserves_route_when_one_gain_is_unknown(self):
         blocks = v0104_matrix_blocks()
         last = bytearray(blocks[0x1A][7:-3])
         struct.pack_into("<H", last, 20, 281)
-        for index, invalid, message in (
-            (0x12, configuration_frame(0x12, bytes(48)), "unexpected block reply length"),
-            (0x1A, configuration_frame(0x1A, last), "invalid raw Matrix-Gain value 281"),
-        ):
-            with self.subTest(block=index):
-                requests = (*REQUESTS, *(block_request(i) for i in blocks if i <= index))
-                responses = (*V0104_RESPONSES, *(frame for i, frame in blocks.items() if i < index), invalid)
-                result = self.exchange(responses, options=("--matrix-json",), requests=requests)
-                self.assertEqual(result.returncode, 1, result.stderr)
-                self.assertEqual(result.stdout, "")
-                self.assertIn(message, result.stderr)
+        blocks[0x1A] = configuration_frame(0x1A, last)
+        result = self.exchange((*V0104_RESPONSES, *blocks.values()), options=("--matrix-json",),
+                               requests=(*REQUESTS, *(block_request(i) for i in blocks)))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        outputs = json.loads(result.stdout)["outputs"]
+        self.assertEqual(len(outputs), 8)
+        self.assertEqual(outputs[-1]["inputs"][-2:], [
+            {"channel": "InC", "enabled": False, "gain_db": -0.1},
+            {"channel": "InD", "enabled": True, "gain_db": None},
+        ])
 
     def test_v0104_matrix_write_options_stop_after_identification(self):
         for options in (("--set-route", "Out1", "InA+InC"), ("--set-matrix-gain", "Out1", "InA", "-1")):
@@ -2202,12 +2211,16 @@ class InfoTest(unittest.TestCase):
         self.assertEqual(rows[3], "Out3 Route off InA -60.0 dB InB -20.5 dB InC -19.9 dB InD -2.4 dB")
         self.assertEqual(rows[8], "Out8 Route InB InA 0.0 dB InB 0.0 dB InC 0.0 dB InD -0.1 dB")
 
-    def test_matrix_rejects_out_of_range_fields_without_printing_partial_rows(self):
-        for offset, value in ((32, b"\x10"), (40, b"\x19\x01")):
-            with self.subTest(offset=offset, value=value.hex()):
-                result = self.read_matrix({0x1A: block_fields(0x1A, (offset, value))})
-                self.assertEqual(result.returncode, 1, result.stderr)
-                self.assertEqual(result.stdout, "")
+    def test_matrix_rejects_invalid_fir_route_mask(self):
+        result = self.read_matrix({0x1A: block_fields(0x1A, (32, bytes([0x10])))})
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(result.stdout, "")
+
+    def test_fir_matrix_prints_confirmed_routes_and_unknown_gain(self):
+        result = self.read_matrix({0x1A: block_fields(0x1A, (40, bytes.fromhex("19 01")))})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(" ".join(result.stdout.splitlines()[-1].split()),
+                         "Out8 Route InB InA 0.0 dB InB 0.0 dB InC 0.0 dB InD unknown")
 
     def read_crossovers(self, changed=None, structured=False):
         blocks = BLOCKS | (changed or {})
@@ -4137,7 +4150,7 @@ class InfoTest(unittest.TestCase):
         self.assertEqual(reply.returncode, 0, reply.stderr)
         self.assertIn("ACK and readback confirmed", reply.stdout)
 
-    def test_compact_matrix_rejects_unknown_rows_without_partial_read(self):
+    def test_compact_matrix_rejects_unknown_mask_and_preserves_routes_with_unknown_gain(self):
         identity = compact_v0104_handshake("DSP204 V0104P")
         indices = (6, 8, 10, 12)
         for address, word in ((604, 0x8001), (608, 281)):
@@ -4146,9 +4159,16 @@ class InfoTest(unittest.TestCase):
                 struct.pack_into("<H", data, address, word)
                 reply = self.exchange((*identity, *compact_crossover_frames(data, indices)),
                                       options=("--matrix-json",), requests=(*REQUESTS, *map(block_request, indices)))
-                self.assertEqual(reply.returncode, 1)
-                self.assertIn("invalid raw", reply.stderr)
-                self.assertEqual(reply.stdout, "")
+                if address == 604:
+                    self.assertEqual(reply.returncode, 1)
+                    self.assertIn("invalid raw", reply.stderr)
+                    self.assertEqual(reply.stdout, "")
+                else:
+                    self.assertEqual(reply.returncode, 0, reply.stderr)
+                    self.assertEqual(json.loads(reply.stdout)["outputs"][-1]["inputs"], [
+                        {"channel": "InA", "enabled": True, "gain_db": -19.7},
+                        {"channel": "InB", "enabled": True, "gain_db": None},
+                    ])
 
     def test_compact_matrix_requires_exact_ack_and_unchanged_companion_data(self):
         data = compact_matrix_data(6)
