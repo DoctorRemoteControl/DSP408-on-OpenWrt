@@ -20,6 +20,7 @@ Open **Assistant** on the connected console, enter your OpenAI API key, and sele
 | Your setup | Start here |
 | --- | --- |
 | Archer C50 v6 and an Ethernet FIR408 | [Install the persistent service](docs/installation.md) for the phone console, SSH and HTTP API. |
+| Several Ethernet or USB DSPs | [Configure additional devices](docs/installation.md#monitor-and-control-several-dsps) for the shared level overview and individual controls. |
 | A supported LAN DSP for channel link edits | [Install the LAN link editor](docs/installation.md#install-the-lan-channel-link-editor) or use the direct CLI. [Firmware and workflow](docs/channel-links.md#lan) |
 | A 4x4 Mini or Mini Pro attached over USB | [Build and run the USB CLI](#mini-and-mini-pro-over-usb) on the USB host. |
 | A Linux PC without a DSP attached | Run `make mini-preview` to try both Mini models and their preset workflows in a local browser simulator. [Simulator guide](docs/mini-usb-meters.md#try-presets-in-the-local-simulator) |

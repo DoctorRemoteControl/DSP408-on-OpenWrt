@@ -38,7 +38,8 @@ class UsbTransportTests(unittest.TestCase):
         self.lock = Path(directory.name) / "dsp.lock"
         self.meter_socket = Path(directory.name) / "meter.sock"
 
-    def run_usb(self, options=(), exchanges=(), bad_descriptor=False, *, suffix=(), env_extra=None, body=None):
+    def run_usb(self, options=(), exchanges=(), bad_descriptor=False, *, suffix=(), env_extra=None, body=None,
+                path=DEVICE):
         host, device = socket.socketpair(type=socket.SOCK_DGRAM)
         with host, device:
             device.settimeout(2)
@@ -47,7 +48,7 @@ class UsbTransportTests(unittest.TestCase):
             if bad_descriptor:
                 env["DSP408_TEST_HIDRAW_BAD_DESCRIPTOR"] = "1"
             with subprocess.Popen(
-                [*RUNNER, *options, "--usb-device", DEVICE, *suffix],
+                [*RUNNER, *options, "--usb-device", path, *suffix],
                 env=env, pass_fds=(host.fileno(),),
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
             ) as process:
@@ -113,6 +114,19 @@ class UsbTransportTests(unittest.TestCase):
         self.assertEqual(status, 0, err)
         blocks = json.loads(out)["blocks"]
         self.assertEqual([bytes.fromhex(block["raw_hex"]) for block in blocks], list(BLOCKS.values()))
+
+    def test_stable_usb_alias_accepts_only_a_hidraw_target(self):
+        alias = "/dev/dsp408/stage-test"
+        result, output, error = self.run_usb(("--meters-json",), handshake() + [(METER_REQUEST, [METER_RESPONSE])],
+                                             path=alias, env_extra={"DSP408_TEST_USB_ALIAS_TARGET": DEVICE})
+        self.assertEqual(result, 0, error)
+        self.assertEqual(json.loads(output)["firmware"], "FIR408 V0113P")
+        for target in ("../hidraw999999991", "/dev/null"):
+            with self.subTest(target=target):
+                result, _, error = self.run_usb(("--meters-json",), path=alias,
+                                               env_extra={"DSP408_TEST_USB_ALIAS_TARGET": target})
+                self.assertEqual(result, 1)
+                self.assertIn("USB alias must point to an absolute /dev/hidrawN path", error)
 
     def test_reads_meters_as_json(self):
         status, out, err = self.run_usb(("--meters-json",), handshake() + [(METER_REQUEST, [METER_RESPONSE])])

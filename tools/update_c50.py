@@ -36,7 +36,7 @@ class Release(NamedTuple):
     files: dict[str, tuple[bytes, int]]
 
 
-def build_release(project, ref, toolchain, https_port):
+def build_release(project, ref, toolchain, https_port, *, usb=False):
     git = ["git", "-C", str(project)]
     revision = subprocess.check_output(
         [*git, "rev-parse", "--verify", "--end-of-options", ref + "^{commit}"],
@@ -50,10 +50,11 @@ def build_release(project, ref, toolchain, https_port):
         with tarfile.open(fileobj=BytesIO(source)) as archive:
             archive.extractall(checkout, filter="data")
         subprocess.run(["make", "test"], cwd=checkout, check=True)
-        subprocess.run(["make", "BUILD_DIR=build/openwrt", f"CC={compiler}",
+        subprocess.run(["make", "BUILD_DIR=build/openwrt", f"USB={int(usb)}", f"CC={compiler}",
                         "CFLAGS=-Os -flto -std=c11 -Wall -Wextra -Wpedantic", "LDFLAGS=-s"],
                        cwd=checkout, env=dict(os.environ, STAGING_DIR=str(toolchain.resolve())), check=True)
-        files = console_files(checkout / "build/openwrt/dsp408-info", https_port, checkout)
+        location = "build/openwrt/usb" if usb else "build/openwrt"
+        files = console_files(checkout / location / "dsp408-info", https_port, checkout)
     digests = {name: sha256(body).hexdigest() for name, (body, _) in files.items()}
     manifest = {"git_commit": revision, "sha256": digests}
     files["www/release.json"] = ((json.dumps(manifest, sort_keys=True) + "\n").encode(), 0o644)
@@ -195,6 +196,7 @@ def main():
     parser.add_argument("--toolchain", type=Path, required=True)
     parser.add_argument("--ref", default="HEAD", help="committed Git revision")
     parser.add_argument("--build-only", action="store_true", help="build a local archive without connecting to the C50")
+    parser.add_argument("--usb", action="store_true", help="build the USB-enabled DSP408 binary")
     parser.add_argument("--router", default="archer-c50", help="OpenSSH alias")
     parser.add_argument("--credentials", type=Path, default=Path.home() / ".local/share/dsp408/web-access")
     parser.add_argument("--listen", type=IPv4Address, default=IPv4Address(LISTEN))
@@ -209,10 +211,11 @@ def main():
                            {args.http_port, args.https_port} & {HTTP_PORT, HTTPS_PORT}):
         parser.error("a staging service requires its own directory and ports")
     try:
-        release = build_release(PROJECT, args.ref, args.toolchain, args.https_port)
+        release = build_release(PROJECT, args.ref, args.toolchain, args.https_port, usb=args.usb)
         package = package_release(release.files)
         if args.build_only:
-            target = PROJECT / "build/releases" / f"{release.revision}-{args.https_port}.tar"
+            suffix = "-usb" if args.usb else ""
+            target = PROJECT / "build/releases" / f"{release.revision}-{args.https_port}{suffix}.tar"
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(package)
             print(target)

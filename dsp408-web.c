@@ -307,7 +307,7 @@ static bool preset_write_operation(const char *operation)
     return strcmp(operation, "preset-recall") == 0 || strcmp(operation, "preset-store") == 0;
 }
 
-static int respond_api_index(bool write_enabled, bool has_meter_socket, bool usb)
+static int respond_api_index(bool write_enabled, bool has_meter_socket, bool usb, bool scoped)
 {
     response_headers("200 OK");
     printf("\r\n{\"version\":1,\"openapi\":\"/openapi.json\",\"write_enabled\":%s,\"read\":{",
@@ -328,8 +328,9 @@ static int respond_api_index(bool write_enabled, bool has_meter_socket, bool usb
         fputs(",\"cached-status\":{\"query\":[],\"response\":\"json\"},"
               "\"refresh-status\":{\"query\":[],\"response\":\"json\"}", stdout);
     if (write_enabled && !usb)
-        fputs(",\"link-edit-capabilities\":{\"query\":[],\"response\":\"json\"},"
-              "\"wlan-status\":{\"query\":[],\"response\":\"json\"},"
+        fputs(",\"link-edit-capabilities\":{\"query\":[],\"response\":\"json\"}", stdout);
+    if (write_enabled && !usb && !scoped)
+        fputs(",\"wlan-status\":{\"query\":[],\"response\":\"json\"},"
               "\"wlan-scan\":{\"query\":[],\"response\":\"json\"}", stdout);
     fputs("},\"write\":{", stdout);
     if (write_enabled && !usb) {
@@ -361,8 +362,10 @@ static int respond_api_index(bool write_enabled, bool has_meter_socket, bool usb
     if (write_enabled && !usb) {
         fputs(",\"fir-upload\":{\"query\":", stdout);
         print_api_parameters(CHANNEL_WRITE_FIELDS);
-        fputs(",\"optional_query\":[\"settings_version\"],\"content_type\":\"text/plain\"},"
-              "\"wlan-connect\":{\"form\":", stdout);
+        fputs(",\"optional_query\":[\"settings_version\"],\"content_type\":\"text/plain\"}", stdout);
+    }
+    if (write_enabled && !usb && !scoped) {
+        fputs(",\"wlan-connect\":{\"form\":", stdout);
         print_api_parameters(WLAN_CONNECT_FIELDS);
         putchar('}');
     }
@@ -794,6 +797,7 @@ int run_web_cgi(const char *binary, const char *address, const char *port,
                 const char *usb_device)
 {
     bool usb = usb_device != NULL;
+    bool scoped = getenv("DSP408_DEVICE_SCOPE") != NULL;
     const char *method = getenv("REQUEST_METHOD");
     const char *query = getenv("QUERY_STRING");
     const char *path = getenv("PATH_INFO");
@@ -813,7 +817,7 @@ int run_web_cgi(const char *binary, const char *address, const char *port,
     if (usb && write && (!usb_preset_writes || (path_operation && !preset_write_operation(path_operation))))
         return response_error("403 Forbidden", "USB writes are limited to supported preset operations.");
     const char *wlan = wlan_action(path_operation);
-    if (usb && wlan)
+    if ((usb || scoped) && wlan)
         return response_error("404 Not Found", "Unknown API operation.");
     if (wlan && *origin == '\0')
         return response_error("403 Forbidden", "Sign in over HTTPS to use Wi-Fi uplink settings.");
@@ -825,7 +829,7 @@ int run_web_cgi(const char *binary, const char *address, const char *port,
     } else if (!method || strcmp(method, "GET") != 0) {
         return method_not_allowed(usb && !usb_preset_writes);
     } else if (versioned && *query == '\0') {
-        return respond_api_index(*origin != '\0', meter_socket != NULL, usb);
+        return respond_api_index(*origin != '\0', meter_socket != NULL, usb, scoped);
     }
     if (path_operation && !write && !wlan && !link_edit_operation(path_operation) && !find_read(path_operation) &&
         !(meter_socket && local_dsp_operation(path_operation, usb)))

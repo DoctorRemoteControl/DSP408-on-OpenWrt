@@ -1,7 +1,9 @@
 """Package the persistent HTTP reader and authenticated HTTPS DSP408 console."""
 
 from io import BytesIO
+from dataclasses import dataclass
 from ipaddress import IPv4Address
+import json
 from pathlib import Path
 import re
 import shlex
@@ -17,6 +19,68 @@ METER_RUNTIME = "/tmp/dsp408-meter"
 EMPTY_STATUS_SAMPLE = b'{"status":null}\n'
 STAGE_BASE = re.compile(r"/tmp/dsp408-stage\.[A-Za-z0-9]{8}")
 CRYPT_HASH = re.compile(r"\$[0-9][0-9A-Za-z]?\$(?:[0-9A-Za-z./=+-]+\$)*[0-9A-Za-z./+-]+")
+DEVICE_ID = r"[a-z0-9][a-z0-9-]{0,23}"
+
+
+@dataclass(frozen=True)
+class ConfiguredDevice:
+    id: str
+    label: str
+    transport: str
+    arguments: tuple[str, ...]
+    broker: bool = False
+
+    def paths(self, base: str) -> tuple[str, str]:
+        if self.id == "default":
+            return meter_paths(base)
+        runtime = Path(meter_paths(base)[1]).parent
+        return str(runtime / f"device-{self.id}.lock"), str(runtime / f"device-{self.id}.sock")
+
+
+def unicast_address(address):
+    parsed = IPv4Address(address)
+    if parsed.is_unspecified or parsed.is_multicast or int(parsed) == 0xffffffff:
+        raise ValueError("Expected a unicast IPv4 address.")
+    return str(parsed)
+
+
+def configured_devices(address: str, port: int, devices) -> list[ConfiguredDevice]:
+    default = ConfiguredDevice("default", "DSP408", "tcp", (address, str(port)))
+    targets = [default]
+    ids = {default.id}
+    endpoints = {default.arguments}
+    if not isinstance(devices, (tuple, list)):
+        raise ValueError("Expected a list of additional DSPs.")
+    for record in devices:
+        if not isinstance(record, dict):
+            raise ValueError("Expected an object for each DSP.")
+        device_id, label, transport = (record.get(field) for field in ("id", "label", "transport"))
+        if not isinstance(device_id, str) or not re.fullmatch(DEVICE_ID, device_id) or device_id in ids:
+            raise ValueError("Each DSP needs a unique id of up to 24 lowercase letters, digits or hyphens.")
+        if not isinstance(label, str) or not label.strip() or len(label) > 80 or not label.isprintable():
+            raise ValueError(f"DSP {device_id} needs a printable label of up to 80 characters.")
+        extra = record.keys() - {"id", "label", "transport"}
+        broker = record.get("broker", False)
+        if transport == "tcp" and not extra - {"address", "port", "broker"}:
+            address_value, port_value = record.get("address"), record.get("port", 9761)
+            if (not isinstance(address_value, str) or type(port_value) is not int or
+                    not 1 <= port_value <= 65535 or type(broker) is not bool):
+                raise ValueError(f"Check the Ethernet address, port and broker setting for DSP {device_id}.")
+            arguments = (unicast_address(address_value), str(port_value))
+        elif transport == "usb" and extra == {"device"}:
+            path = record["device"]
+            if not isinstance(path, str) or not re.fullmatch(r"/dev/dsp408/" + DEVICE_ID, path):
+                raise ValueError(f"DSP {device_id} needs a stable USB alias under /dev/dsp408/.")
+            arguments = ("--usb-device", path)
+        else:
+            raise ValueError(f"Invalid transport or fields for DSP {device_id}.")
+        # The primary TCP target and any added target must never share a physical session.
+        if arguments in endpoints:
+            raise ValueError(f"DSP {device_id} duplicates another configured target.")
+        ids.add(device_id)
+        endpoints.add(arguments)
+        targets.append(ConfiguredDevice(device_id, label, transport, arguments, broker))
+    return targets
 
 
 def page_with_attributes(path: Path, attributes: bytes) -> bytes:
@@ -40,6 +104,10 @@ def console_files(binary: bytes | Path, https_port: int, project: Path = PROJECT
     )
     files = {name: (source.read_bytes() if isinstance(source, Path) else source, mode)
              for name, source, mode in contents}
+    adapter = web / "console-adapter.js"
+    if adapter.is_file():
+        files["www/console-adapter.js"] = (adapter.read_bytes(), 0o644)
+        files["www/devices.html"] = (page_with_attributes(web / "index.html", b'data-console-host="true"'), 0o644)
     # Earlier releases had the Wi-Fi form inside Diagnostics.
     wlan = web / "wlan"
     if wlan.is_dir():
@@ -55,15 +123,11 @@ def console_files(binary: bytes | Path, https_port: int, project: Path = PROJECT
 def service_archive(binary: bytes | Path, sample: bytes | Path | None, cert_der: bytes | Path,
                     key_der: bytes | Path, password_hash: str, *, address: str = "192.168.0.166",
                     dsp_port: int = 9761, listen: str = "192.168.0.2", http_port: int = 8080,
-                    https_port: int = 8443, base: str = SERVICE_BASE) -> bytes:
+                    https_port: int = 8443, base: str = SERVICE_BASE, devices=()) -> bytes:
     """Return an uncompressed tar archive relative to the service directory."""
     if base != SERVICE_BASE and not STAGE_BASE.fullmatch(base):
         raise ValueError("Expected the installed service directory or an OpenWrt staging directory.")
-    for label, ip in (("DSP", address), ("Listen", listen)):
-        parsed = IPv4Address(ip)
-        if parsed.is_unspecified or parsed.is_multicast or int(parsed) == 0xffffffff:
-            raise ValueError(f"{label} address must be a unicast IPv4 address.")
-    address, listen = str(IPv4Address(address)), str(IPv4Address(listen))
+    address, listen = unicast_address(address), unicast_address(listen)
     for label, port in (("DSP", dsp_port), ("HTTP", http_port), ("HTTPS", https_port)):
         if type(port) is not int or not 1 <= port <= 65535:
             raise ValueError(f"{label} port must be between 1 and 65535.")
@@ -75,9 +139,11 @@ def service_archive(binary: bytes | Path, sample: bytes | Path | None, cert_der:
     sample_data = sample.read_bytes() if isinstance(sample, Path) else sample
     if sample_data is not None:
         check_sample(sample_data, console=True)
-    wrapper = cgi_wrapper(base, address, dsp_port, listen, http_port, https_port)
-    init = procd_script(base, listen, http_port, https_port, address, dsp_port, meters_only=sample_data is None)
+    wrapper = cgi_wrapper(base, address, dsp_port, listen, http_port, https_port, devices=devices)
+    init = procd_script(base, listen, http_port, https_port, address, dsp_port,
+                        meters_only=sample_data is None, devices=devices)
     assets = console_files(binary, https_port)
+    requirements = (("usb-required", b"1\n", 0o600),) if any(device["transport"] == "usb" for device in devices) else ()
     payload = BytesIO()
     with tarfile.open(fileobj=payload, mode="w", format=tarfile.USTAR_FORMAT) as bundle:
         for name in ("www", "www/cgi-bin"):
@@ -92,6 +158,7 @@ def service_archive(binary: bytes | Path, sample: bytes | Path | None, cert_der:
             ("init.dsp408", init.encode(), 0o755),
             ("www/cgi-bin/dsp", wrapper.encode(), 0o755),
             (f"www/{STATUS_SAMPLE}", EMPTY_STATUS_SAMPLE if sample_data is None else sample_data, 0o644),
+            *requirements,
             *((name, data, mode) for name, (data, mode) in assets.items()),
         ):
             data = source.read_bytes() if isinstance(source, Path) else source
@@ -111,15 +178,24 @@ def meter_paths(base: str) -> tuple[str, str]:
 
 
 def cgi_wrapper(base: str, address: str, dsp_port: int, listen: str, http_port: int,
-                https_port: int) -> str:
+                https_port: int, *, devices=()) -> str:
     names = (listen, "archer-c50.lan", "dsp408.lan")
 
     def hosts(port: int, default: int) -> str:
         explicit = tuple(f"{name}:{port}" for name in names)
         return "|".join(map(shlex.quote, names + explicit if port == default else explicit))
 
-    command = shlex.join([f"{base}/dsp408-info", "--cgi", address, str(dsp_port)])
-    paths = shlex.join(meter_paths(base))
+    targets = configured_devices(address, dsp_port, devices)
+    listing = json.dumps({"devices": [
+        {"id": target.id, "label": target.label, "transport": target.transport} for target in targets
+    ]}, separators=(",", ":"))
+    binary = shlex.quote(f"{base}/dsp408-info")
+    routes = "\n".join(
+        f'        {target.id}) exec {binary} --cgi {shlex.join(target.arguments)} "$origin" '
+        f'{shlex.join(target.paths(base))} ;;'
+        for target in targets
+    )
+    default = targets[0]
     return rf'''#!/bin/sh
 reject() {{
     printf 'Status: %s\r\nContent-Type: application/json; charset=utf-8\r\nCache-Control: no-store\r\n' "$1"
@@ -157,19 +233,52 @@ esac
 
 # Browsers require a preflight before sending this header to another origin.
 [ "${{HTTP_X_HTTP_METHOD_OVERRIDE-}}" = "$method" ] || reject '403 Forbidden'
-unset HTTP_AUTHORIZATION HTTP_AUTH_USER HTTP_AUTH_PASS
-exec {command} "$origin" {paths}
+unset HTTP_AUTHORIZATION HTTP_AUTH_USER HTTP_AUTH_PASS DSP408_DEVICE_SCOPE
+case "${{PATH_INFO-}}" in
+    /v1/devices)
+        [ "$method" = GET ] || reject '405 Method Not Allowed' GET
+        [ -z "${{QUERY_STRING-}}" ] || reject '400 Bad Request'
+        printf 'Status: 200 OK\r\nContent-Type: application/json; charset=utf-8\r\nCache-Control: no-store\r\n\r\n%s\n' {shlex.quote(listing)}
+        exit 0
+        ;;
+    /v1/devices/*)
+        route=${{PATH_INFO#/v1/devices/}}
+        target=${{route%%/*}}
+        case "$route" in
+            */wlan-*) reject '404 Not Found' ;;
+            */*) PATH_INFO="/v1/${{route#*/}}" ;;
+            *)
+                [ "$method" = GET ] || reject '405 Method Not Allowed' GET
+                [ -z "${{QUERY_STRING-}}" ] || reject '400 Bad Request'
+                PATH_INFO=/v1
+                ;;
+        esac
+        export PATH_INFO
+        export DSP408_DEVICE_SCOPE=1
+        case "$target" in
+{routes}
+            *) reject '404 Not Found' ;;
+        esac
+        ;;
+esac
+exec {binary} --cgi {shlex.join(default.arguments)} "$origin" {shlex.join(default.paths(base))}
 '''
 
 
 def procd_script(base: str, listen: str, http_port: int, https_port: int, address: str, dsp_port: int,
-                 *, meters_only: bool = False) -> str:
-    lock, socket = meter_paths(base)
-    runtime = shlex.quote(str(Path(socket).parent))
-    meter_args = [f"{base}/dsp408-info", "--meterd", address, str(dsp_port), lock, socket]
-    if meters_only:
-        meter_args.append("--meters-only")
-    meter = shlex.join(meter_args)
+                 *, meters_only: bool = False, devices=()) -> str:
+    runtime = shlex.quote(str(Path(meter_paths(base)[1]).parent))
+    targets = configured_devices(address, dsp_port, devices)
+    instances = []
+    for target in targets:
+        name = "meterd" if target.id == "default" else f"meterd-{target.id}"
+        options = [*target.arguments, *target.paths(base)]
+        if target.transport == "tcp" and (meters_only if target.id == "default" else not target.broker):
+            options.append("--meters-only")
+        command = shlex.join([f"{base}/dsp408-info", "--meterd", *options])
+        instances.append(f"    start_meter {name} {command}")
+    meter_instances = "\n".join(instances)
+    requests = 2 if len(targets) == 1 else min(len(targets) + 2, 20)
     return f'''#!/bin/sh /etc/rc.common
 START=95
 USE_PROCD=1
@@ -182,7 +291,17 @@ start_listener() {{
     shift 2
     procd_open_instance "$instance"
     procd_set_param command {UHTTPD} -f -D -S -x /cgi-bin \\
-        -t "$script_timeout" -T 15 -n 2 -N 20 -h "$base/www" "$@"
+        -t "$script_timeout" -T 15 -n {requests} -N 20 -h "$base/www" "$@"
+    procd_set_param respawn
+    procd_set_param stderr 1
+    procd_close_instance
+}}
+
+start_meter() {{
+    local instance="$1"
+    shift
+    procd_open_instance "$instance"
+    procd_set_param command "$@"
     procd_set_param respawn
     procd_set_param stderr 1
     procd_close_instance
@@ -194,11 +313,7 @@ start_service() {{
     [ ! -L {runtime} ] || return 1
     (umask 077 && mkdir -p {runtime}) || return 1
     chmod 700 {runtime} || return 1
-    procd_open_instance meterd
-    procd_set_param command {meter}
-    procd_set_param respawn
-    procd_set_param stderr 1
-    procd_close_instance
+{meter_instances}
 
     start_listener http 15 -c /dev/null -p {listen}:{http_port}
     start_listener https 30 -c "$base/httpd.auth" -r DSP408 \\

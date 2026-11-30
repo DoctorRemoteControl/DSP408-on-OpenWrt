@@ -105,6 +105,10 @@ while IFS= read -r file; do
 done < "$stage/new/UPDATE_FILES"
 
 ("$stage/new/dsp408-info" --capabilities >/dev/null)
+if [ -f "$base/usb-required" ] && ! "$stage/new/dsp408-info" --help | grep -q -- '--cgi --usb-device'; then
+    printf '%s\n' 'The configured USB devices require a USB-enabled DSP408 binary.' >&2
+    exit 1
+fi
 if [ -f "$stage/new/dsp408-wlan.sh" ]; then sh -n "$stage/new/dsp408-wlan.sh"; fi
 if [ -f "$stage/new/dspctl" ]; then
     sh -n "$stage/new/dspctl"

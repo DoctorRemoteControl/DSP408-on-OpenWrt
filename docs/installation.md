@@ -213,6 +213,50 @@ Clients using the C50 for DNS can then open
 certificate covers both the name and the IP address. Use the IP address
 if a client uses a different DNS server.
 
+## Monitor and control several DSPs
+
+Pass `--devices /path/to/dsp408-devices.json` to the service installer to
+configure additional targets alongside the primary C50 Ethernet device.
+Keep actual addresses and local device aliases in your installation files.
+This example adds an Ethernet DSP and a USB Mini.
+
+```json
+[
+  {"id": "foh", "label": "FOH", "transport": "tcp", "address": "192.0.2.20", "port": 9761},
+  {"id": "stage", "label": "Stage Mini", "transport": "usb", "device": "/dev/dsp408/stage"}
+]
+```
+
+Use a unique ID for each physical DSP. The existing Ethernet target uses
+`default`. Additional Ethernet targets use direct settings requests and
+their own meter service. For a FIR408 V0113P that should maintain a
+settings cache and reuse its Ethernet session, set `"broker": true` on
+that target. Each broker writes its own cache.
+
+USB targets require a USB host port, hidraw support, and a binary built
+with `USB=1`. Use the binary from the build directory's `usb/`
+subdirectory. Have the host's hotplug rules maintain each alias under
+`/dev/dsp408/` as an absolute symlink to the device's current
+`/dev/hidrawN` node. Bind the rule to the intended physical USB port or
+device identity, so plugging and unplugging devices preserves their
+configured IDs. The authenticated USB HTTP API supports the firmware's
+checked preset operations.
+
+Open `/devices.html` on the router to see the registered devices and their
+live levels together. Select a device to open its channel settings and
+supported controls. Use the HTTPS listener and sign in for edits. The
+original console is still available at `/`.
+
+The API lists the configured devices at `GET /cgi-bin/dsp/v1/devices`.
+`GET /cgi-bin/dsp/v1/devices/{id}` describes the selected transport's
+operations. Request an operation at `/cgi-bin/dsp/v1/devices/{id}/{operation}`
+with the usual parameters and headers. For example, each
+`GET /cgi-bin/dsp/v1/devices/{id}/live-meters` reads levels from the
+corresponding device and keeps its meter session independent of the others.
+
+When updating an installation configured with USB targets, include
+`--usb` in the updater command to retain USB support.
+
 ## Build an update or update the installed service
 
 Run these from a Git checkout with the host test dependencies installed.

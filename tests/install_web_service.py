@@ -57,6 +57,10 @@ trap 'exit 1' HUP INT TERM
     sh -n init.dsp408
     sh -n www/cgi-bin/dsp
     ./dsp408-info --capabilities >/dev/null
+    if [ -f usb-required ] && ! ./dsp408-info --help | grep -q -- '--cgi --usb-device'; then
+        printf '%s\n' 'The configured USB devices require a USB-enabled DSP408 binary.' >&2
+        exit 1
+    fi
     sh -n dspctl
     ./dspctl --help >/dev/null
 )
@@ -103,7 +107,7 @@ def running_ram_console():
     return directory, sample
 
 
-def verify_service(sample, context, authorization, *, expected_spec=None,
+def verify_service(sample, context, authorization, *, expected_spec=None, devices=(),
                    listen=LISTEN, http_port=HTTP_PORT, https_port=HTTPS_PORT):
     get = partial(fetch, listen=listen, http_port=http_port, https_port=https_port)
     marker = f'data-live-edit-port="{https_port}"'.encode()
@@ -133,6 +137,11 @@ def verify_service(sample, context, authorization, *, expected_spec=None,
         raise ValueError("The authenticated API did not report write access.")
     if get(f"{API_PATH}/capabilities", context=context, authorization=authorization)[0] != 200:
         raise ValueError("The authenticated API did not return capabilities.")
+    if devices:
+        status, body = get(f"{API_PATH}/devices")
+        expected = ["default", *(item["id"] for item in devices)]
+        if status != 200 or [item["id"] for item in json.loads(body)["devices"]] != expected:
+            raise ValueError("The configured device registry was not served.")
     if expected_spec is None:
         expected_spec = (PROJECT / "web" / "openapi.json").read_bytes()
     if get("/openapi.json", limit=len(expected_spec) + 1) != (200, expected_spec):
@@ -159,10 +168,10 @@ def verify_control_state(response):
         raise ValueError("The SSH DSP control command did not report a valid connection state.")
 
 
-def install(router, binary, sample, credentials):
+def install(router, binary, sample, credentials, *, devices=()):
     context, authorization = service_access(credentials)
     archive = service_archive(binary, sample, credentials / "server.crt", credentials / "server.key",
-                              (credentials / "password.hash").read_text().strip())
+                              (credentials / "password.hash").read_text().strip(), devices=devices)
     old = running_ram_console()
     moved_console = False
     try:
@@ -182,7 +191,7 @@ def install(router, binary, sample, credentials):
                     subprocess.run(ssh(control) + ["-M", "-N", "-f", "-o", "ControlPersist=no", "--", router],
                                    stdin=subprocess.DEVNULL, check=True, timeout=15, start_new_session=True)
                 remote(control, router, f"{INIT} start", timeout=12)
-                verify_service(EMPTY_STATUS_SAMPLE if sample is None else sample, context, authorization)
+                verify_service(EMPTY_STATUS_SAMPLE if sample is None else sample, context, authorization, devices=devices)
                 state = remote(control, router, f"{CONTROL_COMMAND} connection", stdout=subprocess.PIPE, timeout=8)
                 verify_control_state(state.stdout)
                 remote(control, router, f"{INIT} enable && {INIT} enabled", timeout=10)
@@ -213,10 +222,12 @@ def main():
     mode.add_argument("--sample", type=Path, help="saved FIR408 V0113P status for the settings cache")
     mode.add_argument("--link-editor", action="store_true", help="install checked LAN link editing without a settings cache")
     parser.add_argument("--credentials", type=Path, required=True)
+    parser.add_argument("--devices", type=Path, help="JSON file with additional configured DSPs")
     args = parser.parse_args()
     try:
         sample = args.sample.read_bytes() if args.sample else None
-        install(args.router, args.binary.read_bytes(), sample, args.credentials)
+        devices = json.loads(args.devices.read_text(encoding="utf-8")) if args.devices else ()
+        install(args.router, args.binary.read_bytes(), sample, args.credentials, devices=devices)
     except (OSError, ValueError, RuntimeError, HTTPException, subprocess.SubprocessError) as exc:
         print(f"Installation failed: {exc}", file=sys.stderr)
         return 1

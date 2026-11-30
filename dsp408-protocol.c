@@ -121,7 +121,7 @@ int connect_session(struct session *session, const struct sockaddr_in *address)
 #ifdef DSP408_ENABLE_USB
 enum { HID_USB_BUS = 3, DSP_USB_VENDOR = 0x0168, DSP_USB_PRODUCT = 0x0821, USB_REPORT_SIZE = 64 };
 
-bool usb_device_path(const char *device)
+static bool hidraw_device_path(const char *device)
 {
     static const char prefix[] = "/dev/hidraw";
     size_t prefix_length = sizeof(prefix) - 1;
@@ -131,20 +131,50 @@ bool usb_device_path(const char *device)
     return *number != '\0' && number[strspn(number, "0123456789")] == '\0';
 }
 
+bool usb_device_path(const char *device)
+{
+    static const char prefix[] = "/dev/dsp408/";
+    if (hidraw_device_path(device))
+        return true;
+    if (strncmp(device, prefix, sizeof(prefix) - 1) != 0)
+        return false;
+    const char *id = device + sizeof(prefix) - 1;
+    static const char initial[] = "abcdefghijklmnopqrstuvwxyz0123456789";
+    static const char allowed[] = "abcdefghijklmnopqrstuvwxyz0123456789-";
+    size_t length = strlen(id);
+    return length > 0 && length <= 24 && strchr(initial, id[0]) && strspn(id, allowed) == length;
+}
+
 int connect_usb_session(struct session *session, const char *device, bool exclusive)
 {
     if (!usb_device_path(device)) {
-        fputs("USB device must be a /dev/hidrawN path.\n", stderr);
+        fputs("USB device must be a /dev/hidrawN path or a stable alias under /dev/dsp408/.\n", stderr);
         return 2;
     }
 
-    int fd = open(device, O_RDWR | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
+    char alias_target[sizeof("/dev/hidraw") + 20];
+    const char *node = device;
+    if (!hidraw_device_path(device)) {
+        ssize_t length = readlink(device, alias_target, sizeof(alias_target) - 1);
+        if (length < 0) {
+            perror(device);
+            return 1;
+        }
+        alias_target[length] = '\0';
+        if ((size_t)length >= sizeof(alias_target) - 1 || !hidraw_device_path(alias_target)) {
+            fprintf(stderr, "%s: USB alias must point to an absolute /dev/hidrawN path.\n", device);
+            return 1;
+        }
+        node = alias_target;
+    }
+
+    int fd = open(node, O_RDWR | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
     if (fd < 0) {
         perror(device);
         return 1;
     }
-    // Let readers coexist and reserve the device for an entire checked edit.
-    if (flock(fd, (exclusive ? LOCK_EX : LOCK_SH) | LOCK_NB) < 0) {
+    // A configured alias reserves its physical node even if a second alias points to it.
+    if (flock(fd, (exclusive || node != device ? LOCK_EX : LOCK_SH) | LOCK_NB) < 0) {
         fprintf(stderr, "%s: could not lock USB device (%s).\n", device, strerror(errno));
         close(fd);
         return 1;

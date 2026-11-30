@@ -16,6 +16,20 @@ static const unsigned char descriptor[] = {
 static int hidraw_fd = -1;
 
 int __real_open(const char *path, int flags, ...);
+ssize_t __real_readlink(const char *path, char *buffer, size_t size);
+
+ssize_t __wrap_readlink(const char *path, char *buffer, size_t size)
+{
+    if (strcmp(path, "/dev/dsp408/stage-test") == 0) {
+        const char *target = getenv("DSP408_TEST_USB_ALIAS_TARGET");
+        if (target != NULL) {
+            size_t length = strnlen(target, size);
+            memcpy(buffer, target, length);
+            return (ssize_t)length;
+        }
+    }
+    return __real_readlink(path, buffer, size);
+}
 
 int __wrap_open(const char *path, int flags, ...)
 {

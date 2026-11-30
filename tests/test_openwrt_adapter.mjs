@@ -1,0 +1,96 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+const adapter = new URL("../web/console-adapter.js", import.meta.url);
+const ready = body => new Response(JSON.stringify(body));
+const tcpChannels = ["InA", "InB", "Out1", "Out2", "Out3", "Out4"].map(id => ({ id, level_db: -12 }));
+const usbChannels = ["InA", "InB", "InC", "InD", "Out1", "Out2", "Out3", "Out4"].map(id => ({ id, level_db: -27 }));
+
+async function makeHost(t, { readOnly = false } = {}) {
+  const calls = [];
+  const devices = [{ id: "amp", label: "Rack amplifier", transport: "tcp" },
+    { id: "mini", label: "Stage Mini", transport: "usb" }];
+  t.mock.method(globalThis, "fetch", (url, options) => {
+    const [, id, op = ""] = new URL(url, "https://router/").pathname.split("/devices").at(-1).split("/");
+    calls.push({ id, op, options });
+    if (options.method === "GET") assert.equal(options.body, undefined);
+    if (!id) return ready({ devices });
+    if (!op) return ready({ write_enabled: !readOnly,
+      read: { "presets-json": {}, "active-preset-slot": {}, "crossovers-json": {}, "peq-json": {} },
+      write: { gain: {}, "preset-recall": {}, "preset-store": {} } });
+    if (op === "capabilities") return ready({ firmware: "4x4MINI V010", preset_write: !readOnly, preset_slots: ["F00", "U01"],
+      write_channels: { "--set-gain": [], "--set-mute": [] } });
+    if (op === "presets-json") return ready({ firmware: "4x4MINI V010", active_name: "Stage",
+      slots: [{ slot: "U01", name: "Stage", available: true }, { slot: "U02", name: "", available: false }] });
+    if (op === "active-preset-slot") return ready({ firmware: "4x4MINI V010", slot: "U01" });
+    if (options.method === "POST") return ready({ ok: true });
+    return ready({ firmware: id === "amp" ? "DSP204 V0104" : "4x4MINI V010", channels: id === "amp" ? tcpChannels : usbChannels });
+  });
+  const { createHost } = await import(adapter);
+  return { host: createHost(), calls };
+}
+
+test("monitoring different devices uses separate meter routes and preserves channel readings", async t => {
+  const { host, calls } = await makeHost(t);
+  assert.deepEqual((await host.listDevices()).map(({ id }) => id), ["amp", "mini"]);
+  const controller = new AbortController();
+  const [amp, mini] = await Promise.all([host.readDeviceMeters("amp", { signal: controller.signal }), host.readDeviceMeters("mini")]);
+  assert.equal(amp.channels[0].level_db, -12);
+  assert.equal(mini.channels[0].level_db, -27);
+  controller.abort();
+  assert(calls.findLast(call => call.id === "amp" && call.op === "live-meters").options.signal.aborted);
+  const listing = await host.listDevices();
+  assert.deepEqual(listing.map(({ id, firmware, connected }) => ({ id, firmware, connected })), [
+    { id: "amp", firmware: "DSP204 V0104", connected: true }, { id: "mini", firmware: "4x4MINI V010", connected: true },
+  ]);
+  await assert.rejects(host.readDeviceMeters("unconfigured"));
+  assert(!calls.some(call => call.id === "unconfigured"));
+});
+
+test("each selection exposes only its physical channels and supported writes", async t => {
+  const { host, calls } = await makeHost(t);
+  const amp = await host.describe();
+  assert.equal(amp.deviceId, "amp");
+  assert.deepEqual(amp.inputs, ["InA", "InB"]);
+  assert.deepEqual((await host.request("capabilities")).write_channels["--set-gain"], tcpChannels.map(({ id }) => id));
+  assert.equal((await host.request("status", { body: {} })).firmware, "DSP204 V0104");
+  await host.request("gain", { method: "POST", body: { channel: "Out1", value: "-2" } });
+  await host.selectDevice("mini");
+  const mini = await host.describe();
+  assert.equal(mini.deviceId, "mini");
+  assert.equal(mini.transport, "usb");
+  assert.deepEqual(mini.inputs, ["InA", "InB", "InC", "InD"]);
+  assert.deepEqual(mini.writes, ["preset-recall", "preset-store"]);
+  await assert.rejects(host.request("preset-recall", { method: "POST", body: { value: "U01" },
+    deviceId: amp.deviceId, identity: amp.identity }));
+  await assert.rejects(host.request("gain", { method: "POST", body: { channel: "Out1", value: "-2" } }));
+  const directory = await host.request("presets-json");
+  assert.equal(directory.active_slot, "U01");
+  assert(directory.settings_version);
+  await assert.rejects(host.request("preset-recall", { method: "POST",
+    body: { value: "U01", arg1: "Incorrect previous name", settings_version: directory.settings_version } }));
+  const recalled = await host.request("preset-recall", { method: "POST",
+    body: { value: "U01", arg1: "Stage", settings_version: directory.settings_version } });
+  assert.equal(recalled.outcome, "verified");
+  const refreshed = await host.request("presets-json");
+  await host.request("preset-store", { method: "POST",
+    body: { value: "U02", arg1: "Saved", arg2: "", settings_version: refreshed.settings_version } });
+  assert.deepEqual(calls.filter(call => call.options.method === "POST").map(({ id, op }) => [id, op]),
+    [["amp", "gain"], ["mini", "preset-recall"], ["mini", "preset-store"]]);
+  const recall = calls.find(call => call.op === "preset-recall");
+  assert.deepEqual(Object.fromEntries(recall.options.body), { value: "U01", arg1: "Stage" });
+  const store = calls.find(call => call.op === "preset-store");
+  assert.deepEqual(Object.fromEntries(store.options.body), { value: "U02", arg1: "Saved", arg2: "", occupied: "0" });
+  await host.selectDevice("amp");
+  const again = await host.describe();
+  assert.notEqual(again.identity.selection, amp.identity.selection);
+  await assert.rejects(host.request("gain", { method: "POST", body: { channel: "Out1", value: "-2" },
+    deviceId: amp.deviceId, identity: amp.identity }));
+});
+
+test("read-only HTTP metadata suppresses device writes", async t => {
+  const { host } = await makeHost(t, { readOnly: true });
+  assert.equal((await host.describe()).readOnly, true);
+  assert.deepEqual((await host.request("capabilities")).write_channels["--set-gain"], []);
+  await assert.rejects(host.request("gain", { method: "POST", body: { channel: "Out1", value: "-2" } }));
+});

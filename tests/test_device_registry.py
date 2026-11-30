@@ -1,0 +1,169 @@
+"""Exercise the generated OpenWrt CGI and service configuration locally."""
+
+from concurrent.futures import ThreadPoolExecutor
+import fcntl
+import json
+import os
+from pathlib import Path
+import subprocess
+from tempfile import TemporaryDirectory
+from threading import Thread
+import time
+import unittest
+
+from run_web_service import cgi_wrapper, console_files, procd_script
+from test_info import RUNNER
+from web_mock import make_server
+
+
+DEVICES = [
+    {"id": "amp", "label": "Rack amplifier", "transport": "tcp", "address": "192.0.2.10", "port": 9762},
+    {"id": "mini", "label": "Mini \u2013 stage", "transport": "usb", "device": "/dev/dsp408/stage"},
+]
+
+
+class DeviceRegistryTest(unittest.TestCase):
+    def setUp(self):
+        temporary = TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.base = Path(temporary.name)
+        self.binary = self.base / "dsp408-info"
+        self.binary.write_text('''#!/bin/sh
+printf 'Status: 200 OK\\r\\n\\r\\n'
+printf '%s\\n' "$PATH_INFO" "$@"
+''')
+        self.binary.chmod(0o700)
+
+    def wrapper(self, devices=DEVICES):
+        return cgi_wrapper(str(self.base), "192.0.2.8", 9761, "192.0.2.1", 8080, 8443, devices=devices)
+
+    def request(self, path, *, https=False, method="GET", query="", origin=None, wrapper=None, body=""):
+        port = 8443 if https else 8080
+        env = dict(os.environ, REQUEST_METHOD=method, HTTP_HOST=f"192.0.2.1:{port}", PATH_INFO=path,
+                   QUERY_STRING=query, HTTPS="on" if https else "off", REMOTE_USER="dsp" if https else "",
+                   HTTP_X_HTTP_METHOD_OVERRIDE=method, HTTP_ORIGIN=origin or "",
+                   CONTENT_TYPE="application/x-www-form-urlencoded", CONTENT_LENGTH=str(len(body)))
+        response = subprocess.check_output(["sh", "-c", wrapper or self.wrapper()], env=env, input=body.encode(), timeout=10)
+        header, body = response.split(b"\r\n\r\n", 1)
+        return int(header.split()[1]), body
+
+    def test_registry_exposes_only_configured_ids_labels_and_transports(self):
+        code, response = self.request("/v1/devices")
+        self.assertEqual(code, 200)
+        self.assertEqual(json.loads(response), {"devices": [
+            {"id": "default", "label": "DSP408", "transport": "tcp"},
+            {"id": "amp", "label": "Rack amplifier", "transport": "tcp"},
+            {"id": "mini", "label": "Mini \u2013 stage", "transport": "usb"},
+        ]})
+
+    def test_each_target_dispatches_to_its_own_transport_lock_and_meter_socket(self):
+        _, legacy = self.request("/v1/live-meters")
+        _, default = self.request("/v1/devices/default/live-meters")
+        self.assertEqual(default, legacy)
+        origin = "https://192.0.2.1:8443"
+        code, amp = self.request("/v1/devices/amp/gain", https=True, method="POST", origin=origin)
+        self.assertEqual(code, 200)
+        self.assertEqual(amp.decode().splitlines(), ["/v1/gain", "--cgi", "192.0.2.10", "9762", origin,
+                                                        str(self.base / "device-amp.lock"), str(self.base / "device-amp.sock")])
+        code, mini = self.request("/v1/devices/mini/live-meters")
+        self.assertEqual(code, 200)
+        self.assertEqual(mini.decode().splitlines(), ["/v1/live-meters", "--cgi", "--usb-device",
+                                                         "/dev/dsp408/stage", "", str(self.base / "device-mini.lock"),
+                                                         str(self.base / "device-mini.sock")])
+
+    def test_scoped_paths_reject_unknown_targets_router_operations_and_http_writes(self):
+        self.assertEqual(self.request("/v1/devices/other/live-meters")[0], 404)
+        self.assertEqual(self.request("/v1/devices/amp/wlan-status", https=True)[0], 404)
+        self.assertEqual(self.request("/v1/devices/amp", query="op=status")[0], 400)
+        self.assertEqual(self.request("/v1/devices/amp/gain", method="POST")[0], 405)
+
+    def test_duplicate_endpoints_and_ids_are_rejected_before_generating_the_service(self):
+        for extra in ({**DEVICES[0], "id": "duplicate"}, {**DEVICES[1], "id": "amp"},
+                      {**DEVICES[0], "id": "another", "address": "192.0.2.8", "port": 9761},
+                      {**DEVICES[1], "device": "/dev/hidraw0"}):
+            with self.subTest(extra=extra), self.assertRaises(ValueError):
+                self.wrapper([DEVICES[0], extra])
+
+    def test_service_launches_one_meter_instance_per_target(self):
+        script = procd_script(str(self.base), "192.0.2.1", 8080, 8443, "192.0.2.8", 9761, devices=DEVICES)
+        for name in ("httpd.auth", "server.crt", "server.key"):
+            (self.base / name).write_text("fixture")
+        subprocess.run(["sh", "-n"], input=script, text=True, check=True)
+        start = '''
+procd_open_instance() { printf '%s\\n' "$1"; }
+procd_set_param() { [ "$1" != command ] || printf '%s\\n' "$*"; }
+procd_close_instance() { :; }
+start_service
+'''
+        commands = subprocess.check_output(["sh", "-c", script + start], text=True)
+        self.assertIn(f"meterd-amp\ncommand {self.binary} --meterd 192.0.2.10 9762 "
+                      f"{self.base}/device-amp.lock {self.base}/device-amp.sock --meters-only\n", commands)
+        self.assertIn(f"meterd-mini\ncommand {self.binary} --meterd --usb-device /dev/dsp408/stage "
+                      f"{self.base}/device-mini.lock {self.base}/device-mini.sock\n", commands)
+
+    def test_packaged_multi_device_page_uses_the_host_adapter(self):
+        files = console_files(b"binary", 8443)
+        self.assertIn(b'<body data-console-host="true"', files["www/devices.html"][0])
+        self.assertIn("www/console-adapter.js", files)
+        self.assertIn(b'<body data-live-console="true"', files["www/index.html"][0])
+
+    def test_real_cgi_writes_and_meter_content_remain_scoped_to_each_broker(self):
+        self.binary.unlink()
+        self.binary.symlink_to(Path(RUNNER[0]).resolve())
+        servers = [make_server("127.0.0.1") for _ in range(2)]
+        for server in servers:
+            worker = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
+            worker.start()
+            self.addCleanup(server.server_close)
+            self.addCleanup(worker.join)
+            self.addCleanup(server.shutdown)
+        default, amp = [server.server_address[1] for server in servers]
+        for lock, socket, port in (("dsp.lock", "meter.sock", default),
+                                   ("device-amp.lock", "device-amp.sock", amp)):
+            process = subprocess.Popen([*RUNNER, "--meterd", "127.0.0.1", str(port),
+                                        str(self.base / lock), str(self.base / socket)],
+                                       stderr=subprocess.PIPE)
+            self.addCleanup(process.stderr.close)
+            self.addCleanup(process.wait, 5)
+            self.addCleanup(process.terminate)
+        devices = [{"id": "amp", "label": "Rack amplifier", "transport": "tcp",
+                    "address": "127.0.0.1", "port": amp, "broker": True}]
+        wrapper = cgi_wrapper(str(self.base), "127.0.0.1", default, "192.0.2.1", 8080, 8443, devices=devices)
+
+        def get(id, endpoint, **kwargs):
+            code, response = self.request(f"/v1/devices/{id}/{endpoint}", wrapper=wrapper, **kwargs)
+            return code, json.loads(response)
+
+        code, response = self.request("/v1/devices/amp", wrapper=wrapper, https=True)
+        self.assertEqual(code, 200)
+        self.assertNotIn("wlan-status", json.loads(response)["read"])
+        self.assertNotIn("wlan-connect", json.loads(response)["write"])
+
+        deadline = time.monotonic() + 8
+        for id in ("default", "amp"):
+            while get(id, "cached-status")[1].get("state") != "ready":
+                self.assertLess(time.monotonic(), deadline, f"Broker {id} did not synchronize")
+                time.sleep(0.02)
+
+        with (self.base / "dsp.lock.manual").open("wb") as busy:
+            fcntl.flock(busy, fcntl.LOCK_EX)
+            with ThreadPoolExecutor(max_workers=2) as executor:
+                blocked = executor.submit(get, "default", "live-meters")
+                available = executor.submit(get, "amp", "live-meters")
+                self.assertEqual(blocked.result()[0], 503)
+                code, sample = available.result()
+                self.assertEqual(code, 200)
+                self.assertEqual(sample["firmware"], "FIR408 V0113P")
+
+        code, written = get("amp", "gain", https=True, method="POST", origin="https://192.0.2.1:8443",
+                            body="channel=Out8&value=-14.1&readback=1")
+        self.assertEqual(code, 200, written)
+        self.assertEqual(written["readback"]["gain_db"], -14.1)
+        original, changed = [get(id, "cached-status")[1]["status"]["channels"][-1]["gain_db"]
+                             for id in ("default", "amp")]
+        self.assertNotEqual(original, -14.1)
+        self.assertEqual(changed, -14.1)
+
+
+if __name__ == "__main__":
+    unittest.main()

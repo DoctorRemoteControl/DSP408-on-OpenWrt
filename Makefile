@@ -27,7 +27,7 @@ $(USB_BUILD_DIR)/dsp408-info: $(USB_OBJECTS)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS) -lm
 
 $(USB_BUILD_DIR)/test-dsp408-hidraw: $(USB_OBJECTS) tests/hidraw_fixture.c
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -Wl,--wrap=open,--wrap=ioctl -o $@ $^ $(LDLIBS) -lm
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -Wl,--wrap=open,--wrap=ioctl,--wrap=readlink -o $@ $^ $(LDLIBS) -lm
 
 $(BUILD_DIR)/%.o: %.c dsp408.h dsp408-cache.h dsp408-broker.h | $(BUILD_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c -o $@ $<
@@ -50,6 +50,8 @@ test: $(BUILD_DIR)/dsp408-info $(USB_BUILD_DIR)/dsp408-info $(USB_BUILD_DIR)/tes
 	DSP408_TEST_RUNNER='./$(BUILD_DIR)/dsp408-info' python3 tests/test_web.py -v
 	DSP408_TEST_RUNNER='./$(BUILD_DIR)/dsp408-info' python3 tests/test_meter_service.py -v
 	DSP408_TEST_RUNNER='./$(BUILD_DIR)/dsp408-info' python3 tests/test_dsp_cache.py -v
+	DSP408_TEST_RUNNER='./$(BUILD_DIR)/dsp408-info' python3 tests/test_device_registry.py -v
+	node --experimental-default-type=module --test tests/test_openwrt_adapter.mjs
 	node --experimental-default-type=module --test tests/test_crossover_forms.mjs
 	python3 tests/test_ui_contract.py -v
 	node --experimental-default-type=module --test tests/test_wlan_language.mjs tests/test_i18n.mjs
