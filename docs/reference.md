@@ -934,6 +934,9 @@ ASCII characters. An empty argument clears the channel name.
 mask for the selected output. List every input that should feed this
 output and join the inputs with `+`. Use `off` to disable all routes to
 the output.
+With a C50 settings version, the service compares the full FIR408 output row
+against the reviewed snapshot before writing. An external change returns HTTP 409
+and updates the cached row for the next review.
 
 `--set-matrix-gain <OutN> <InA..D> <dB> <IP> [Port]` sets the crosspoint
 gain for one output and input pair. Values range from −60 to 0 dB with a

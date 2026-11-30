@@ -549,6 +549,33 @@ class DspCacheTest(unittest.TestCase):
         self.assertEqual(self.dsp.commands[before:], [*FIR_OUTPUT_LINK_READS, b"\x27\x1a", b"\x27\x1b"])
         self.assertEqual(self.dsp.connections, 1)
 
+    def test_reviewed_matrix_writes_detect_external_changes_before_sending(self):
+        self.start_worker()
+        self.ready()
+        for op, fields, address, raw in (
+            ("matrix-gain", {"value": "InD", "arg1": "-12"}, 800, 24),
+            ("route", {"value": "InA+InB"}, 798, 140),
+            ("route", {"value": "InA+InB"}, 792, 0x0109),
+        ):
+            with self.subTest(operation=op):
+                before = self.call("matrix-json")
+                self.dsp.write_record(address, raw.to_bytes(2, "little"))
+                start = len(self.dsp.commands)
+                form = {"channel": "Out3", "settings_version": before["settings_version"], **fields}
+                self.call(op, "POST", form=form, expected=409)
+                self.assertEqual(self.dsp.commands[start:], [b"\x27\x0f", b"\x27\x10"])
+                current = self.call("matrix-json")
+                self.assertNotEqual(before["settings_version"], current["settings_version"])
+                row = current["outputs"][2]["inputs"]
+                self.assertEqual(row[3]["gain_db"], -48)
+                if address == 798:
+                    self.assertEqual(row[2]["gain_db"], -14)
+                if address == 792:
+                    self.assertTrue(all(point["enabled"] is None for point in row))
+                self.call(op, "POST", form=form, expected=409)
+                self.assertEqual(self.dsp.commands[start:], [b"\x27\x0f", b"\x27\x10"])
+        self.assertEqual(self.dsp.connections, 1)
+
     def test_versioned_routing_writes_preserve_a_newer_preset_matrix(self):
         preset_matrix = self.dsp.presets[2][0x0B]
         preset_matrix[BLOCK_PREFIX + 26] = 4  # Out1 routes InC.
@@ -1080,6 +1107,18 @@ class DspCacheTest(unittest.TestCase):
         _, recovered = self.verify_recovery_without_replay(
             "gain", {"channel": "Out8", "value": -14.12}, [command], command)
         self.assertEqual(recovered["status"]["channels"][-1]["gain_db"], -14.1)
+
+    def test_matrix_gain_recovers_the_split_row_after_a_lost_ack_without_replay(self):
+        self.start_worker()
+        self.ready()
+        before = self.call("matrix-json")["outputs"]
+        command = bytes.fromhex("41 06 03 18 00")
+        self.verify_recovery_without_replay(
+            "matrix-gain", {"channel": "Out3", "value": "InD", "arg1": "-48"},
+            [b"\x27\x0f", b"\x27\x10", command], command)
+        row = before[2]["inputs"]
+        row[3] = {**row[3], "gain_db": -48}
+        self.assertEqual(self.call("matrix-json")["outputs"], before)
 
     def test_uncertain_mute_recovers_the_dsp_state_after_a_lost_ack(self):
         self.dsp.blocks[0x1c][BLOCK_PREFIX + 34] &= 0x7f

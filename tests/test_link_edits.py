@@ -34,6 +34,7 @@ class LinkDevice(socketserver.ThreadingTCPServer):
         self.writes = []
         self.fail_ack = None
         self.changed_mask = False
+        self.switch_slot_on_finish = False
         self.handshake = V0115P_RESPONSES if fir else V0104_RESPONSES
         self.inputs = 4
         if firmware is not None:
@@ -80,6 +81,8 @@ class LinkConnection(socketserver.StreamRequestHandler):
                     struct.pack_into("<H", device.configuration, device.positions[9], 0)
                 response = ACK
             elif command == 0x12:
+                if device.switch_slot_on_finish:
+                    device.slot += 1
                 device.writes.append(tuple(body))
                 response = ACK
             else:
@@ -261,6 +264,17 @@ class LinkEditTests(unittest.TestCase):
         device.configuration[123] ^= 1
         self.assertNotEqual(self.apply(device, plan).returncode, 0)
         self.assertEqual(device.writes, [])
+
+    def test_preset_switch_at_session_confirmation_invalidates_final_link_snapshot(self):
+        device = self.device()
+        plan = self.preview(device, "create", "InA+InD")
+        device.switch_slot_on_finish = True
+        result = self.apply(device, plan)
+        self.assertEqual(result.returncode, 18)
+        self.assertEqual(device.writes, [(0x3B, 0, 9), (0x3B, 3, 0), (0x12,)])
+        self.assertFalse(result.stdout)
+        self.assertEqual(self.apply(device, plan).returncode, 16)
+        self.assertEqual(len(device.writes), 3)
 
     def test_both_banks_are_checked_before_another_row(self):
         device = self.device()

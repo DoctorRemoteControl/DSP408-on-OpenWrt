@@ -5,7 +5,10 @@
 
 enum { LOAN_METER_REPLY = 'M' };
 
+struct dsp_cache;
+
 struct dsp_loan {
+    const struct dsp_cache *reviewed;
     int control;
     int fd;
     int priority;

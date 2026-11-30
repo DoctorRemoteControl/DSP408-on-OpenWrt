@@ -1033,6 +1033,8 @@ static int run_service_request(const char *binary, const char *address, const ch
                     finish_dsp_session(&loan, true, NULL, false);
                     return response_error("409 Conflict", "DSP settings changed. Review the current values before applying again.");
                 }
+                if (settings_version)
+                    loan.reviewed = &cache;
                 if (crossover_write) {
                     const char *target = values[FIELD_CHANNEL];
                     if (!cached_output_independent(cache.config, find_channel(target, strlen(target)))) {
@@ -1095,9 +1097,12 @@ static int run_service_request(const char *binary, const char *address, const ch
     if (borrowed) {
         bool preset_conflict = (store || recall) && status == PRESET_SLOT_CHANGED;
         bool link_conflict = write && status == CROSSOVER_CHANNEL_LINKED;
-        bool healthy = status == 0 || status == 2 || preset_conflict || link_conflict || status == CROSSOVER_SETTINGS_UNSUPPORTED ||
+        bool matrix_observed = write && (status == MATRIX_ROW_CHANGED ||
+                                         (status == MATRIX_SETTINGS_UNSUPPORTED && !loan.reviewed));
+        bool healthy = status == 0 || status == 2 || preset_conflict || link_conflict || matrix_observed ||
+                       status == MATRIX_SETTINGS_UNSUPPORTED || status == CROSSOVER_SETTINGS_UNSUPPORTED ||
                        (!write && (status == FIR_COEFFICIENTS_UNAVAILABLE || status == DSP_SYSTEM_INFO_UNAVAILABLE));
-        const struct dsp_capture *verified = status == 0 || preset_conflict || link_conflict ? capture : NULL;
+        const struct dsp_capture *verified = status == 0 || preset_conflict || link_conflict || matrix_observed ? capture : NULL;
         if (finish_dsp_session(&loan, healthy, verified, recall && status == 0) != 0 &&
             (status == 0 || verified))
             status = 1;
@@ -1115,6 +1120,8 @@ static int run_service_request(const char *binary, const char *address, const ch
                response_error("502 Bad Gateway", "Could not verify the preset operation. Reload the channel status and preset list.");
     if (upload && status != 0)
         return response_error("502 Bad Gateway", "Could not fully verify the FIR import.");
+    if (write && status == MATRIX_ROW_CHANGED)
+        return response_error("409 Conflict", "The matrix row changed on the DSP. Review the current routing and gains.");
     if (write && status == MATRIX_SETTINGS_UNSUPPORTED)
         return response_error("409 Conflict", "The DSP reports matrix settings outside the supported range.");
     if (links && status == LINK_READ_UNSUPPORTED)

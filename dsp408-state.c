@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "dsp408-cache.h"
+#include "dsp408-broker.h"
 
 #include <errno.h>
 #include <float.h>
@@ -1580,6 +1581,11 @@ int write_matrix(struct session *session, const struct compact_dsp_profile *comp
     if (error != NULL) {
         fprintf(stderr, "%s %s: could not read the previous matrix state (%s).\n", channels[channel], name, error);
         return 1;
+    }
+    if (session->loan && session->loan->reviewed) {
+        unsigned address = channel_name_address(channel, false, NULL) + CHANNEL_NAME_SIZE;
+        if (memcmp(before, session->loan->reviewed->config + address, MATRIX_ROW_SIZE) != 0)
+            return MATRIX_ROW_CHANGED;
     }
     if (!valid_matrix_row(channel, before, inputs))
         return MATRIX_SETTINGS_UNSUPPORTED;
