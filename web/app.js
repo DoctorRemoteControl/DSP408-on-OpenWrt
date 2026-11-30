@@ -82,6 +82,8 @@ function formatDb(value) {
   return Number.isFinite(value) ? `${meterFormat.format(value)} dB` : "— dB";
 }
 
+const gainStepBoundary = -20;
+
 function createChannel(id, container) {
   const article = template.content.firstElementChild.cloneNode(true);
   const get = (selector) => article.querySelector(selector);
@@ -130,10 +132,23 @@ function createChannel(id, container) {
   card.apply.setAttribute("aria-label", t("Apply gain to {0}", id));
   card.mute.setAttribute("aria-label", t("Mute {0}", id));
 
-  card.slider.addEventListener("input", () => {
+  function draftGain() {
+    const value = card.slider.valueAsNumber;
+    // The DSP stores channel gain in half-decibel increments below -20 dB.
+    const target = value < gainStepBoundary ? Math.round(value * 2) / 2 : value;
     if (host && card.draft === undefined) card.draftVersion = cachedSettingsVersion;
-    card.draft = card.slider.valueAsNumber;
+    card.draft = target === card.gain ? undefined : target;
     renderControls(card);
+  }
+  card.slider.addEventListener("input", draftGain);
+  card.slider.addEventListener("keydown", (event) => {
+    const direction = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1 }[event.key];
+    const value = card.slider.valueAsNumber;
+    if (!direction || event.altKey || event.ctrlKey || event.metaKey ||
+        (value > gainStepBoundary || (value === gainStepBoundary && direction > 0))) return;
+    event.preventDefault();
+    card.slider.valueAsNumber = Math.max(gainRange.min, value + direction * 0.5);
+    draftGain();
   });
   card.form.addEventListener("submit", (event) => {
     event.preventDefault();
@@ -974,8 +989,17 @@ async function applyOverviewChange(card, operation, value, settingsVersion) {
       setFeedback(card, "error", t("Change unconfirmed · {0}", writeError.message));
     } else if (confirmed?.acknowledgedOnly) {
       setFeedback(card, "", t("Command accepted · Readback pending"));
-    } else if (operation === "gain" && Number.isFinite(card.gain) && (!host || Math.abs(card.gain - Number(value)) < 0.051)) {
-      setFeedback(card, "success", t("Gain confirmed · {0}", formatDb(card.gain)));
+    } else if (operation === "gain") {
+      const target = Number(value);
+      // Account for decimal serialization only, well below the DSP's smallest gain step.
+      const matches = (db) => Number.isFinite(db) && Math.abs(db - target) < 1e-8;
+      const observed = confirmed && !matches(confirmed.gain_db) ? confirmed.gain_db : card.gain;
+      if (matches(observed)) {
+        setFeedback(card, "success", t("Gain confirmed · {0}", formatDb(observed)));
+      } else {
+        if (liveWrites) invalidateStatus();
+        setFeedback(card, "error", t("Gain differs · Requested {0} · DSP reports {1}", formatDb(target), formatDb(observed)));
+      }
     } else if (operation === "mute" && card.muted === (value === "on")) {
       setFeedback(card, "success", t("Mute setting confirmed"));
     } else {

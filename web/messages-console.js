@@ -95,6 +95,7 @@ export const consoleMessages = {
   "Change unconfirmed · {0}": "Änderung unbestätigt · {0}",
   "DSP acknowledged the change · Verification failed": "DSP hat die Änderung quittiert · Prüfung fehlgeschlagen",
   "Gain confirmed · {0}": "Verstärkung bestätigt · {0}",
+  "Gain differs · Requested {0} · DSP reports {1}": "Verstärkung weicht ab · Angefordert {0} · DSP meldet {1}",
   "Mute setting confirmed": "Stummschaltung bestätigt",
   "Could not verify the change on the DSP": "Änderung am DSP konnte nicht bestätigt werden",
   "The response did not confirm the change": "Antwort bestätigt die Änderung nicht",

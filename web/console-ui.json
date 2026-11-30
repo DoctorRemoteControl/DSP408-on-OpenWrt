@@ -1,7 +1,7 @@
 {
-  "revision": "a49127a3c2c5e1576b47f40e68ea79fabefaea8b",
+  "revision": "4882a5bad5cc7e5c634a073a801a39628b9ad6d6",
   "sha256": {
-    "app.js": "34d49c430c8517e85322e5808a344a61ab8a3d7fec7f98232afa36c105c4bf0c",
+    "app.js": "211108391579e2b3e8fd88fec3c09cbaad439bb9256c2176cfebe36a07253ba1",
     "console-host.js": "6fd371aa1c131e3cf0ca34fb063655c788bd6595987c4b332eec076058f5cc1b",
     "control-icons.css": "01752f2021c1e7ac5ae29de2a713d7cc3adc78b2176a6b8dfef18bd44079191c",
     "eq-inline.css": "14e261b66a7f67a8df4ed60a66e92700c7ca352958fdb921ecaa8711a0fe9d80",
@@ -10,7 +10,7 @@
     "level-leds.js": "768eedb364720991f758c866c557cba9e98a0eb1d0b4b2e980664996dd17de0b",
     "live.html": "d482190f85f7db93173d93b21831ade9049648587f3b098bd35c004569e3f472",
     "live.js": "26e3cbbc4cc524a7e589a57f63c34b1099f968de97573d3ff0ecaa6bed8bb292",
-    "messages-console.js": "8a8b772dd43703aa6b9d9798bf7a696d757ab79ff296647755caff7b948de0ab",
+    "messages-console.js": "795ea926dc8723f2d3a05bee7b06d969e7466f228ea65ef172a44a4af6f60424",
     "messages-settings.js": "b577d8b5c343b2bfb1140b0e4a5d2e5ebee58c5540886a815ac354432dea9e8c",
     "messages-wlan.js": "dba6c44764d872fde9e6d6adf1752219dc68c78ff1db345b0391a6c25a405ec4",
     "meter-indicators.js": "222c29e14c46713e4aa03f677cfa6a5d58efae96287c0ab8489bc7b84e66d48f",
