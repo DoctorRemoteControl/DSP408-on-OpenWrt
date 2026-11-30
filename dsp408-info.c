@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "dsp408.h"
+#include "dsp408-accounts.h"
 #include "dsp408-broker.h"
 
 #include <arpa/inet.h>
@@ -512,26 +513,22 @@ static bool parse_setting(enum mode mode, const char *name, const char *input_na
             (*target)--;
         return true;
     }
-    struct db_input db;
-    int maximum = mode == SET_MATRIX_GAIN ? 0 : 12;
-    if (!parse_db(text, -60, maximum, &db)) {
-        fputs(mode == SET_MATRIX_GAIN ? "Matrix-Gain must be a decimal number between -60 and 0 dB.\n"
-                                     : "Gain must be a decimal number between -60 and +12 dB.\n",
-              stderr);
-        return false;
-    }
     if (mode == SET_MATRIX_GAIN) {
+        struct db_input db;
+        if (!parse_db(text, -60, 0, &db)) {
+            fputs("Matrix-Gain must be a decimal number between -60 and 0 dB.\n", stderr);
+            return false;
+        }
         // Both matrix editors truncate typed dB toward zero on their fader scale.
         int tenths = db.hundredths / 10;
         int position = tenths < -200 ? -200 + (tenths + 200) / 5 : tenths;
         *target = (unsigned)(position + MATRIX_GAIN_RAW_MAX);
-    } else {
-        int lower = db.hundredths - (db.tail_sign < 0);
-        int step = lower < -2000 ? 50 : 10;
-        int bias = step == 50 ? 6000 : 2800;
-        *target = (unsigned)((lower + bias + step / 2) / step);
+        return true;
     }
-    return true;
+    if (parse_gain_raw(text, target))
+        return true;
+    fputs("Gain must be a decimal number between -60 and +12 dB.\n", stderr);
+    return false;
 }
 
 static bool parse_name(const char *text, uint8_t name[CHANNEL_NAME_SIZE])
@@ -597,6 +594,14 @@ int run_dsp_command(int argc, char **argv, const struct dsp_loan *loan, struct d
     }
     bool cgi = strcmp(option, "--cgi") == 0;
     bool meter_daemon = strcmp(option, "--meterd") == 0;
+    if (strcmp(option, "--account-cgi") == 0)
+        return argc == 5 ? run_account_cgi(argv[2], argv[3], argv[4]) : 2;
+    if (strcmp(option, "--account-scope") == 0) {
+        struct dsp_account account;
+        if (argc != 4 || !dsp_account_session(argv[2], argv[3], getenv("HTTP_COOKIE"), &account))
+            return 1;
+        return puts(account.role == DSP_ROLE_ADMIN ? "*" : account.device) < 0;
+    }
     if (strcmp(option, "--control") == 0) {
         if (argc < 5) {
             fputs("Local control requires a lock file, local socket and command.\n", stderr);

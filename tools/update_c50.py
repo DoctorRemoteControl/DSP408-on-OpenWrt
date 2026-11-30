@@ -171,14 +171,24 @@ def apply_release(args, release, *, devices=None):
     context, authorization = service_access(args.credentials)
     network = dict(listen=args.listen, http_port=args.http_port, https_port=args.https_port)
     get = partial(fetch, **network)
-    snapshot = get(SNAPSHOT, context=context, authorization=authorization)
-    if snapshot[0] != 200 or get(SNAPSHOT) != snapshot:
-        raise ValueError("The existing DSP408 service did not accept HTTPS authentication")
     setup = ["ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o",
              "ServerAliveInterval=5", "-o", "ServerAliveCountMax=2", "--", args.router]
     base = args.stage_dir or SERVICE_BASE
     init = f"{base}/init.dsp408" if args.stage_dir else INIT
     lock, socket = meter_paths(base)
+    marker_check = " && ".join(shlex.join(["test", "-f", f"{base}/{marker}"])
+                               for marker in ("standalone-web", "accounts-enabled"))
+    marker_status = subprocess.run([*setup, marker_check], timeout=8).returncode
+    if marker_status not in (0, 1):
+        raise ValueError("Could not check the installed account mode")
+    accounts = marker_status == 0
+    if accounts and "www/login.html" not in release.files:
+        raise ValueError("The selected release does not provide the enabled account console")
+    authenticated = partial(get, context=context, authorization=authorization)
+    snapshot = authenticated(SNAPSHOT)
+    if snapshot[0] != 200 or (not accounts and get(SNAPSHOT) != snapshot):
+        raise ValueError("The existing DSP408 service did not accept HTTPS authentication")
+    console = authenticated if accounts else get
 
     def service_instances():
         name = Path(init).name
@@ -209,13 +219,16 @@ def apply_release(args, release, *, devices=None):
 
         def verify():
             verify_service(snapshot[1], context, authorization, expected_spec=release.files["www/openapi.json"][0],
-                           devices=devices, **network)
-            verify_web_files(release.files, get)
+                           devices=devices, accounts=accounts, **network)
+            verify_web_files(release.files, console)
             instances = service_instances()
             added = [device["id"] for device in devices or ()]
             meters = [f"meterd-{device_id}" for device_id in added]
-            if not all(instances.get(name, {}).get("running") for name in ("http", "https", "meterd", *meters)):
-                raise ValueError("The HTTP, HTTPS and configured meter services did not all start")
+            listeners = ("standalone", "https") if accounts else ("http", "https")
+            if not all(instances.get(name, {}).get("running") for name in (*listeners, "meterd", *meters)):
+                raise ValueError("The web and configured meter services did not all start")
+            if accounts and instances.get("http", {}).get("running"):
+                raise ValueError("The unauthenticated HTTP console is still running")
             sockets = [socket, *(meter_paths(base, device_id)[1] for device_id in added)]
             readiness = " && ".join(shlex.join(["test", "-S", path]) for path in sockets)
             subprocess.run([*setup, f"for attempt in 1 2 3 4 5; do {readiness} && exit 0; sleep 1; done; exit 1"],

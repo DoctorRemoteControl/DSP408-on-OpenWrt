@@ -3,6 +3,13 @@ __pycache__/
 DSP408-Zugang.txt
 DSP408-access.txt
 password.hash
+httpd.auth
+accounts.tsv
+sessions.tsv
+login-attempts.tsv
+.accounts.tmp
+.sessions.tmp
+.login-attempts.tmp
 ca-key.pem
 ca.key
 server-key.pem

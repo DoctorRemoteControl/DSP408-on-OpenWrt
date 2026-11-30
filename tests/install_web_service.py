@@ -107,15 +107,17 @@ def running_ram_console():
     return directory, sample
 
 
-def verify_service(sample, context, authorization, *, expected_spec=None, devices=None,
+def verify_service(sample, context, authorization, *, expected_spec=None, devices=None, accounts=False,
                    listen=LISTEN, http_port=HTTP_PORT, https_port=HTTPS_PORT):
     get = partial(fetch, listen=listen, http_port=http_port, https_port=https_port)
+    authenticated = partial(get, context=context, authorization=authorization)
+    console = authenticated if accounts else get
     marker = f'data-live-edit-port="{https_port}"'.encode()
     for attempt in range(18):
         try:
-            status, html = get("/")
+            status, html = console("/")
             if status != 200 or marker not in html:
-                raise ValueError("The HTTP port did not return the installed DSP408 console.")
+                raise ValueError("The service did not return the installed DSP408 console.")
             login_status, _ = get("/", context=context)
         except ConnectionRefusedError:
             time.sleep(0.4)
@@ -125,26 +127,32 @@ def verify_service(sample, context, authorization, *, expected_spec=None, device
             break
     else:
         raise ValueError("The persistent DSP408 web service did not start.")
-    if get(SNAPSHOT) != (200, sample) or get(API_PATH, method="POST")[0] != 405:
-        raise ValueError("The HTTP console failed its read-only check.")
-    status, body = get(API_PATH)
-    if status != 200 or json.loads(body).get("write_enabled") is not False:
-        raise ValueError("The HTTP API did not report read-only access.")
-    if get(SNAPSHOT, context=context, authorization=authorization) != (200, sample):
+    if accounts:
+        standalone = partial(fetch, listen=listen, https_port=443, context=context)
+        if (standalone("/")[0] != 200 or standalone(f"{API_PATH}/account/session")[0] != 401 or
+                standalone(f"{API_PATH}/devices")[0] != 401 or standalone(SNAPSHOT)[0] != 401):
+            raise ValueError("The standalone account console failed its authentication check.")
+    else:
+        if get(SNAPSHOT) != (200, sample) or get(API_PATH, method="POST")[0] != 405:
+            raise ValueError("The HTTP console failed its read-only check.")
+        status, body = get(API_PATH)
+        if status != 200 or json.loads(body).get("write_enabled") is not False:
+            raise ValueError("The HTTP API did not report read-only access.")
+    if authenticated(SNAPSHOT) != (200, sample):
         raise ValueError("The HTTPS console did not accept the provisioned login.")
-    status, body = get(API_PATH, context=context, authorization=authorization)
+    status, body = authenticated(API_PATH)
     if status != 200 or json.loads(body).get("write_enabled") is not True:
         raise ValueError("The authenticated API did not report write access.")
-    if get(f"{API_PATH}/capabilities", context=context, authorization=authorization)[0] != 200:
+    if authenticated(f"{API_PATH}/capabilities")[0] != 200:
         raise ValueError("The authenticated API did not return capabilities.")
     if devices is not None:
-        status, body = get(f"{API_PATH}/devices")
+        status, body = console(f"{API_PATH}/devices")
         expected = ["default", *(item["id"] for item in devices)]
         if status != 200 or [item["id"] for item in json.loads(body)["devices"]] != expected:
             raise ValueError("The configured device registry was not served.")
     if expected_spec is None:
         expected_spec = (PROJECT / "web" / "openapi.json").read_bytes()
-    if get("/openapi.json", limit=len(expected_spec) + 1) != (200, expected_spec):
+    if console("/openapi.json", limit=len(expected_spec) + 1) != (200, expected_spec):
         raise ValueError("The console did not return the matching OpenAPI document.")
 
 

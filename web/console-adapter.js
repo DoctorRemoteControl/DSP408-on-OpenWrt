@@ -1,4 +1,4 @@
-import { t } from "./i18n.js";
+import { languageLink, locale, t } from "./i18n.js";
 
 const endpoint = "./cgi-bin/dsp/v1";
 const selectionKey = "dsp408-openwrt-device";
@@ -8,6 +8,7 @@ const linkReads = ["links-json", "link-edit-capabilities"];
 const linkWrites = ["link-edit-preview", "link-edit-apply"];
 const presetWrites = ["preset-recall", "preset-store"];
 const dynamics = ["gates-json", "limiters-json", "output-compressors-json"];
+const accountConsole = new URLSearchParams(globalThis.location?.search).get("account") === "1";
 
 async function api(path, { method = "GET", query, body, signal } = {}) {
   const params = new URLSearchParams(query);
@@ -20,6 +21,7 @@ async function api(path, { method = "GET", query, body, signal } = {}) {
   });
   const data = await response.json().catch(() => null);
   if (!response.ok || data?.error || !data) {
+    if (accountConsole && response.status === 401) location.replace(languageLink("./login.html"));
     const error = new Error(data?.error ? t(data.error) : `HTTP ${response.status}`);
     error.httpStatus = response.status;
     throw error;
@@ -128,6 +130,13 @@ function profile(target, snapshot, index, native, selection) {
 }
 
 export function createHost() {
+  if (accountConsole) {
+    const account = document.createElement("button");
+    account.type = "button";
+    account.textContent = locale.startsWith("de") ? "Konto" : "Account";
+    account.addEventListener("click", () => location.assign(languageLink("./login.html?view=menu")));
+    document.querySelector(".view-tabs")?.append(account);
+  }
   let registryRequest, legacy = false, current;
   const observations = new Map();
   const probes = new Set();

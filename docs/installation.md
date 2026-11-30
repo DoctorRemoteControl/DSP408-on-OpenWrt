@@ -235,6 +235,45 @@ revalidating the password on each request. An ECDSA P-256 server key
 also reduces the TLS handshake time on the C50. The same CA can sign
 an updated server certificate.
 
+### Give staff their own accounts
+
+Install the account-capable binary, web files, init script and CGI wrapper
+before enabling account mode. On an existing C50, use `tools/update_c50.py`
+with `--devices` and the current device list so it regenerates the init script
+and CGI wrapper. Use a JSON file containing `[]` for a service with just the
+primary DSP. Include `--usb` when the service has USB targets.
+
+With standalone HTTPS working, enable account mode from an SSH shell on the C50.
+
+```sh
+touch /etc/dsp408/accounts-enabled
+/etc/init.d/dsp408 restart
+```
+
+Open `https://dsp.lan/` and sign in as `dsp` with the existing administrator
+password. In **Accounts and areas**, select the DSP and its channels, set
+the gain limits, then assign an account to the area. Each staff account takes
+one area. The four roles are:
+
+| Role | Access |
+| --- | --- |
+| Administrator | All registered DSPs, accounts and areas. |
+| Technician | The assigned DSP and its supported operations. Assign an area with all channels. |
+| Volume | Status and level meters for the selected outputs. Change their gain within the area's limits. |
+| Read only | Status and level meters for the selected channels. |
+
+The volume controls step by up to 1 dB and require a synchronized FIR408
+V0113P on Ethernet. The service checks that the output is independent
+before each change. The other roles use the read and write capabilities
+already available to their DSP and transport.
+
+The C50 stores password hashes and area assignments locally in
+`/etc/dsp408/accounts.tsv` and expires sign-ins after 12 hours. Account mode
+closes the old unauthenticated console on port 8080. SSH and the administrator
+console at `https://dsp.lan:8443/` remain available for maintenance.
+To switch back to the previous access mode, remove `accounts-enabled`
+and restart `dsp408`. The stored account and area records are kept.
+
 ## Monitor and control several DSPs
 
 Pass `--devices /path/to/dsp408-devices.json` to the service installer to
@@ -318,4 +357,5 @@ committing. If rollback fails,
 the router keeps `rollback.log` and the remaining backups in the
 `/etc/dsp408/.update.*` directory named in the error.
 After updating, `http://192.168.0.2:8080/release.json` identifies the
-installed commit. See the [update reference](reference.md#update-an-installed-c50-service).
+installed commit. In account mode, use `https://dsp.lan/release.json`.
+See the [update reference](reference.md#update-an-installed-c50-service).

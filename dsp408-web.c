@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 
 #include "dsp408.h"
+#include "dsp408-accounts.h"
 #include "dsp408-broker.h"
 #include "dsp408-cache.h"
 #include "dsp408-daemon.h"
@@ -307,6 +308,47 @@ static bool preset_write_operation(const char *operation)
     return strcmp(operation, "preset-recall") == 0 || strcmp(operation, "preset-store") == 0;
 }
 
+static bool account_read_operation(const char *operation)
+{
+    return operation && (!strcmp(operation, "status") || !strcmp(operation, "live-meters") ||
+                         !strcmp(operation, "cached-status"));
+}
+
+static unsigned account_channel_mask(const char *list)
+{
+    if (!strcmp(list, "*"))
+        return (1u << CHANNEL_COUNT) - 1;
+    unsigned mask = 0;
+    for (unsigned i = 0; i < CHANNEL_COUNT; i++) {
+        size_t length = strlen(channels[i]);
+        for (const char *entry = list; ; ) {
+            size_t end = strcspn(entry, ",");
+            if (end == length && !strncmp(entry, channels[i], length))
+                mask |= 1u << i;
+            if (!entry[end])
+                break;
+            entry += end + 1;
+        }
+    }
+    return mask;
+}
+
+static int respond_account_index(bool volume, bool has_meter_socket, bool usb)
+{
+    response_headers("200 OK");
+    printf("\r\n{\"version\":1,\"openapi\":\"/openapi.json\",\"write_enabled\":%s,"
+           "\"read\":{\"status\":{\"query\":[],\"response\":\"json\"}", volume ? "true" : "false");
+    if (has_meter_socket)
+        fputs(",\"live-meters\":{\"query\":[],\"response\":\"json\"}", stdout);
+    if (has_meter_socket && !usb)
+        fputs(",\"cached-status\":{\"query\":[],\"response\":\"json\"}", stdout);
+    fputs("},\"write\":{", stdout);
+    if (volume)
+        fputs("\"gain\":{\"form\":[\"channel\",\"value\"],\"optional_form\":[\"settings_version\",\"readback\"]}", stdout);
+    puts("}}");
+    return 0;
+}
+
 static int respond_api_index(bool write_enabled, bool has_meter_socket, bool usb, bool scoped)
 {
     response_headers("200 OK");
@@ -514,6 +556,158 @@ static bool json_object_complete(const char *output, size_t length)
     return false;
 }
 
+struct json_span {
+    const char *start, *end;
+};
+
+static const char *skip_json_space(const char *start, const char *end)
+{
+    while (start < end && json_space((unsigned char)*start))
+        start++;
+    return start;
+}
+
+// Bound each value in the already structure-checked output of the DSP process.
+static struct json_span next_json_value(const char *start, const char *end)
+{
+    start = skip_json_space(start, end);
+    const char *p = start;
+    unsigned depth = 0;
+    bool string = false;
+    for (; p < end; p++) {
+        if (string) {
+            if (*p == '\\' && p + 1 < end)
+                p++;
+            else if (*p == '"')
+                string = false;
+        } else if (*p == '"') {
+            string = true;
+        } else if (*p == '{' || *p == '[') {
+            depth++;
+        } else if (*p == '}' || *p == ']') {
+            if (!depth)
+                break;
+            depth--;
+        } else if (!depth && (*p == ',' || *p == ':' || json_space((unsigned char)*p))) {
+            break;
+        }
+    }
+    return (struct json_span){ start, p };
+}
+
+static bool json_span_matches(struct json_span value, const char *text, bool quoted)
+{
+    size_t length = strlen(text);
+    if (value.end - value.start != (ptrdiff_t)(length + (quoted ? 2 : 0)))
+        return false;
+    if (quoted && (*value.start != '"' || value.end[-1] != '"'))
+        return false;
+    return !memcmp(value.start + quoted, text, length);
+}
+
+static struct json_span json_member(struct json_span object, const char *name)
+{
+    if (object.start && object.start < object.end && *object.start == '{') {
+        const char *p = object.start + 1;
+        while (p < object.end) {
+            struct json_span key = next_json_value(p, object.end);
+            p = skip_json_space(key.end, object.end);
+            if (p == object.end || *p != ':')
+                break;
+            struct json_span value = next_json_value(p + 1, object.end);
+            if (json_span_matches(key, name, true))
+                return value;
+            p = skip_json_space(value.end, object.end);
+            if (p == object.end || *p != ',')
+                break;
+            p++;
+        }
+    }
+    return (struct json_span){ 0 };
+}
+
+static void write_json_span(FILE *out, struct json_span value)
+{
+    fwrite(value.start, 1, (size_t)(value.end - value.start), out);
+}
+
+static bool write_scoped_status(FILE *out, struct json_span status, unsigned mask)
+{
+    struct json_span firmware = json_member(status, "firmware");
+    struct json_span bank = json_member(status, "channels");
+    if (!firmware.start || !bank.start || bank.start == bank.end || *bank.start != '[')
+        return false;
+    fputs("{\"firmware\":", out);
+    write_json_span(out, firmware);
+    fputs(",\"channels\":[", out);
+    const char *separator = "";
+    for (const char *p = skip_json_space(bank.start + 1, bank.end); p < bank.end && *p != ']'; p++) {
+        struct json_span channel = next_json_value(p, bank.end);
+        struct json_span id = json_member(channel, "id");
+        if (!id.start)
+            return false;
+        for (unsigned i = 0; i < CHANNEL_COUNT; i++) {
+            if ((mask & (1u << i)) && json_span_matches(id, channels[i], true)) {
+                fputs(separator, out);
+                write_json_span(out, channel);
+                separator = ",";
+                break;
+            }
+        }
+        p = skip_json_space(channel.end, bank.end);
+        if (p == bank.end || (*p != ',' && *p != ']'))
+            return false;
+        if (*p == ']')
+            break;
+    }
+    fputs("]}", out);
+    return true;
+}
+
+static bool write_scoped_snapshot(FILE *out, struct json_span snapshot, unsigned mask)
+{
+    struct json_span status = json_member(snapshot, "status");
+    if (!status.start)
+        return write_scoped_status(out, snapshot, mask);
+    const char *keys[] = { "state", "recorded_at", "settings_version" };
+    fputc('{', out);
+    for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
+        struct json_span value = json_member(snapshot, keys[i]);
+        if (value.start) {
+            fprintf(out, "\"%s\":", keys[i]);
+            write_json_span(out, value);
+            fputc(',', out);
+        }
+    }
+    fputs("\"status\":", out);
+    if (json_span_matches(status, "null", false))
+        fputs("null", out);
+    else if (!write_scoped_status(out, status, mask))
+        return false;
+    fputc('}', out);
+    return true;
+}
+
+static int respond_status_json(const char *json, size_t length, unsigned mask)
+{
+    char scoped[RESPONSE_LIMIT + 1];
+    if (mask && mask != (1u << CHANNEL_COUNT) - 1) {
+        FILE *out = fmemopen(scoped, sizeof(scoped), "w");
+        if (!out)
+            return response_error("503 Service Unavailable", "The DSP status is unavailable.");
+        bool valid = write_scoped_snapshot(out, (struct json_span){ json, json + length }, mask);
+        long count = ftell(out);
+        if (fclose(out) == EOF || !valid || count <= 0 || count > RESPONSE_LIMIT)
+            return response_error("503 Service Unavailable", "The DSP status is unavailable.");
+        json = scoped;
+        length = (size_t)count;
+    }
+    response_headers("200 OK");
+    fputs("\r\n", stdout);
+    fwrite(json, 1, length, stdout);
+    return 0;
+}
+
 static const char *wlan_action(const char *operation)
 {
     if (!operation || strncmp(operation, "wlan-", 5) != 0)
@@ -585,7 +779,7 @@ static bool legacy_meter_path(const char *socket_path, int error)
     return load_dsp_cache(socket_path, &cache) != 0 && errno == ENOENT;
 }
 
-static int respond_live_sample(const char *meter_socket, bool with_settings)
+static int respond_live_sample(const char *meter_socket, bool with_settings, unsigned mask)
 {
     char output[RESPONSE_LIMIT + 1];
     size_t length = 0;
@@ -605,10 +799,7 @@ static int respond_live_sample(const char *meter_socket, bool with_settings)
     if (result != METER_OK || length > RESPONSE_LIMIT || !json_object_complete(output, length))
         return response_error("503 Service Unavailable", "The level meter service is unavailable.");
 
-    response_headers("200 OK");
-    fputs("\r\n", stdout);
-    fwrite(output, 1, length, stdout);
-    return 0;
+    return respond_status_json(output, length, mask);
 }
 
 static bool local_dsp_operation(const char *operation, bool usb)
@@ -630,7 +821,7 @@ static int load_web_dsp_cache(const char *socket_path, struct dsp_cache *cache)
     return 0;
 }
 
-static int respond_cached_status(const char *socket_path)
+static int respond_cached_status(const char *socket_path, unsigned mask)
 {
     struct dsp_cache cache = { .state = DSP_CACHE_SYNCING };
     if (load_web_dsp_cache(socket_path, &cache) != 0 && errno != ENOENT)
@@ -645,18 +836,15 @@ static int respond_cached_status(const char *socket_path)
     if (status != 0 || closed == EOF || length <= 0 || length > RESPONSE_LIMIT ||
         !json_object_complete(json, (size_t)length))
         return response_error("503 Service Unavailable", "The DSP status is unavailable.");
-    response_headers("200 OK");
-    fputs("\r\n", stdout);
-    fwrite(json, 1, (size_t)length, stdout);
-    return 0;
+    return respond_status_json(json, (size_t)length, mask);
 }
 
-static int respond_local_dsp(const char *socket_path, const char *operation)
+static int respond_local_dsp(const char *socket_path, const char *operation, unsigned mask)
 {
     if (strcmp(operation, "live-meters") == 0)
-        return respond_live_sample(socket_path, false);
+        return respond_live_sample(socket_path, false, mask);
     if (strcmp(operation, "cached-status") == 0)
-        return respond_cached_status(socket_path);
+        return respond_cached_status(socket_path, mask);
     if (request_dsp_refresh(socket_path) != 0)
         return response_error("503 Service Unavailable", "Could not request an update from the DSP.");
     response_headers("202 Accepted");
@@ -696,7 +884,8 @@ static int respond_cached_presets(const struct dsp_cache *cache, bool text)
 
 static int run_service_request(const char *binary, const char *address, const char *port,
                                const char *lock_path, const char *meter_socket, const char *usb_device,
-                               bool write, bool upload, bool usb_preset_writes, const char *upload_file,
+                               bool write, bool upload, bool usb_preset_writes, bool scoped_volume,
+                               unsigned read_mask, const char *upload_file,
                                unsigned fields, const char *const values[]);
 
 static int run_link_edit_request(const char *binary, const char *address, const char *port,
@@ -814,6 +1003,31 @@ int run_web_cgi(const char *binary, const char *address, const char *port,
     char form[FORM_LIMIT + 1];
     bool write = method && strcmp(method, "POST") == 0;
     bool usb_preset_writes = usb && *origin != '\0';
+    bool limited = false, volume = false;
+    unsigned read_mask = 0;
+    struct dsp_account account;
+    const char *base = getenv("DSP408_ACCOUNT_BASE");
+    if (base) {
+        const char *runtime = getenv("DSP408_ACCOUNT_RUNTIME");
+        if (!runtime || !dsp_account_session(base, runtime, getenv("HTTP_COOKIE"), &account))
+            return response_error("401 Unauthorized", "Sign in to continue.");
+        if (account.role != DSP_ROLE_ADMIN) {
+            const char *target = getenv("DSP408_ACCOUNT_DEVICE");
+            if (!scoped || !target || strcmp(account.device, target))
+                return response_error("403 Forbidden", "This DSP is outside the assigned area.");
+            if (account.role == DSP_ROLE_TECH) {
+                if (strcmp(account.channels, "*"))
+                    return response_error("403 Forbidden", "Technical access requires a whole DSP area.");
+            } else {
+                limited = true;
+                volume = account.role == DSP_ROLE_VOLUME && !usb && meter_socket;
+                read_mask = account_channel_mask(account.channels);
+                if (!read_mask || (write ? !volume || !path_operation || strcmp(path_operation, "gain") :
+                                   !versioned && !account_read_operation(path_operation)))
+                    return response_error("403 Forbidden", "This action is outside the assigned role.");
+            }
+        }
+    }
     if (usb && write && (!usb_preset_writes || (path_operation && !preset_write_operation(path_operation))))
         return response_error("403 Forbidden", "USB writes are limited to supported preset operations.");
     const char *wlan = wlan_action(path_operation);
@@ -829,6 +1043,8 @@ int run_web_cgi(const char *binary, const char *address, const char *port,
     } else if (!method || strcmp(method, "GET") != 0) {
         return method_not_allowed(usb && !usb_preset_writes);
     } else if (versioned && *query == '\0') {
+        if (limited)
+            return respond_account_index(volume, meter_socket != NULL, usb);
         return respond_api_index(*origin != '\0', meter_socket != NULL, usb, scoped);
     }
     if (path_operation && !write && !wlan && !link_edit_operation(path_operation) && !find_read(path_operation) &&
@@ -848,6 +1064,21 @@ int run_web_cgi(const char *binary, const char *address, const char *port,
     unsigned fields = parse_form(form, path_operation, values);
     if (!fields)
         return response_error("400 Bad Request", "Invalid request.");
+    if (limited && write) {
+        const char *name = values[FIELD_CHANNEL];
+        unsigned channel = name ? find_channel(name, strlen(name)) : CHANNEL_COUNT;
+        unsigned target;
+        double requested;
+        const char *value = values[FIELD_VALUE];
+        if (channel < OUT_1 || channel >= CHANNEL_COUNT || strcmp(name, channels[channel]) ||
+            !(read_mask & (1u << channel)) || !value || !parse_decimal(value, &requested) ||
+            !parse_gain_raw(value, &target))
+            return response_error("403 Forbidden", "The output or gain is outside the assigned area.");
+        double actual = gain_db(target);
+        if (requested < account.min_gain || requested > account.max_gain ||
+            actual < account.min_gain || actual > account.max_gain)
+            return response_error("403 Forbidden", "The gain is outside the limits for this area.");
+    }
     if (usb && write && (upload || !preset_write_operation(values[FIELD_OP])))
         return response_error("403 Forbidden", "USB writes are limited to supported preset operations.");
     if (wlan)
@@ -859,12 +1090,13 @@ int run_web_cgi(const char *binary, const char *address, const char *port,
     }
 
     return run_service_request(binary, address, port, lock_path, meter_socket, usb_device,
-                               write, upload, usb_preset_writes, NULL, fields, values);
+                               write, upload, usb_preset_writes, volume && write, read_mask, NULL, fields, values);
 }
 
 static int run_service_request(const char *binary, const char *address, const char *port,
                                const char *lock_path, const char *meter_socket, const char *usb_device,
-                               bool write, bool upload, bool usb_preset_writes, const char *upload_file,
+                               bool write, bool upload, bool usb_preset_writes, bool scoped_volume,
+                               unsigned read_mask, const char *upload_file,
                                unsigned fields, const char *const values[])
 {
     bool usb = usb_device != NULL;
@@ -965,7 +1197,7 @@ static int run_service_request(const char *binary, const char *address, const ch
     } else if (meter_socket && local_dsp_operation(values[FIELD_OP], usb)) {
         if (fields != HAS_OP)
             return response_error("400 Bad Request", "Invalid request.");
-        return respond_local_dsp(meter_socket, values[FIELD_OP]);
+        return respond_local_dsp(meter_socket, values[FIELD_OP], read_mask);
     } else {
         const struct read_operation *read = find_read(values[FIELD_OP]);
         if (!read || !read_available_on_transport(read, usb))
@@ -978,7 +1210,7 @@ static int run_service_request(const char *binary, const char *address, const ch
         text = (read->response & TEXT) != 0;
         preset_directory = (read->response & CACHED_PRESETS) != 0;
         if (!usb && meter_socket && (read->response & STATUS_WITH_METERS)) {
-            int response = respond_live_sample(meter_socket, true);
+            int response = respond_live_sample(meter_socket, true, read_mask);
             if (response >= 0)
                 return response;
             if (broker_only)
@@ -1043,11 +1275,11 @@ static int run_service_request(const char *binary, const char *address, const ch
                 close(priority);
                 priority = -1;
                 borrowed = borrow_dsp_session(meter_socket, &loan) == 0;
-                if (!borrowed && (broker_only || settings_version || !legacy_meter_path(meter_socket, errno)))
+                if (!borrowed && (scoped_volume || broker_only || settings_version || !legacy_meter_path(meter_socket, errno)))
                     return response_error("503 Service Unavailable", "The DSP is not ready. Waiting for synchronization.");
             }
             bool crossover_write = write && strcmp(values[FIELD_OP], "crossover") == 0;
-            if (borrowed && (settings_version || crossover_write)) {
+            if (borrowed && (settings_version || crossover_write || scoped_volume)) {
                 if (load_dsp_cache(meter_socket, &cache) != 0 || cache.state != DSP_CACHE_READY) {
                     finish_dsp_session(&loan, true, NULL, false);
                     return response_error("503 Service Unavailable", "The DSP settings snapshot is unavailable.");
@@ -1058,14 +1290,17 @@ static int run_service_request(const char *binary, const char *address, const ch
                     finish_dsp_session(&loan, true, NULL, false);
                     return response_error("409 Conflict", "DSP settings changed. Review the current values before applying again.");
                 }
-                if (settings_version)
+                if (settings_version || scoped_volume)
                     loan.reviewed = &cache;
-                if (crossover_write) {
+                if (crossover_write || scoped_volume) {
                     const char *target = values[FIELD_CHANNEL];
                     if (!cached_output_independent(cache.config, find_channel(target, strlen(target)))) {
                         finish_dsp_session(&loan, true, NULL, false);
-                        return response_error("409 Conflict", "Crossover writes require a confirmed independent channel.");
+                        return response_error("409 Conflict", scoped_volume ?
+                                              "This write requires a confirmed independent output." :
+                                              "Crossover writes require a confirmed independent channel.");
                     }
+                    loan.require_independent_gain = scoped_volume;
                 }
             }
             // Another request may have filled the directory while this request was acquiring its loan.
@@ -1189,6 +1424,8 @@ static int run_service_request(const char *binary, const char *address, const ch
         return response_error("400 Bad Request", "Invalid channel or value.");
     if (status != 0 || ((!write || readback) && (text ? length == 0 : !json_object_complete(output, length))))
         return response_error("502 Bad Gateway", "The DSP request failed.");
+    if (!write && read_mask)
+        return respond_status_json(output, length, read_mask);
 
     response_headers("200 OK");
     fputs("\r\n", stdout);
@@ -1299,5 +1536,5 @@ int run_local_control(const char *binary, const char *lock_path, const char *met
     if (!dsp_broker_running(meter_socket))
         return response_error("503 Service Unavailable", "The DSP service is unavailable.");
     return run_service_request(binary, NULL, NULL, lock_path, meter_socket, NULL,
-                               write, upload_file != NULL, false, upload_file, fields, values);
+                               write, upload_file != NULL, false, false, 0, upload_file, fields, values);
 }

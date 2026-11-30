@@ -3,7 +3,7 @@ USB ?= 0
 CFLAGS ?= -Os -std=c11 -Wall -Wextra -Wpedantic
 C50_HOST ?= archer-c50
 C50_BINARY ?= build/openwrt/dsp408-info
-SOURCES := dsp408-info.c dsp408-parse.c dsp408-protocol.c dsp408-state.c dsp408-presets.c dsp408-filters.c dsp408-fir-import.c dsp408-dynamics.c dsp408-test-tone.c dsp408-web.c dsp408-meterd.c dsp408-broker.c dsp408-local.c dsp408-cache.c dsp408-startup.c dsp408-links.c dsp408-sha256.c
+SOURCES := dsp408-info.c dsp408-parse.c dsp408-protocol.c dsp408-state.c dsp408-presets.c dsp408-filters.c dsp408-fir-import.c dsp408-dynamics.c dsp408-test-tone.c dsp408-web.c dsp408-meterd.c dsp408-broker.c dsp408-local.c dsp408-cache.c dsp408-startup.c dsp408-links.c dsp408-sha256.c dsp408-accounts.c
 OBJECTS := $(SOURCES:%.c=$(BUILD_DIR)/%.o)
 USB_BUILD_DIR := $(BUILD_DIR)/usb
 USB_OBJECTS := $(SOURCES:%.c=$(USB_BUILD_DIR)/%.o)
@@ -21,13 +21,13 @@ $(BUILD_DIR)/dsp408-usb-info: dsp408-usb-info.c | $(BUILD_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $< $(LDLIBS)
 
 $(BUILD_DIR)/dsp408-info: $(OBJECTS)
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS) -lm
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS) -lm -lcrypt
 
 $(USB_BUILD_DIR)/dsp408-info: $(USB_OBJECTS)
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS) -lm
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -o $@ $^ $(LDLIBS) -lm -lcrypt
 
 $(USB_BUILD_DIR)/test-dsp408-hidraw: $(USB_OBJECTS) tests/hidraw_fixture.c
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -Wl,--wrap=open,--wrap=ioctl,--wrap=readlink -o $@ $^ $(LDLIBS) -lm
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(LDFLAGS) -Wl,--wrap=open,--wrap=ioctl,--wrap=readlink -o $@ $^ $(LDLIBS) -lm -lcrypt
 
 $(BUILD_DIR)/%.o: %.c dsp408.h dsp408-cache.h dsp408-broker.h | $(BUILD_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c -o $@ $<
@@ -37,6 +37,7 @@ $(USB_BUILD_DIR)/%.o: %.c dsp408.h dsp408-cache.h dsp408-broker.h | $(USB_BUILD_
 
 $(foreach dir,$(BUILD_DIR) $(USB_BUILD_DIR),$(addprefix $(dir)/,dsp408-meterd.o dsp408-broker.o dsp408-local.o dsp408-web.o)): dsp408-daemon.h
 $(foreach dir,$(BUILD_DIR) $(USB_BUILD_DIR),$(addprefix $(dir)/,dsp408-broker.o dsp408-startup.o)): dsp408-startup.h
+$(foreach dir,$(BUILD_DIR) $(USB_BUILD_DIR),$(addprefix $(dir)/,dsp408-accounts.o dsp408-info.o dsp408-web.o)): dsp408-accounts.h
 
 $(BUILD_DIR) $(USB_BUILD_DIR):
 	mkdir -p $@
@@ -51,6 +52,7 @@ test: $(BUILD_DIR)/dsp408-info $(USB_BUILD_DIR)/dsp408-info $(USB_BUILD_DIR)/tes
 	DSP408_TEST_RUNNER='./$(BUILD_DIR)/dsp408-info' python3 tests/test_meter_service.py -v
 	DSP408_TEST_RUNNER='./$(BUILD_DIR)/dsp408-info' python3 tests/test_dsp_cache.py -v
 	DSP408_TEST_RUNNER='./$(BUILD_DIR)/dsp408-info' python3 tests/test_device_registry.py -v
+	CC="$(CC)" DSP408_TEST_RUNNER='./$(BUILD_DIR)/dsp408-info' python3 tests/test_accounts.py -v
 	node --experimental-default-type=module --test tests/test_openwrt_adapter.mjs
 	node --experimental-default-type=module --test tests/test_crossover_forms.mjs
 	python3 tests/test_ui_contract.py -v

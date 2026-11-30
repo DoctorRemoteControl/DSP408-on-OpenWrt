@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#07110a">
+  <title data-account-text>DSP408 · Accounts and areas</title>
+  <link rel="stylesheet" href="./style.css">
+  <link rel="stylesheet" href="./accounts.css">
+  <script type="module" src="./accounts.js"></script>
+</head>
+<body data-account-page="accounts">
+  <header class="masthead">
+    <div class="shell account-header">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <div class="brand-copy">
+          <h1>DSP408</h1>
+          <p class="firmware">Archer C50</p>
+        </div>
+      </div>
+      <select id="ui-language" aria-label="Language / Sprache">
+        <option value="en" lang="en">English</option>
+        <option value="de" lang="de">Deutsch</option>
+      </select>
+    </div>
+  </header>
+  <main class="shell account-content">
+    <div class="account-section-head">
+      <div>
+        <h2 data-account-text>Accounts and areas</h2>
+        <p class="account-muted" id="signed-in"></p>
+      </div>
+      <div class="account-actions" id="accounts-nav" hidden>
+        <a class="account-link" href="./devices.html?account=1" data-account-link data-account-text>Control panel</a>
+        <button type="button" id="reload-accounts" data-account-text>Refresh</button>
+        <button type="button" id="sign-out" data-account-text>Sign out</button>
+      </div>
+    </div>
+    <p class="account-feedback" data-account-status role="status"></p>
+    <div class="account-columns" id="accounts-admin" hidden>
+      <section class="account-card" aria-labelledby="users-title">
+        <div class="account-section-head">
+          <h3 id="users-title" data-account-text>Accounts</h3>
+          <button type="button" id="new-user" data-account-text>New account</button>
+        </div>
+        <ul class="account-list" id="user-list"></ul>
+        <form id="user-form" class="account-editor" method="post" hidden>
+          <fieldset>
+            <legend id="user-editor-title" data-account-text>New account</legend>
+            <label>
+              <span data-account-text>Username</span>
+              <input name="username" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="32" required>
+            </label>
+            <label>
+              <span data-account-text>Role</span>
+              <select name="role" required>
+                <option value="volume" data-account-text>Volume only</option>
+                <option value="read" data-account-text>Read-only</option>
+                <option value="tech" data-account-text>Technician</option>
+                <option value="admin" data-account-text>Administrator</option>
+              </select>
+            </label>
+            <div class="account-field" id="user-area-field">
+              <label for="user-area" data-account-text>Area</label>
+              <select id="user-area" name="area" aria-describedby="user-area-hint"></select>
+              <small id="user-area-hint"></small>
+            </div>
+            <label class="account-check">
+              <input name="enabled" type="checkbox" checked>
+              <span data-account-text>Enabled</span>
+            </label>
+            <div class="account-field">
+              <label for="user-password" data-account-text>Password</label>
+              <input id="user-password" name="password" type="password" autocomplete="new-password" maxlength="256" aria-describedby="password-hint">
+              <small id="password-hint" data-account-text hidden>Leave blank to keep the current password.</small>
+            </div>
+            <div class="account-actions">
+              <button type="submit" data-account-text>Save account</button>
+              <button type="button" class="account-secondary" id="cancel-user" data-account-text>Cancel</button>
+            </div>
+          </fieldset>
+        </form>
+      </section>
+      <section class="account-card" aria-labelledby="areas-title">
+        <div class="account-section-head">
+          <h3 id="areas-title" data-account-text>Areas</h3>
+          <button type="button" id="new-area" data-account-text>New area</button>
+        </div>
+        <p id="no-areas" class="account-muted" data-account-text hidden>No areas configured.</p>
+        <ul class="account-list" id="area-list"></ul>
+        <form id="area-form" class="account-editor" method="post" hidden>
+          <fieldset>
+            <legend id="area-editor-title" data-account-text>New area</legend>
+            <label>
+              <span data-account-text>Area ID</span>
+              <input name="id" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="24" required>
+            </label>
+            <label>
+              <span data-account-text>Name</span>
+              <input name="name" autocomplete="off" maxlength="80" required>
+            </label>
+            <label>
+              <span data-account-text>Device</span>
+              <select name="device" required></select>
+            </label>
+            <div class="account-field">
+              <label for="area-channels" data-account-text>Allowed channels</label>
+              <input id="area-channels" name="channels" autocapitalize="none" spellcheck="false" maxlength="96" aria-describedby="channels-hint" required>
+              <small id="channels-hint" data-account-text>Use * for all channels, or list channels such as Out1, Out2 or InA.</small>
+            </div>
+            <div class="account-range-fields">
+              <label>
+                <span data-account-text>Minimum volume (dB)</span>
+                <input name="min_gain" type="number" min="-60" max="12" step="any" inputmode="decimal" required>
+              </label>
+              <label>
+                <span data-account-text>Maximum volume (dB)</span>
+                <input name="max_gain" type="number" min="-60" max="12" step="any" inputmode="decimal" required>
+              </label>
+            </div>
+            <div class="account-actions">
+              <button type="submit" data-account-text>Save area</button>
+              <button type="button" class="account-secondary" id="cancel-area" data-account-text>Cancel</button>
+            </div>
+          </fieldset>
+        </form>
+      </section>
+    </div>
+    <noscript><p lang="en">Enable JavaScript to manage accounts.</p><p lang="de">Zum Verwalten der Konten JavaScript aktivieren.</p></noscript>
+  </main>
+</body>
+</html>

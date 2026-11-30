@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#07110a">
+  <title data-account-text>DSP408 · Volume</title>
+  <link rel="stylesheet" href="./style.css">
+  <link rel="stylesheet" href="./accounts.css">
+  <script type="module" src="./accounts.js"></script>
+</head>
+<body data-account-page="operator">
+  <header class="masthead">
+    <div class="shell account-header">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <div class="brand-copy">
+          <h1>DSP408</h1>
+          <p class="firmware">Archer C50</p>
+        </div>
+      </div>
+      <select id="ui-language" aria-label="Language / Sprache">
+        <option value="en" lang="en">English</option>
+        <option value="de" lang="de">Deutsch</option>
+      </select>
+    </div>
+  </header>
+  <main class="shell account-content operator-content">
+    <section id="operator" aria-labelledby="operator-title" hidden>
+      <div class="account-section-head">
+        <div>
+          <h2 id="operator-title" data-account-text>Volume</h2>
+          <p class="account-muted" id="operator-area"></p>
+          <p class="account-muted" id="signed-in"></p>
+        </div>
+        <div class="account-actions">
+          <button type="button" id="refresh" data-account-text>Refresh</button>
+          <button type="button" id="sign-out" data-account-text>Sign out</button>
+        </div>
+      </div>
+      <p class="account-muted" id="operator-limits"></p>
+      <p class="account-muted" id="volume-availability" role="status" hidden></p>
+      <div id="operator-channels" class="operator-channels"></div>
+    </section>
+    <p class="account-feedback" data-account-status role="status"></p>
+    <noscript><p lang="en">Enable JavaScript to read the DSP.</p><p lang="de">Zum Auslesen des DSP JavaScript aktivieren.</p></noscript>
+  </main>
+  <template id="operator-channel">
+    <article class="account-card operator-channel" role="group">
+      <div class="operator-channel-head">
+        <h3></h3>
+        <p class="channel-id"></p>
+      </div>
+      <div class="operator-gain">
+        <button class="gain-down" type="button" disabled hidden>−</button>
+        <div class="operator-gain-value">
+          <span data-account-text>Volume</span>
+          <b class="channel-gain">—</b>
+        </div>
+        <button class="gain-up" type="button" disabled hidden>+</button>
+      </div>
+      <div class="operator-meter">
+        <span class="meter-label" data-account-text>Signal level</span>
+        <meter min="-60" max="0" low="-36" high="-3" optimum="-18" value="-60" hidden></meter>
+        <span class="channel-level">—</span>
+      </div>
+    </article>
+  </template>
+</body>
+</html>

@@ -130,6 +130,7 @@ with replies from both firmware profiles in emulation.
 
 - [Cross-compile for the Archer C50 v6](docs/reference.md#build-for-the-archer-c50-v6)
 - [Build and apply a C50 update](docs/installation.md#build-an-update-or-update-the-installed-service)
+- [Give staff their own accounts](docs/installation.md#give-staff-their-own-accounts)
 - [Protocol and hardware verification](docs/protocol.md)
 
 ## Contributing

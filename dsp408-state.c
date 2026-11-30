@@ -890,9 +890,9 @@ static unsigned delay_offset(unsigned channel)
     return channel == IN_A ? 0 : fir_gain[channel].offset + DELAY_OFFSET;
 }
 
-static double gain_db(unsigned raw)
+double gain_db(unsigned raw)
 {
-    return raw <= 80 ? raw / 2.0 - 60.0 : raw / 10.0 - 28.0;
+    return raw <= 80 ? ((int)raw - 120) / 2.0 : ((int)raw - 280) / 10.0;
 }
 
 static void write_delay_ms(FILE *out, unsigned raw, unsigned steps_per_ms, bool json)
@@ -1658,6 +1658,14 @@ int write_matrix(struct session *session, const struct compact_dsp_profile *comp
 
 int write_setting(struct session *session, enum mode mode, unsigned channel, unsigned target, bool json)
 {
+    if (mode == SET_GAIN && session->loan && session->loan->require_independent_gain) {
+        uint16_t links[OUTPUT_COUNT];
+        if (query_link_bank(session, false, OUT_1, OUTPUT_COUNT, links))
+            return 1;
+        if (!compact_link_bank_valid(links, OUTPUT_COUNT) ||
+            !compact_channel_independent(links, OUTPUT_COUNT, channel - OUT_1))
+            return COMPACT_CHANNEL_LINKED;
+    }
     uint8_t body[4] = { settings[mode].command, (uint8_t)channel };
     write_u16(body + 2, target);
     const char *parameter = settings[mode].name;

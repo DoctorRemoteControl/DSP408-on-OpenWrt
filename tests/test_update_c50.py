@@ -481,6 +481,29 @@ class UpdateTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "matching OpenAPI"):
                 verify_service(b"snapshot", object(), "local-test", https_port=18447, expected_spec=spec)
 
+    def test_account_mode_checks_the_public_login_and_protects_the_snapshot(self):
+        standalone_snapshot_status = 401
+
+        def fetch(path, *, context=None, authorization=None, https_port, **kwargs):
+            self.assertIsNotNone(context)
+            if https_port == 443:
+                self.assertIsNone(authorization)
+                status = {"/": 200, "/cgi-bin/dsp/v1/account/session": 401, "/cgi-bin/dsp/v1/devices": 401,
+                          "/initial-status.json": standalone_snapshot_status}[path]
+                return status, b""
+            if authorization is None:
+                self.assertEqual(path, "/")
+                return 401, b""
+            return 200, {"/": b'<body data-live-edit-port="8443">', "/initial-status.json": b"snapshot",
+                         "/cgi-bin/dsp/v1": b'{"write_enabled":true}', "/cgi-bin/dsp/v1/capabilities": b"{}",
+                         "/openapi.json": b"spec"}[path]
+
+        with patch("install_web_service.fetch", side_effect=fetch):
+            verify_service(b"snapshot", object(), "local-test", accounts=True, expected_spec=b"spec")
+            standalone_snapshot_status = 200
+            with self.assertRaisesRegex(ValueError, "standalone account console failed"):
+                verify_service(b"snapshot", object(), "local-test", accounts=True, expected_spec=b"spec")
+
 
 if __name__ == "__main__":
     unittest.main()

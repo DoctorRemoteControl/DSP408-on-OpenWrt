@@ -1,0 +1,294 @@
+.account-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+  padding-block: 1rem;
+}
+
+.account-header select {
+  width: auto;
+  font-size: .875rem;
+}
+
+.account-content {
+  display: grid;
+  align-content: start;
+  gap: 1rem;
+  max-width: 68rem;
+  padding-block: clamp(1.25rem, 3vw, 2.5rem) 2rem;
+}
+
+.account-login {
+  max-width: 29rem;
+}
+
+.operator-content {
+  max-width: 57rem;
+}
+
+.account-content h2, .account-content h3 {
+  overflow-wrap: anywhere;
+}
+
+.account-content h2 {
+  font-size: clamp(1.45rem, 4vw, 2rem);
+}
+
+.account-card {
+  min-width: 0;
+  padding: clamp(1rem, 2.4vw, 1.4rem);
+  border: 1px solid var(--line);
+  border-radius: 0 .45rem;
+  background: var(--surface);
+}
+
+.account-card fieldset {
+  display: grid;
+  gap: .85rem;
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: none;
+}
+
+.account-card form {
+  margin-top: 1.15rem;
+}
+
+.account-card label, .account-field {
+  display: grid;
+  gap: .35rem;
+  min-width: 0;
+}
+
+.account-card .account-check {
+  display: flex;
+  align-items: center;
+  gap: .55rem;
+  min-height: 44px;
+}
+
+.account-card input, .account-card select {
+  font-size: 1rem;
+}
+
+.account-card small, .account-muted {
+  color: var(--muted);
+}
+
+.account-muted {
+  margin-top: .35rem;
+  overflow-wrap: anywhere;
+}
+
+.account-section-head, .account-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .55rem;
+}
+
+.account-section-head {
+  justify-content: space-between;
+  gap: .7rem;
+}
+
+.account-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: .42rem .65rem;
+  border: 1px solid #6c995d;
+  border-radius: 0 .3rem;
+  background: #234222;
+  color: #eeffe7;
+  font-size: .81rem;
+  font-weight: 650;
+  text-decoration: none;
+}
+
+.account-link:hover {
+  border-color: var(--accent);
+  background: #30592b;
+}
+
+.account-content button.account-secondary {
+  border-color: var(--line);
+  background: var(--surface-deep);
+}
+
+.account-content button.account-danger {
+  border-color: #9c625e;
+  background: #402321;
+  color: var(--red);
+}
+
+.account-content button.account-danger:hover {
+  border-color: var(--red);
+  background: #562c29;
+}
+
+#admin-home .account-actions {
+  margin-top: 1rem;
+}
+
+.account-feedback {
+  max-width: 70ch;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.account-feedback:empty {
+  margin: 0;
+}
+
+.account-feedback[data-state="error"] {
+  color: var(--red);
+}
+
+.account-columns, .operator-channels {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
+  align-items: start;
+  gap: .85rem;
+}
+
+.account-list {
+  margin: .85rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.account-list:empty {
+  margin: 0;
+}
+
+.account-list li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: .45rem;
+  padding-block: .72rem;
+  border-top: 1px solid var(--line);
+}
+
+.account-list li > div:first-child {
+  min-width: 9rem;
+  max-width: 100%;
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+
+.account-editor {
+  padding-top: 1rem;
+  border-top: 1px solid var(--line);
+}
+
+.account-editor legend {
+  margin-bottom: .65rem;
+  padding: 0;
+  font-weight: 700;
+}
+
+.account-range-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
+  gap: .7rem;
+  align-items: end;
+}
+
+#operator > .account-feedback {
+  margin-top: .65rem;
+}
+
+.operator-channels {
+  margin-top: 1rem;
+}
+
+.operator-channel {
+  display: grid;
+  gap: .95rem;
+}
+
+.operator-channel-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: .35rem;
+}
+
+.channel-id {
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: .82rem;
+}
+
+.channel-id:empty {
+  display: none;
+}
+
+.operator-gain {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: .5rem;
+}
+
+.operator-gain button {
+  min-width: 56px;
+  min-height: 56px;
+  padding: .2rem .65rem;
+  font-size: 1.6rem;
+  line-height: 1;
+}
+
+.operator-gain-value {
+  flex: 1;
+  display: grid;
+  gap: .25rem;
+  text-align: center;
+}
+
+.operator-gain-value span, .operator-meter span {
+  color: var(--muted);
+  font-size: .86rem;
+}
+
+.operator-gain-value b {
+  color: var(--green);
+  font-family: var(--mono);
+  font-size: clamp(1.25rem, 6vw, 2rem);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.operator-meter {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: .25rem .6rem;
+}
+
+.operator-meter meter {
+  grid-row: 2;
+  grid-column: 1 / -1;
+  width: 100%;
+  height: .7rem;
+}
+
+.operator-meter .channel-level {
+  grid-row: 1;
+  grid-column: 2;
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.operator-gain button[aria-disabled="true"] {
+  opacity: .68;
+  border-color: var(--line);
+  background: var(--surface-deep);
+  cursor: default;
+}

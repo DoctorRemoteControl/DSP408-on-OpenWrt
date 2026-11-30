@@ -19,6 +19,18 @@ bool parse_decimal(const char *text, double *value)
     return true;
 }
 
+bool parse_gain_raw(const char *text, unsigned *raw)
+{
+    struct db_input db;
+    if (!parse_db(text, -60, 12, &db))
+        return false;
+    int lower = db.hundredths - (db.tail_sign < 0);
+    int step = lower < -2000 ? 50 : 10;
+    int bias = step == 50 ? 6000 : 2800;
+    *raw = (unsigned)((lower + bias + step / 2) / step);
+    return true;
+}
+
 // The typed controls use decimal digits. Preserve which side of an exact DSP
 // step the text denotes even when strtod rounds it onto that step.
 bool parse_db(const char *text, int minimum, int maximum, struct db_input *db)

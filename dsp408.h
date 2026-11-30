@@ -356,6 +356,8 @@ struct db_input {
 };
 bool parse_db(const char *text, int minimum, int maximum, struct db_input *db);
 bool parse_decimal(const char *text, double *value);
+bool parse_gain_raw(const char *text, unsigned *raw);
+double gain_db(unsigned raw);
 bool parse_integer(const char *text, const char *parameter, unsigned minimum, unsigned maximum, unsigned *target);
 
 static inline unsigned read_u16(const uint8_t *data)

@@ -17,6 +17,7 @@ import unittest
 from urllib.parse import urlencode
 
 from api_contract import validate_response
+from run_web_service import cgi_wrapper
 from test_info import (ACK, BLOCKS, GAIN_REQUEST, METER_REQUEST, METER_RESPONSE, OUT6_LIMITER_REQUEST,
                        RESPONSES, RUNNER, preset_details_ack, fir_meter_response, fir_window_response, preset_flags_response,
                        preset_response, with_checksum)
@@ -187,6 +188,75 @@ class DspCacheTest(unittest.TestCase):
         snapshot = self.ready()
         self.assertEqual(self.call("channel-status"), snapshot["status"])
         self.assertEqual(self.dsp.commands[len(STARTUP_COMPLETE):], [])
+
+    def test_account_volume_limits_and_channel_membership_are_enforced_at_the_broker(self):
+        runner = self.directory / "dsp408-info"
+        runner.write_text("#!/bin/sh\nexec " + shlex.join(RUNNER) + ' "$@"\n')
+        runner.chmod(0o700)
+        for marker in ("standalone-web", "accounts-enabled"):
+            (self.directory / marker).touch()
+        password = "synthetic-password-for-broker-test"
+        password_hash = subprocess.check_output(["openssl", "passwd", "-6", "-stdin"],
+                                                input=password, text=True).strip()
+        credentials = self.directory / "httpd.auth"
+        credentials.touch(mode=0o600)
+        credentials.write_text(f"/:dsp:{password_hash}\n")
+        self.start_worker()
+        snapshot = self.ready()
+        wrapper = cgi_wrapper(str(self.directory), HOST, int(self.port), "192.0.2.1", 8080, 8443)
+
+        def request(path, fields=None, cookie="", *, expect_cookie=False, expected=200):
+            body = urlencode(fields or {})
+            method = "GET" if fields is None else "POST"
+            env = dict(os.environ, PATH_INFO=f"/v1/{path}", REQUEST_METHOD=method, QUERY_STRING="",
+                       HTTPS="on", HTTP_HOST="dsp.lan", HTTP_ORIGIN="https://dsp.lan", REMOTE_USER="",
+                       HTTP_X_HTTP_METHOD_OVERRIDE=method, HTTP_COOKIE=cookie,
+                       CONTENT_TYPE="application/x-www-form-urlencoded", CONTENT_LENGTH=str(len(body)))
+            result = subprocess.run(["sh", "-c", wrapper], input=body, text=True, env=env,
+                                    capture_output=True, timeout=10, check=True)
+            headers, _, output = result.stdout.partition("\n\n")
+            self.assertIn(f"Status: {expected} ", headers, result.stdout + result.stderr)
+            if expect_cookie:
+                return next(line.removeprefix("Set-Cookie: ").split(";", 1)[0] for line in headers.splitlines()
+                            if line.startswith("Set-Cookie: "))
+            return json.loads(output)
+
+        def login(user):
+            return request("account/login", {"username": user, "password": password}, expect_cookie=True)
+
+        admin = login("dsp")
+        request("account/areas", dict(action="save", id="stage", name="Stage", device="default",
+                                      channels="Out8", min_gain="-30", max_gain="-4.13"), admin)
+        for name, role in (("operator", "volume"), ("observer", "read")):
+            request("account/users", dict(action="save", username=name, password=password, role=role,
+                                          area="stage", enabled="1"), admin)
+        reader, operator = login("observer"), login("operator")
+        start = "devices/default/"
+        for path, key in (("status", None), ("cached-status", "status"), ("live-meters", None)):
+            sample = request(start + path, cookie=reader)
+            self.assertEqual([channel["id"] for channel in (sample[key] if key else sample)["channels"]], ["Out8"])
+
+        gain = dict(channel="Out8", value="-14.1", settings_version=snapshot["settings_version"], readback="1")
+        request(start + "gain", gain, reader, expected=403)
+        request(start + "gain", gain | {"channel": "Out1"}, operator, expected=403)
+        request(start + "gain", gain | {"value": "0"}, operator, expected=403)
+        request(start + "gain", gain | {"value": "-4.14"}, operator, expected=403)
+        request(start + "mute", {"channel": "Out8", "value": "on"}, operator, expected=403)
+        request(start + "presets-json", cookie=operator, expected=403)
+        request("status", cookie=operator, expected=403)
+        before = len(self.dsp.commands)
+        changed = request(start + "gain", gain, operator)
+        self.assertEqual(changed["readback"]["gain_db"], -14.1)
+        self.assertEqual(self.dsp.commands[before:], [*FIR_OUTPUT_LINK_READS, GAIN_REQUEST[5:-3], b"\x27\x1c"])
+
+        # A link added at the hardware after the snapshot must block the next write.
+        self.dsp.write_record(674 + 108, (0x82).to_bytes(2, "little"))
+        self.dsp.write_record(674 + 108 * 7, b"\0\0")
+        current = request(start + "cached-status", cookie=operator)
+        before = len(self.dsp.commands)
+        request(start + "gain", gain | {"value": "-15.1", "settings_version": current["settings_version"]},
+                operator, expected=409)
+        self.assertEqual(self.dsp.commands[before:], FIR_OUTPUT_LINK_READS)
 
     def dspctl(self, *args, input=None):
         launcher = Path(__file__).resolve().parents[1] / "dspctl"

@@ -105,6 +105,10 @@ def console_files(binary: bytes | Path, https_port: int, project: Path = PROJECT
     if adapter.is_file():
         files["www/console-adapter.js"] = (adapter.read_bytes(), 0o644)
         files["www/devices.html"] = (page_with_attributes(web / "index.html", b'data-console-host="true"'), 0o644)
+    account_assets = web / "accounts"
+    if account_assets.is_dir():
+        for name in ("login.html", "operator.html", "accounts.html", "accounts.js", "accounts.css"):
+            files[f"www/{name}"] = ((account_assets / name).read_bytes(), 0o644)
     # Earlier releases had the Wi-Fi form inside Diagnostics.
     wlan = web / "wlan"
     if wlan.is_dir():
@@ -180,18 +184,28 @@ def meter_paths(base: str, device_id: str = "default") -> tuple[str, str]:
 def cgi_wrapper(base: str, address: str, dsp_port: int, listen: str, http_port: int,
                 https_port: int, *, devices=()) -> str:
     names = (listen, "archer-c50.lan", "dsp408.lan")
-    standalone_host = "|".join(map(shlex.quote, ("dsp.lan", "dsp.lan:443", listen, f"{listen}:443")))
+    standalone_host = "|".join(map(shlex.quote, ("dsp.lan", "dsp.lan:443", f"dsp.lan:{https_port}",
+                                               listen, f"{listen}:443")))
     standalone_marker = shlex.quote(f"{base}/standalone-web")
+    accounts_marker = shlex.quote(f"{base}/accounts-enabled")
 
     def hosts(port: int, default: int) -> str:
         explicit = tuple(f"{name}:{port}" for name in names)
         return "|".join(map(shlex.quote, names + explicit if port == default else explicit))
 
     targets = configured_devices(address, dsp_port, devices)
-    listing = json.dumps({"devices": [
+    items = [
         {"id": target.id, "label": target.label, "transport": target.transport} for target in targets
-    ]}, separators=(",", ":"))
+    ]
+
+    def listing(devices):
+        return shlex.quote(json.dumps({"devices": devices}, separators=(",", ":")))
+
+    scoped_listings = "\n".join(f'            {item["id"]}) respond {listing([item])} ;;' for item in items)
     binary = shlex.quote(f"{base}/dsp408-info")
+    account_base = shlex.quote(base)
+    runtime = shlex.quote(str(Path(meter_paths(base)[1]).parent))
+    device_ids = shlex.quote(",".join(target.id for target in targets))
     routes = "\n".join(
         f'        {target.id}) exec {binary} --cgi {shlex.join(target.arguments)} "$origin" '
         f'{shlex.join(target.paths(base))} ;;'
@@ -208,11 +222,18 @@ reject() {{
     exit 0
 }}
 
+respond() {{
+    printf 'Status: 200 OK\r\nContent-Type: application/json; charset=utf-8\r\nCache-Control: no-store\r\n\r\n%s\n' "$1"
+    exit 0
+}}
+
 method=${{REQUEST_METHOD-}}
+accounts=0
+if [ -f {standalone_marker} ] && [ -f {accounts_marker} ]; then accounts=1; fi
 case "${{HTTPS-}}" in
     on)
         origin="https://$HTTP_HOST"
-        [ "${{REMOTE_USER-}}" = dsp ] || reject '403 Forbidden'
+        [ "$accounts" = 1 ] || [ "${{REMOTE_USER-}}" = dsp ] || reject '403 Forbidden'
         case "${{HTTP_HOST-}}" in
             {hosts(https_port, 443)}) ;;
             {standalone_host}) [ -f {standalone_marker} ] || reject '403 Forbidden' ;;
@@ -224,6 +245,7 @@ case "${{HTTPS-}}" in
         esac
         ;;
     ''|off)
+        [ "$accounts" = 0 ] || reject '403 Forbidden'
         origin=
         case "${{HTTP_HOST-}}" in
             {hosts(http_port, 80)}) ;;
@@ -237,16 +259,33 @@ esac
 # Browsers require a preflight before sending this header to another origin.
 [ "${{HTTP_X_HTTP_METHOD_OVERRIDE-}}" = "$method" ] || reject '403 Forbidden'
 unset HTTP_AUTHORIZATION HTTP_AUTH_USER HTTP_AUTH_PASS DSP408_DEVICE_SCOPE
+unset DSP408_ACCOUNT_BASE DSP408_ACCOUNT_RUNTIME DSP408_ACCOUNT_DEVICE DSP408_ALLOWED_DEVICES
+scope='*'
+if [ "$accounts" = 1 ]; then
+    export DSP408_ALLOWED_DEVICES={device_ids}
+    case "${{PATH_INFO-}}" in
+        /v1/account/*) exec {binary} --account-cgi {account_base} {runtime} "$origin" ;;
+    esac
+    # Keep the maintenance login on the legacy HTTPS listener.
+    if [ "${{SERVER_PORT-}}" != {https_port} ] || [ "${{REMOTE_USER-}}" != dsp ]; then
+        scope=$({binary} --account-scope {account_base} {runtime}) || reject '401 Unauthorized'
+        export DSP408_ACCOUNT_BASE={account_base} DSP408_ACCOUNT_RUNTIME={runtime}
+    fi
+fi
 case "${{PATH_INFO-}}" in
     /v1/devices)
         [ "$method" = GET ] || reject '405 Method Not Allowed' GET
         [ -z "${{QUERY_STRING-}}" ] || reject '400 Bad Request'
-        printf 'Status: 200 OK\r\nContent-Type: application/json; charset=utf-8\r\nCache-Control: no-store\r\n\r\n%s\n' {shlex.quote(listing)}
-        exit 0
+        case "$scope" in
+            '*') respond {listing(items)} ;;
+{scoped_listings}
+            *) reject '403 Forbidden' ;;
+        esac
         ;;
     /v1/devices/*)
         route=${{PATH_INFO#/v1/devices/}}
         target=${{route%%/*}}
+        [ "$scope" = '*' ] || [ "$scope" = "$target" ] || reject '403 Forbidden'
         case "$route" in
             */wlan-*) reject '404 Not Found' ;;
             */*) PATH_INFO="/v1/${{route#*/}}" ;;
@@ -258,12 +297,14 @@ case "${{PATH_INFO-}}" in
         esac
         export PATH_INFO
         export DSP408_DEVICE_SCOPE=1
+        export DSP408_ACCOUNT_DEVICE="$target"
         case "$target" in
 {routes}
             *) reject '404 Not Found' ;;
         esac
         ;;
 esac
+[ "$scope" = '*' ] || reject '403 Forbidden'
 exec {binary} --cgi {shlex.join(default.arguments)} "$origin" {shlex.join(default.paths(base))}
 '''
 
@@ -318,25 +359,32 @@ start_service() {{
     chmod 700 {runtime} || return 1
 {meter_instances}
 
-    start_listener http 15 -c /dev/null -p {listen}:{http_port}
+    local account_web=0 index=devices.html
+    if [ -f "$base/standalone-web" ] && [ -f "$base/accounts-enabled" ]; then
+        account_web=1
+        index=login.html
+    else
+        start_listener http 15 -c /dev/null -p {listen}:{http_port}
+    fi
     start_listener https 30 -c "$base/httpd.auth" -r DSP408 \\
         -C "$base/server.crt" -K "$base/server.key" -s {listen}:{https_port}
     if [ -f "$base/standalone-web" ]; then
         standalone_auth={runtime}/standalone-httpd.auth
-        # Keep the pages and CGI protected while the browser loads static code and styles.
         (umask 077
-         awk -F: '$1 == "/" && $2 == "dsp" && NF == 3 && $3 ~ /^[$][^[:space:]]+$/ {{
+         awk -F: -v accounts="$account_web" '$1 == "/" && $2 == "dsp" && NF == 3 && $3 ~ /^[$][^[:space:]]+$/ {{
              credential = substr($0, 2)
-             print "/devices.html" credential
-             print "/index.html" credential
-             print "/live.html" credential
-             print "/wlan.html" credential
+             if (!accounts) {{
+                 print "/devices.html" credential
+                 print "/index.html" credential
+                 print "/live.html" credential
+                 print "/wlan.html" credential
+             }}
              print "/initial-status.json" credential
-             print "/cgi-bin" credential
+             if (!accounts) print "/cgi-bin" credential
              found++
          }} END {{ if (found != 1) exit 1 }}' "$base/httpd.auth" > "$standalone_auth"
         ) || return 1
-        start_listener standalone 30 -q -I devices.html -c "$standalone_auth" -r DSP408 \\
+        start_listener standalone 30 -q -I "$index" -c "$standalone_auth" -r DSP408 \\
             -C "$base/server.crt" -K "$base/server.key" -p {listen}:80 -s {listen}:443
     fi
 }}

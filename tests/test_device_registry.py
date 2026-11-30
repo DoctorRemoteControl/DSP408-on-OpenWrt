@@ -29,6 +29,14 @@ class DeviceRegistryTest(unittest.TestCase):
         self.base = Path(temporary.name)
         self.binary = self.base / "dsp408-info"
         self.binary.write_text('''#!/bin/sh
+if [ "$1" = --account-scope ]; then
+    case "$HTTP_COOKIE" in
+        fixture-amp) printf 'amp\\n' ;;
+        fixture-admin) printf '*\\n' ;;
+        *) exit 1 ;;
+    esac
+    exit 0
+fi
 printf 'Status: 200 OK\\r\\n\\r\\n'
 printf '%s\\n' "$PATH_INFO" "$@"
 ''')
@@ -38,11 +46,13 @@ printf '%s\\n' "$PATH_INFO" "$@"
         return cgi_wrapper(str(self.base), "192.0.2.8", 9761, "192.0.2.1", 8080, 8443, devices=devices)
 
     def request(self, path, *, https=False, method="GET", query="", origin=None, wrapper=None, body="",
-                host=None, user="dsp"):
+                host=None, user="dsp", cookie=""):
         port = 8443 if https else 8080
+        server_port = 443 if host in ("dsp.lan", "dsp.lan:443", "192.0.2.1") else port
         env = dict(os.environ, REQUEST_METHOD=method, HTTP_HOST=host or f"192.0.2.1:{port}", PATH_INFO=path,
                    QUERY_STRING=query, HTTPS="on" if https else "off", REMOTE_USER=user if https else "",
                    HTTP_X_HTTP_METHOD_OVERRIDE=method, HTTP_ORIGIN=origin or "",
+                   HTTP_COOKIE=cookie, SERVER_PORT=str(server_port),
                    CONTENT_TYPE="application/x-www-form-urlencoded", CONTENT_LENGTH=str(len(body)))
         response = subprocess.check_output(["sh", "-c", wrapper or self.wrapper()], env=env, input=body.encode(), timeout=10)
         header, body = response.split(b"\r\n\r\n", 1)
@@ -88,6 +98,25 @@ printf '%s\\n' "$PATH_INFO" "$@"
         self.assertEqual(self.request(path, https=True, host="outside.invalid")[0], 403)
         self.assertEqual(self.request(path, host="dsp.lan")[0], 403)
 
+    def test_account_mode_requires_https_and_limits_the_registry_to_the_session_device(self):
+        (self.base / "standalone-web").touch()
+        (self.base / "accounts-enabled").touch()
+        path = "/v1/devices"
+        self.assertEqual(self.request(path)[0], 403)
+        secure = dict(https=True, host="dsp.lan", user="")
+        self.assertEqual(self.request(path, **secure)[0], 401)
+        self.assertEqual(self.request(path, https=True, host="dsp.lan", user="dsp")[0], 401)
+        self.assertEqual(self.request("/v1/account/session", **secure)[0], 200)
+        member = dict(**secure, cookie="fixture-amp")
+        code, result = self.request(path, **member)
+        self.assertEqual(code, 200)
+        self.assertEqual([device["id"] for device in json.loads(result)["devices"]], ["amp"])
+        self.assertEqual(self.request(path + "/amp/status", **member)[0], 200)
+        self.assertEqual(self.request(path + "/mini/status", **member)[0], 403)
+        self.assertEqual(self.request("/v1/status", **member)[0], 403)
+        self.assertEqual(self.request(path, **secure, cookie="fixture-admin")[0], 200)
+        self.assertEqual(self.request(path, https=True, host="dsp.lan:8443")[0], 200)
+
     def test_duplicate_endpoints_and_ids_are_rejected_before_generating_the_service(self):
         for extra in ({**DEVICES[0], "id": "duplicate"}, {**DEVICES[1], "id": "amp"},
                       {**DEVICES[0], "id": "another", "address": "192.0.2.8", "port": 9761},
@@ -125,12 +154,25 @@ start_service
             f"{path}{credential}" for path in ("/devices.html", "/index.html", "/live.html",
                                                "/wlan.html", "/initial-status.json", "/cgi-bin")
         ])
+        (self.base / "accounts-enabled").touch()
+        commands = subprocess.check_output(["sh", "-c", script + start], text=True)
+        self.assertNotIn("\nhttp\n", commands)
+        self.assertIn("\nhttps\n", commands)
+        self.assertIn(f"-q -I login.html -c {auth}", commands)
+        self.assertEqual(auth.read_text().splitlines(), [f"/initial-status.json{credential}"])
 
     def test_packaged_multi_device_page_uses_the_host_adapter(self):
         files = console_files(b"binary", 8443)
         self.assertIn(b'<body data-console-host="true"', files["www/devices.html"][0])
         self.assertIn("www/console-adapter.js", files)
         self.assertIn(b'<body data-live-console="true"', files["www/index.html"][0])
+
+    def test_account_pages_and_their_dependencies_are_packaged(self):
+        files = console_files(b"binary", 8443)
+        for name in ("login.html", "accounts.html", "operator.html", "accounts.css", "accounts.js",
+                     "i18n.js", "db-steps.js", "style.css"):
+            with self.subTest(asset=name):
+                self.assertEqual(files[f"www/{name}"][1], 0o644)
 
     def test_real_cgi_writes_and_meter_content_remain_scoped_to_each_broker(self):
         self.binary.unlink()
