@@ -39,6 +39,8 @@
         <select id="mini-sim-model"><option value="mini">4x4 Mini</option><option value="mini-pro">4x4 Mini Pro</option></select>
       </label>
       <button id="mini-open" type="button" data-icon="channel" aria-haspopup="dialog" aria-controls="mini-settings" hidden data-i18n>Mini settings</button>
+      <button id="live-presets-open" type="button" data-icon="presets" aria-haspopup="dialog"
+        aria-controls="live-presets" hidden data-i18n>Presets</button>
       <button id="read-meters" data-icon="meters" type="button" disabled data-i18n>Read levels once</button>
     </div>
     <p id="input-indicators" hidden>
@@ -56,6 +58,18 @@
         <div class="channels" id="outputs"></div>
       </section>
     </div>
+    <dialog id="live-presets" class="workspace-dialog mini-workspace" aria-labelledby="live-presets-title">
+      <header class="workspace-header">
+        <h2 id="live-presets-title" data-i18n>Presets</h2>
+        <button id="live-presets-close" type="button" class="icon-only" data-icon="close"
+          title="Close" aria-label="Close" data-i18n-title data-i18n-aria data-i18n>Close</button>
+      </header>
+      <div class="mini-settings-content">
+        <button id="live-presets-refresh" type="button" data-icon="refresh" data-i18n>Read preset list</button>
+        <p id="live-presets-feedback" role="status"></p>
+        <fieldset class="preset-content" id="live-presets-content"></fieldset>
+      </div>
+    </dialog>
     <dialog id="mini-settings" class="workspace-dialog mini-workspace" aria-labelledby="mini-title">
       <header>
         <h2 id="mini-title" data-i18n>Mini settings</h2>

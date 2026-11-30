@@ -1,3 +1,5 @@
+import { miniPresets } from "./mini-presets.js";
+import { showWorkspaceDialog } from "./workspace-fullscreen.js";
 import { createMiniSettings } from "./mini-settings.js";
 import { initLanguage, locale, t } from "./i18n.js";
 import { createMeterIndicators } from "./meter-indicators.js";
@@ -76,7 +78,100 @@ const simulateChange = document.body.dataset.miniSimulation === "true" ? async (
   });
   if (result?.ok !== true) throw new Error(t("The response did not confirm the preset command"));
 } : undefined;
-const showMiniSettings = createMiniSettings(readSettings, simulateChange);
+async function writePreset(operation, body) {
+  const result = await readJson("./cgi-bin/dsp/v1/preset-" + operation, {
+    method: "POST", headers: { "X-HTTP-Method-Override": "POST" }, body: new URLSearchParams(body),
+    credentials: "same-origin",
+  });
+  if (result?.ok !== true) throw new Error(t("The response did not confirm the preset command"));
+}
+
+const usbPresetView = document.body.dataset.usbPresets === "true";
+const showMiniSettings = createMiniSettings(readSettings, simulateChange, usbPresetView ? undefined : writePreset);
+const presets = document.getElementById("live-presets");
+const openPresets = document.getElementById("live-presets-open");
+const refreshPresets = document.getElementById("live-presets-refresh");
+const presetContent = document.getElementById("live-presets-content");
+const presetFeedback = document.getElementById("live-presets-feedback");
+let usbPresetIdentity, usbPresetCapabilities;
+let usbPresetGeneration = 0;
+let presetViewVersion = 0;
+let presetOperation = Promise.resolve();
+
+function withPresetSession(operation) {
+  const task = presetOperation.then(operation);
+  presetOperation = task.catch(() => {});
+  return task;
+}
+
+function showUsbPresets(identity) {
+  if (!usbPresetView || usbPresetIdentity === identity) return;
+  usbPresetIdentity = identity;
+  usbPresetCapabilities = undefined;
+  openPresets.hidden = true;
+  presets.close();
+  const generation = ++usbPresetGeneration;
+  void withPresetSession(() => readSettings("capabilities")).then(caps => {
+    if (generation !== usbPresetGeneration || caps?.firmware !== identity || caps.transport !== "usb") return;
+    const count = caps.preset_slots?.filter(slot => /^U[0-9]{2}$/.test(slot)).length;
+    if (![19, 20, 30].includes(count)) return;
+    usbPresetCapabilities = { count, writable: caps.preset_write === true };
+    openPresets.hidden = false;
+  }).catch(() => {
+    if (generation === usbPresetGeneration) usbPresetIdentity = undefined;
+  });
+}
+
+async function reloadUsbPresets() {
+  const caps = usbPresetCapabilities;
+  if (!caps) return;
+  const version = ++presetViewVersion;
+  const current = () => version === presetViewVersion && presets.open;
+  const read = async op => {
+    const data = await readSettings(op);
+    if (!current() || data?.firmware !== usbPresetIdentity) throw new Error(t("DSP firmware does not match the last device status reading"));
+    return data;
+  };
+  const change = caps.writable ? (op, body, readback) => withPresetSession(async () => {
+    if (!current()) throw new Error(t("Preset settings changed. Read settings again."));
+    refreshPresets.disabled = true;
+    try {
+      await writePreset(op, body);
+      return await readback();
+    } finally {
+      if (current()) refreshPresets.disabled = false;
+    }
+  }) : undefined;
+  refreshPresets.disabled = presetContent.disabled = true;
+  presetFeedback.textContent = t("Loading presets…");
+  try {
+    const view = await withPresetSession(() => miniPresets(read, change, true, caps.count));
+    if (current()) {
+      presetContent.replaceChildren(view);
+      presetFeedback.textContent = "";
+    }
+  } catch (error) {
+    if (current()) {
+      presetContent.replaceChildren();
+      presetFeedback.textContent = error.message;
+    }
+  } finally {
+    if (current()) refreshPresets.disabled = presetContent.disabled = false;
+  }
+}
+
+openPresets.addEventListener("click", () => {
+  showWorkspaceDialog(presets, { fullscreen: true });
+  void reloadUsbPresets();
+});
+refreshPresets.addEventListener("click", reloadUsbPresets);
+document.getElementById("live-presets-close").addEventListener("click", () => presets.close());
+presets.addEventListener("close", () => {
+  if (!presets.open) {
+    ++presetViewVersion;
+    presetContent.replaceChildren();
+  }
+});
 
 function createChannels(ids, container) {
   for (const id of ids) {
@@ -174,6 +269,7 @@ function renderSample(sample, recordedAt, fresh) {
     renderMeter(card, channels.get(id));
   }
   showMiniSettings(mini ? sample.firmware : undefined);
+  showUsbPresets(sample.firmware);
   inputIndicators.hidden = !mini;
   if (mini) {
     inputSignal.textContent = formatIndicator(sample.input_signal);

@@ -4,7 +4,6 @@ import { button, element, feedback, makeField, status } from "./settings-fields.
 
 // Printable Windows-1252 bytes accepted by the original editor's name field.
 const namePattern = "[\\x20-\\x7E\\u00A0-\\u00FF€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ]{0,14}";
-const slots = Array.from({ length: 30 }, (_, i) => "U" + String(i + 1).padStart(2, "0"));
 const slotName = (name) => name ? t("“{0}”", name) : t("(unnamed)");
 
 export function currentMiniPresetDraft(root) {
@@ -27,7 +26,8 @@ export function restoreMiniPresetDraft(root, draft) {
   }
 }
 
-export async function miniPresets(read, change) {
+export async function miniPresets(read, change, live = false, slotCount = 30) {
+  const slots = Array.from({ length: slotCount }, (_, i) => "U" + String(i + 1).padStart(2, "0"));
   async function snapshot() {
     const data = await read("presets-json");
     const active = Object.hasOwn(data, "active_slot") ? { slot:data.active_slot, simulation_revision:data.simulation_revision } :
@@ -40,7 +40,7 @@ export async function miniPresets(read, change) {
     if (!rows.every((row) => row && typeof row.name === "string" && typeof row.available === "boolean")) {
       throw new Error(t("Incomplete Mini settings response"));
     }
-    if (change && (!Number.isSafeInteger(data.simulation_revision) ||
+    if (change && !live && (!Number.isSafeInteger(data.simulation_revision) ||
         active.simulation_revision !== data.simulation_revision)) {
       throw new Error(t("Preset settings changed. Read settings again."));
     }
@@ -69,10 +69,11 @@ export async function miniPresets(read, change) {
     const form = element("form", "control-form");
     const fields = element("div", "settings-fields");
     const { label: nameLabel, field: name } = makeField({
-      label: t("New preset name"), type: "text", pattern: namePattern, maxLength: 14, required: false,
+      label: t("New preset name"), type: "text",
+      pattern: live ? "[\\x20-\\x7E]{1,14}" : namePattern, maxLength: 14, required: live,
     });
     name.id = "mini-preset-name";
-    name.title = t("Use up to 14 Windows-1252 characters.");
+    name.title = t(live ? "1 to 14 printable ASCII characters" : "Use up to 14 Windows-1252 characters.");
     const actions = element("div", "settings-actions");
     const load = presetAction(button(t("Load preset")), "recall");
     const save = presetAction(button(t("Save preset"), "submit"), "save");
@@ -93,7 +94,7 @@ export async function miniPresets(read, change) {
       select.disabled = busy;
       directory.sync();
       name.disabled = busy || !row;
-      save.disabled = busy || needsRead || !row || !name.validity.valid;
+      save.disabled = busy || needsRead || !row || !name.validity.valid || (live && !name.value.trimEnd());
     }
     function populate() {
       name.defaultValue = state.active_name;
@@ -104,36 +105,51 @@ export async function miniPresets(read, change) {
     async function apply(operation) {
       const store = operation === "store";
       if (!form.isConnected || (store ? save : load).matches(":disabled")) return;
-      const slot = select.value, row = selectedRow(), newName = name.value;
+      const slot = select.value, row = selectedRow(), newName = live ? name.value.trimEnd() : name.value;
       if (busy || needsRead || (store ? !row || !name.validity.valid : slot !== "F00" && !row?.available)) return;
       const label = row ? slot + " " + slotName(row.name) : t("F00 · Factory preset");
-      if (store && row.available &&
-          !window.confirm(t("Overwrite {0} {1}? This will save the active simulated settings as {2}.",
-            slot, slotName(row.name), slotName(newName)))) return;
-      if (!store && !window.confirm(t("Load {0} into the simulator?", label))) return;
+      if (live) {
+        if (store && !newName) return;
+        if (!window.confirm(store ? t("Save current settings to {0} as {1}?", label, newName) :
+          t("Load {0}? This will replace the active DSP settings.", label))) return;
+      } else {
+        if (store && row.available && !window.confirm(t("Overwrite {0} {1}? This will save the active simulated settings as {2}.",
+          slot, slotName(row.name), slotName(newName)))) return;
+        if (!store && !window.confirm(t("Load {0} into the simulator?", label))) return;
+      }
       busy = true;
       updateActions();
       feedback(result, "loading", store ? t("Saving preset…") : t("Loading preset…"));
       try {
-        const body = { slot, revision: state.simulation_revision };
-        if (store) body.name = newName;
+        let body;
+        if (live) {
+          body = store ? {value:slot, arg1:newName, arg2:row.name, occupied:row.available ? "1" : "0"} :
+            {value:slot, ...(row ? {arg1:row.name} : {})};
+        } else {
+          body = { slot, revision: state.simulation_revision };
+          if (store) body.name = newName;
+        }
         const next = await change(operation, body, async () => {
           const next = await snapshot();
-          const config = await read("channel-status");
-          if (config.preset_name !== next.active_name) throw new Error(t("Preset readback does not match the request."));
+          if (!live) {
+            const config = await read("channel-status");
+            if (config.preset_name !== next.active_name) throw new Error(t("Preset readback does not match the request."));
+          }
           return next;
         });
         const target = next.slots.find((item) => item.slot === slot);
         const expectedName = store ? newName.replace(/ +$/, "") :
           row ? row.name : "Default Preset";
-        if (next.activeSlot !== slot || next.simulation_revision !== state.simulation_revision + 1 ||
-            next.active_name !== expectedName || (target && (!target.available || target.name !== expectedName))) {
+        if (next.activeSlot !== slot || (!live && next.simulation_revision !== state.simulation_revision + 1) ||
+            ((!live || store) && next.active_name !== expectedName) ||
+            (target && (!target.available || target.name !== expectedName))) {
           throw new Error(t("Preset readback does not match the request."));
         }
         state = next;
         render();
         populate();
-        feedback(result, "success", store ? t("Saved in simulator · {0}", slot) : t("Loaded in simulator · {0}", slot));
+        feedback(result, "success", live ? t("Change confirmed") :
+          store ? t("Saved in simulator · {0}", slot) : t("Loaded in simulator · {0}", slot));
       } catch (error) {
         needsRead = true;
         feedback(result, "error", error.message);

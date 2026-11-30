@@ -45,7 +45,7 @@ function ordered(records, keys, key = "channel") {
   });
 }
 
-export async function miniSettings(topic, output, firmware, read, change) {
+export async function miniSettings(topic, output, firmware, read, change, live = false) {
   async function structured(op) {
     const data = await read(op);
     if (data?.firmware !== firmware) throw invalid();
@@ -113,10 +113,10 @@ export async function miniSettings(topic, output, firmware, read, change) {
     }));
   }
   if (topic !== "presets") throw invalid();
-  return miniPresets(structured, change);
+  return miniPresets(structured, change, live);
 }
 
-export function createMiniSettings(read, simulateChange) {
+export function createMiniSettings(read, simulateChange, writePreset) {
   const panel = document.querySelector("#mini-settings");
   const open = document.querySelector("#mini-open"), close = document.querySelector("#mini-close");
   const topic = document.querySelector("#mini-topic"), output = document.querySelector("#mini-output");
@@ -153,13 +153,16 @@ export function createMiniSettings(read, simulateChange) {
     result.textContent = simulateChange ? t("Reading from the simulator…") : t("Reading from the DSP…");
     try {
       const canChange = () => displayed === selected && !details.disabled && panel.open;
-      const change = simulateChange && (async (op, body, readback) => {
+      const checkedWrite = simulateChange ?? (selected.topic === "presets" && writePreset &&
+        await enqueue(() => read("capabilities")).then(caps =>
+          caps?.firmware === selected.firmware && caps.preset_write === true, () => false) ? writePreset : undefined);
+      const change = checkedWrite && (async (op, body, readback) => {
         if (!canChange()) throw invalid();
         refresh.disabled = true;
         try {
           return await enqueue(async () => {
             if (!canChange()) throw invalid();
-            await simulateChange(op, body);
+            await checkedWrite(op, body);
             return readback();
           });
         } finally {
@@ -169,7 +172,7 @@ export function createMiniSettings(read, simulateChange) {
       const view = await enqueue(() => miniSettings(selected.topic, selected.output, selected.firmware, op => {
         if (token !== revision && displayed !== selected) throw invalid();
         return read(op);
-      }, change));
+      }, change, Boolean(checkedWrite && !simulateChange)));
       if (token !== revision) return;
       if (draft) restoreMiniPresetDraft(view, draft);
       displayed = selected;

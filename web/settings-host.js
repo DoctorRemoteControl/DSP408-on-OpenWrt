@@ -85,7 +85,7 @@ export function mountHostPresets(panel, run, device, settings) {
     };
   };
 
-  if (mini) {
+  if (mini && !recall && !store) {
     const content = element("fieldset", "preset-content");
     const change = device.canWriteOp("simulation-recall") && device.canWriteOp("simulation-store")
       ? (op, fields, readback) => device.queueTask(async () => {
@@ -196,8 +196,8 @@ export function mountHostPresets(panel, run, device, settings) {
       await device.refreshStatus();
       await readDirectory();
       const stored = rows.find(row => row.slot === target.slot);
-      const checksActive = !saving || device.firmware === "FIR408 V0113P";
-      const expectedName = saving ? requestedName : target.name;
+      const checksActive = !saving || mini || device.firmware === "FIR408 V0113P";
+      const expectedName = saving ? requestedName : mini ? undefined : target.name;
       const wrongDirectory = saving && directory && (!stored || stored.available === false ||
         typeof stored.name !== "string" || normalizedName(stored.name) !== requestedName);
       const wrongActive = checksActive && activeSlot != null && (activeSlot !== target.slot ||
