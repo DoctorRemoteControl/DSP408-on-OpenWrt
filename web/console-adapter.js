@@ -128,14 +128,13 @@ function profile(target, snapshot, index, native, selection) {
 }
 
 export function createHost() {
-  let devices, legacy = false, current;
+  let registryRequest, legacy = false, current;
   const observations = new Map();
   const probes = new Set();
   let selected = globalThis.sessionStorage?.getItem(selectionKey);
   let selection = binding();
   const path = id => legacy ? "" : `/devices/${id}`;
-  const registry = async () => {
-    if (devices) return devices;
+  async function readRegistry() {
     const result = await api("/devices").catch(error => {
       if (error.httpStatus !== 404) throw error;
       legacy = true;
@@ -145,8 +144,14 @@ export function createHost() {
         typeof target.label !== "string" || !["tcp", "usb"].includes(target.transport))) {
       throw new Error(t("The device returned incomplete connection information."));
     }
-    devices = result.devices;
-    return devices;
+    return result.devices;
+  }
+  const registry = () => {
+    registryRequest ??= readRegistry().catch(error => {
+      registryRequest = undefined;
+      throw error;
+    });
+    return registryRequest;
   };
   async function readDeviceMeters(id, { signal } = {}) {
     if (!(await registry()).some(device => device.id === id)) throw new Error(t("No device available"));
@@ -220,9 +225,10 @@ export function createHost() {
   }
   return {
     async listDevices({ signal } = {}) {
-      return (await registry()).map(target => {
+      const devices = await registry();
+      return devices.map(target => {
         const prior = observations.get(target.id);
-        if (!prior?.connected && !signal?.aborted && !probes.has(target.id) &&
+        if (devices.length > 1 && !prior?.connected && !signal?.aborted && !probes.has(target.id) &&
             (!prior || Date.now() - prior.time > 5000)) {
           probes.add(target.id);
           void readDeviceMeters(target.id, { signal }).catch(() => {}).finally(() => probes.delete(target.id));

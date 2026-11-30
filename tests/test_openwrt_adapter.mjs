@@ -6,7 +6,7 @@ const ready = body => new Response(JSON.stringify(body));
 const tcpChannels = ["InA", "InB", "Out1", "Out2", "Out3", "Out4"].map(id => ({ id, level_db: -12 }));
 const usbChannels = ["InA", "InB", "InC", "InD", "Out1", "Out2", "Out3", "Out4"].map(id => ({ id, level_db: -27 }));
 
-async function makeHost(t, { readOnly = false } = {}) {
+async function makeHost(t, { readOnly = false, singleDevice = false, offline = false } = {}) {
   const calls = [];
   const devices = [{ id: "amp", label: "Rack amplifier", transport: "tcp" },
     { id: "mini", label: "Stage Mini", transport: "usb" }];
@@ -14,7 +14,10 @@ async function makeHost(t, { readOnly = false } = {}) {
     const [, id, op = ""] = new URL(url, "https://router/").pathname.split("/devices").at(-1).split("/");
     calls.push({ id, op, options });
     if (options.method === "GET") assert.equal(options.body, undefined);
-    if (!id) return ready({ devices });
+    if (!id) return ready({ devices: singleDevice ? devices.slice(0, 1) : devices });
+    if (offline && (op === "status" || op === "live-meters")) {
+      return new Response(JSON.stringify({ error: "DSP offline" }), { status: 503 });
+    }
     if (!op) return ready({ write_enabled: !readOnly,
       read: { "presets-json": {}, "active-preset-slot": {}, "crossovers-json": {}, "peq-json": {} },
       write: { gain: {}, "preset-recall": {}, "preset-store": {} } });
@@ -29,6 +32,17 @@ async function makeHost(t, { readOnly = false } = {}) {
   const { createHost } = await import(adapter);
   return { host: createHost(), calls };
 }
+
+test("single-device startup shares the registry and makes only one fallback meter request", async t => {
+  const { host, calls } = await makeHost(t, { singleDevice: true, offline: true });
+  const [devices, state] = await Promise.all([host.listDevices(), host.describe()]);
+  assert.equal(devices.length, 1);
+  assert.equal(state.connected, false);
+  await host.listTargets("registered");
+  assert.equal(calls.filter(({ id }) => !id).length, 1);
+  assert.equal(calls.filter(({ op }) => op === "status").length, 1);
+  assert.equal(calls.filter(({ op }) => op === "live-meters").length, 1);
+});
 
 test("monitoring different devices uses separate meter routes and preserves channel readings", async t => {
   const { host, calls } = await makeHost(t);
