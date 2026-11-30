@@ -1601,7 +1601,7 @@
         "operationId": "setMatrixGain",
         "tags": ["Routing"],
         "summary": "Set the level of a matrix crosspoint",
-        "description": "Direct LAN writes on DSP204 and DSP206 V0104 and V0104P use InA and InB and the physical outputs. The v1.05 gain conversion truncates signed tenths and uses half-dB steps below −20 dB.",
+        "description": "Direct LAN writes on DSP204 and DSP206 V0104 and V0104P use InA and InB and the physical outputs. The FIR408 and compact editors truncate typed gain toward zero to 0.1 dB, using half-dB steps below −20 dB.",
         "servers": [{"url": "https://192.0.2.1:8443", "description": "OpenWrt LAN (sign in as dsp)"}],
         "security": [{"BasicAuth": []}],
         "parameters": [{"$ref": "#/components/parameters/PostHeader"}, {"$ref": "#/components/parameters/Origin"}],
@@ -3224,7 +3224,7 @@
         "type": "object",
         "properties": {
           "channel": {"type": "string", "enum": ["InA", "InB", "InC", "InD"]},
-          "enabled": {"type": "boolean"},
+          "enabled": {"type": ["boolean", "null"], "description": "Null means the stored route word is unsupported."},
           "gain_db": {
             "type": ["number", "null"],
             "minimum": -60,

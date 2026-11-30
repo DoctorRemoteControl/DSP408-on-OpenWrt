@@ -195,13 +195,14 @@ and API endpoints, see the operation reference.
   and the live capture of the name directory.[^preset-directory-capture]
 - `--matrix` reads ten configuration blocks on DSP408 V0104 and nine on
   FIR408 V0113P. V0104 uses bits 0–3 of the stored little-endian route
-  word. The four gain words follow in input order. On V0104 the Out3
+  word. FIR408 V0113P stores a little-endian route word in the range
+  0–15. The four gain words follow in input order. On V0104 the Out3
   and Out4 gain fields continue in the next block.
 - For FIR408 writes, route (`0x3A`) and matrix gain (`0x41`) require the
-  exact DSP ACK `01 00 01 01`. The program then reads back the affected
-  block and compares the full routing mask or raw little-endian 16-bit
-  gain value. The gain of the `InD` to `Out3` crosspoint is at data
-  offset `0` in block `0x10`. The offsets come from the FIR408 field
+  exact DSP ACK `01 00 01 01`. The program reads the addressed output row
+  before writing, replaces the requested word in its expected row, and
+  compares all ten bytes with a fresh readback. The gain of the `InD` to
+  `Out3` crosspoint is at data offset `0` in block `0x10`. The offsets come from the FIR408 field
   library[^fir408-field-library] and the Java test for the captured FIR408 matrix dump.[^java-matrix-test]
 - Gate records in the contiguous configuration dump start at data
   offsets `24 + 138 × i` (`i = 0 … 3`). `--set-gate` sends command

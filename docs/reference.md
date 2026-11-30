@@ -745,8 +745,9 @@ physical output, including gains for inactive routes. DSP408 V0104 and
 FIR408 V0113P report four inputs and eight outputs. DSP204 and DSP206
 V0104 and V0104P report `InA`, `InB` and four or six outputs through a
 direct LAN session. `--matrix-json` and the HTTP `matrix-json` operation
-return the same settings as structured data. An unsupported stored route
-mask or gain makes the compact matrix read fail without a partial result.
+return the same settings as structured data. An unsupported route word yields
+`enabled: null` for that output. An out-of-range gain yields `gain_db: null`
+for its crosspoint. Other confirmed values remain available.
 
 `--gates <IP> [Port]` reads threshold (dB), attack, release, and hold
 (ms) for `InA` through `InD`. `--input-compressors <IP> [Port]` reads
@@ -935,14 +936,19 @@ the output.
 `--set-matrix-gain <OutN> <InA..D> <dB> <IP> [Port]` sets the crosspoint
 gain for one output and input pair. Values range from −60 to 0 dB with a
 decimal point and follow the same 0.5 dB steps up to −20 dB and 0.1 dB
-steps above that. Crosspoint gain is independent of the routing mask.
+steps above that. The editor truncates typed values toward zero to a supported
+step. For example, `-6.29` dB selects `-6.2` dB and `-20.9` dB selects
+`-20.5` dB. Crosspoint gain is independent of the routing mask.
+
+On FIR408 V0113P the CLI and HTTP service check the output's complete
+route word and four gain words before a routing edit. After the DSP ACK,
+they read the row again and verify that only the requested value changed.
+The HTTP service returns 409 before writing when the starting row contains an unsupported value.
 
 DSP204 and DSP206 V0104 and V0104P accept `--set-route` and
 `--set-matrix-gain` over direct LAN. Specify the physical output and
 use `InA`, `InB`, `InA+InB` or `off` for routing. For a crosspoint gain,
-specify one of the two physical inputs. The v1.05 typed conversion
-truncates toward zero to 0.1 dB, then uses 0.5 dB steps below −20 dB.
-For example, `-6.29` dB selects `-6.2` dB and `-20.9` dB selects `-20.5` dB.
+specify one of the two physical inputs.
 The DSP applies each change to the addressed row, including on linked
 outputs. The CLI and the write-enabled HTTP operations confirm the full
 row and unchanged output link words after the ACK. A stored mask with bits

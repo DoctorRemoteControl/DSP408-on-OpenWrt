@@ -1115,7 +1115,7 @@ static int run_service_request(const char *binary, const char *address, const ch
                response_error("502 Bad Gateway", "Could not verify the preset operation. Reload the channel status and preset list.");
     if (upload && status != 0)
         return response_error("502 Bad Gateway", "Could not fully verify the FIR import.");
-    if (write && status == COMPACT_MATRIX_UNSUPPORTED)
+    if (write && status == MATRIX_SETTINGS_UNSUPPORTED)
         return response_error("409 Conflict", "The DSP reports matrix settings outside the supported range.");
     if (links && status == LINK_READ_UNSUPPORTED)
         return response_error("409 Conflict", link_read_firmware_error);

@@ -19,7 +19,7 @@ from api_contract import (API_PATH, DOCUMENT, operation, query_schema, reject_no
                           request_schema, validate, validate_response)
 from run_web_live import live_archive
 from run_web_service import cgi_wrapper
-from test_info import (ACK, COMPACT_TONE_PROFILES, compact_tone_frame, compact_tone_request, ACTIVE_SLOT_REQUEST, BLOCKS, FIR_IMPORT_TAPS, FIR_IMPORT_TEXT, FIR_OUT8_METADATA_REQUESTS,
+from test_info import (ACK, MATRIX_BLOCK_INDICES, COMPACT_TONE_PROFILES, compact_tone_frame, compact_tone_request, ACTIVE_SLOT_REQUEST, BLOCKS, FIR_IMPORT_TAPS, FIR_IMPORT_TEXT, FIR_OUT8_METADATA_REQUESTS,
                        FIR_OUT8_WINDOW_REQUESTS, GAIN_REQUEST, METER_REQUEST, METER_RESPONSE,
                        OUT8_BLOCK_REQUEST, PRESET_FLAGS_REQUEST, REQUESTS, RESPONSES, RUNNER, SESSION_CONFIRM_REQUEST,
                        STATUS_BLOCK_INDICES, V0104_BLOCKS, V0104_METER_RESPONSE, V0104_RESPONSES,
@@ -29,7 +29,7 @@ from test_info import (ACK, COMPACT_TONE_PROFILES, compact_tone_frame, compact_t
                        preset_flags_response, preset_rename_request, preset_request, preset_response,
                        compact_crossover_data, compact_crossover_frames, compact_scalar_data, compact_scalar_request,
                        compact_dynamics_data, compact_dynamics_request,
-                       compact_matrix_data, compact_matrix_request, compact_peq_data, compact_peq_request,
+                       compact_matrix_data, matrix_request, compact_peq_data, compact_peq_request,
                        compact_status_indices, compact_v0104_handshake,
                        preset_write_request, v0104_crossover_blocks, v0104_crossover_edit_exchange,
                        COMPACT_LINK_PROFILES, FIR_OUTPUT_LINK_BLOCKS, FIR408_LINK_HANDSHAKES,
@@ -1289,6 +1289,17 @@ esac
         self.assertEqual([point["enabled"] for point in points], [True, False, False, True])
         self.assertEqual(points[2]["gain_db"], -7.5)
 
+    def test_fir_http_matrix_keeps_gains_for_an_unknown_route_and_blocks_the_edit(self):
+        frames = dict(BLOCKS)
+        frames[0x0B] = block_fields(0x0B, (26, bytes.fromhex("03 01")))
+        setup = list(zip(REQUESTS, RESPONSES, strict=True))
+        reply = self.assert_api_response("get", "matrix-json", self.request(
+            [*setup, *((block_request(i), frames[i]) for i in MATRIX_BLOCK_INDICES)], path_info="/v1/matrix-json"), 200)
+        self.assertEqual(reply["outputs"][0]["inputs"][0], {"channel": "InA", "enabled": None, "gain_db": 0.0})
+        self.assert_api_response("post", "route", self.request(
+            [*setup, (block_request(0x0B), frames[0x0B])], method="POST", path_info="/v1/route",
+            body=urlencode(control_form("Out1", "off"))), 409)
+
     def test_compact_http_matrix_reads_and_writes_physical_crosspoints(self):
         firmware = "DSP206 V0104P"
         setup = list(zip(REQUESTS, compact_v0104_handshake(firmware), strict=True))
@@ -1305,7 +1316,7 @@ esac
         changed = bytearray(data)
         struct.pack_into("<H", changed, 804, 3)
         frames = [*setup, *zip(reads, compact_crossover_frames(data, indices), strict=True),
-                  (compact_matrix_request(0x3A, 7, 3), ACK),
+                  (matrix_request(0x3A, 7, 3), ACK),
                   *zip(reads, compact_crossover_frames(changed, indices), strict=True)]
         self.assert_api_response("post", "route", self.request(frames, path_info="/v1/route", method="POST",
                                  body=urlencode(control_form("Out6", "InA+InB"))), 200)

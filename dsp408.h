@@ -79,7 +79,7 @@ enum { HANDSHAKE_INIT_FRAME, HANDSHAKE_DEVICE_FRAME, HANDSHAKE_SYSTEM_FRAME, HAN
 enum { PRESET_SLOT_CHANGED = 3 };
 enum { FIR_COEFFICIENTS_UNAVAILABLE = 4 };
 enum { DSP_SYSTEM_INFO_UNAVAILABLE = 5 };
-enum { CROSSOVER_SETTINGS_UNSUPPORTED = 6, CROSSOVER_CHANNEL_LINKED = 7, COMPACT_CHANNEL_LINKED = 8, COMPACT_MATRIX_UNSUPPORTED = 9 };
+enum { CROSSOVER_SETTINGS_UNSUPPORTED = 6, CROSSOVER_CHANNEL_LINKED = 7, COMPACT_CHANNEL_LINKED = 8, MATRIX_SETTINGS_UNSUPPORTED = 9 };
 enum { COMPACT_DYNAMICS_UNSUPPORTED = 10, COMPACT_TONE_SELECTOR_INVALID = 11, TEST_TONE_UNSUPPORTED = 12 };
 enum { LINK_READ_UNSUPPORTED = 13, MINI_LINKS_UNSUPPORTED = 14,
        LINK_EDIT_UNSUPPORTED = 15, LINK_EDIT_CONFLICT = 16, LINK_EDIT_TAP_LIMIT = 17, LINK_EDIT_INTERRUPTED = 18 };
@@ -263,11 +263,11 @@ int read_preset_label(struct session *session, unsigned slot, char label[PRESET_
 int read_names(struct session *session, const char *name);
 int read_fir_mode(struct session *session, const char *name, unsigned channel, bool json);
 int write_name(struct session *session, unsigned channel, const uint8_t target[CHANNEL_NAME_SIZE], bool json);
-int write_setting(struct session *session, enum mode mode, unsigned channel, unsigned input, unsigned target, bool json);
+int write_setting(struct session *session, enum mode mode, unsigned channel, unsigned target, bool json);
 int write_compact_scalar(struct session *session, const struct compact_dsp_profile *compact,
                          enum mode mode, unsigned channel, unsigned target, bool json);
-int write_compact_matrix(struct session *session, const struct compact_dsp_profile *compact,
-                         enum mode mode, unsigned channel, unsigned input, unsigned target);
+int write_matrix(struct session *session, const struct compact_dsp_profile *compact,
+                 enum mode mode, unsigned channel, unsigned input, unsigned target);
 
 // Device presets
 unsigned preset_slot_count(const char *name);

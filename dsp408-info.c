@@ -104,7 +104,7 @@ static bool exact_mini_identity(const uint8_t *reply, const char *name)
 #endif
 
 static int run(struct session *session, const struct dsp_loan *loan, enum mode mode, bool json,
-               unsigned channel, unsigned input, unsigned target, unsigned compact_matrix_gain,
+               unsigned channel, unsigned input, unsigned target,
                const struct dynamics *limiter, const struct gate *gate, const struct input_compressor *compressor,
                const struct peq_edit *peq, const struct crossover *crossover,
                const uint8_t channel_name[CHANNEL_NAME_SIZE], const uint8_t fir_record[FIR_RECORD_SIZE],
@@ -390,10 +390,9 @@ static int run(struct session *session, const struct dsp_loan *loan, enum mode m
             return write_fir_generator(session, channel, fir_record);
         if (compact_lan && scalar_write)
             return write_compact_scalar(session, compact, mode, channel, target, json);
-        if (compact_lan && (mode == SET_ROUTE || mode == SET_MATRIX_GAIN))
-            return write_compact_matrix(session, compact, mode, channel, input,
-                                        mode == SET_ROUTE ? target : compact_matrix_gain);
-        return write_setting(session, mode, channel, input, target, json);
+        if (mode == SET_ROUTE || mode == SET_MATRIX_GAIN)
+            return write_matrix(session, compact, mode, channel, input, target);
+        return write_setting(session, mode, channel, target, json);
     }
     if (mode == METERS)
         return read_meters(session, name, false);
@@ -461,8 +460,7 @@ bool parse_integer(const char *text, const char *parameter,
 }
 
 static bool parse_setting(enum mode mode, const char *name, const char *input_name,
-                          const char *text, unsigned *channel, unsigned *input, unsigned *target,
-                          unsigned *compact_matrix_gain)
+                          const char *text, unsigned *channel, unsigned *input, unsigned *target)
 {
     *channel = find_channel(name, strlen(name));
     if (mode == SET_ROUTE || mode == SET_MATRIX_GAIN) {
@@ -516,14 +514,14 @@ static bool parse_setting(enum mode mode, const char *name, const char *input_na
               stderr);
         return false;
     }
-    double scaled = value <= -20.0 ? (value + 60.0) * 2.0 : (value + 28.0) * 10.0;
-    *target = (unsigned)(scaled + 0.5);
     if (mode == SET_MATRIX_GAIN) {
-        // v1.05 truncates signed tenths, then truncates into half-dB steps below -20 dB.
-        double scaled_tenths = value * 10.0;
-        int tenths = (int)scaled_tenths;
+        // Both matrix editors truncate typed dB toward zero on their fader scale.
+        int tenths = (int)(value * 10.0);
         int position = tenths < -200 ? -200 + (tenths + 200) / 5 : tenths;
-        *compact_matrix_gain = (unsigned)(position + MATRIX_GAIN_RAW_MAX);
+        *target = (unsigned)(position + MATRIX_GAIN_RAW_MAX);
+    } else {
+        double scaled = value <= -20.0 ? (value + 60.0) * 2.0 : (value + 28.0) * 10.0;
+        *target = (unsigned)(scaled + 0.5);
     }
     return true;
 }
@@ -870,7 +868,7 @@ int run_dsp_command(int argc, char **argv, const struct dsp_loan *loan, struct d
 #endif
     }
 
-    unsigned channel = 0, input = 0, target = 0, compact_matrix_gain = 0;
+    unsigned channel = 0, input = 0, target = 0;
     struct dynamics limiter = { 0 };
     struct gate gate = { 0 };
     struct input_compressor compressor = { 0 };
@@ -968,7 +966,7 @@ int run_dsp_command(int argc, char **argv, const struct dsp_loan *loan, struct d
             }
         }
     } else if (mode >= SET_GAIN && !parse_setting(mode, argv[2], argv[3], argv[address_arg - 1],
-                                                  &channel, &input, &target, &compact_matrix_gain)) {
+                                                  &channel, &input, &target)) {
         return 2;
     }
 
@@ -1011,7 +1009,7 @@ int run_dsp_command(int argc, char **argv, const struct dsp_loan *loan, struct d
         session.fd = loan->fd;
     else if (!cached_config && connect_session(&session, &address) != 0)
         return 1;
-    int status = run(&session, loan, mode, json, channel, input, target, compact_matrix_gain, &limiter, &gate, &compressor,
+    int status = run(&session, loan, mode, json, channel, input, target, &limiter, &gate, &compressor,
                      &peq, &crossover, channel_name, fir_record, &preset,
                      mode == LINK_EDIT_APPLY || mode == LINK_EDIT_PREVIEW ? argv[2] : NULL,
                      mode == LINK_EDIT_PREVIEW ? argv[3] : NULL);
