@@ -336,15 +336,21 @@ test("the crossover bank compares confirmed frequencies and keeps drafts when se
   document.body.append(panel);
   const ids = ["Out1", "Out2"];
   const selection = { channel: "Out2" };
-  let reads = 0;
+  const reads = [];
   const data = snapshot("1", 80, "lr24", 2000, "bw24");
   data.outputs.push({ channel: "Out2", hp: { frequency_hz: 1000, mode: "bypass" },
     lp: { frequency_hz: 120, mode: "lr24" } });
   const settings = {
     sameView: () => true, settingSupported: () => true,
-    readStructured: async () => { reads++; return data; },
+    readStructured: async (op, { channel } = {}) => {
+      reads.push([op, channel]);
+      if (op === "fir-mode-json") return { channel, mode: "iir", settings_version: data.settings_version };
+      assert.equal(op, "crossovers-json");
+      return data;
+    },
   };
-  const device = { outputIds: ids, channels: new Map(), cachedSettings: true, writableStatus: () => true, canRead: () => false };
+  const device = { outputIds: ids, channels: new Map(), cachedSettings: true, writableStatus: () => true,
+    canRead: op => op === "fir-mode-json" };
   const forms = createSettingForms(device, settings);
   await populateCrossovers(panel, device, settings, forms, 1, { selection });
   const rows = panel.querySelectorAll(".crossover-row");
@@ -354,7 +360,7 @@ test("the crossover bank compares confirmed frequencies and keeps drafts when se
   assert.equal(editors[0].hidden, true);
   assert.equal(rows[1].querySelector(".crossover-hp").textContent, "Bypass");
   rows[0].fire("click");
-  const form = editors[0].querySelector("form");
+  const form = editors[0].querySelectorAll("form").find(form => form.dataset.op === "crossover");
   assert.equal(form.querySelector("button").disabled, true);
   draftNumber(form, "120");
   assert.equal(form.querySelector("button").disabled, false);
@@ -364,12 +370,18 @@ test("the crossover bank compares confirmed frequencies and keeps drafts when se
   rows[0].fire("click");
   assert.equal(selection.channel, "Out1");
   assert.equal(form.querySelector("input").value, "120");
-  assert.equal(reads, 1);
+  assert.deepEqual(reads, [["crossovers-json", undefined], ["fir-mode-json", "Out1"], ["fir-mode-json", "Out2"]]);
   data.outputs[0].hp.frequency_hz = 2400;
   const verified = new Element("div");
   await populateCrossovers(verified, device, settings, forms, 1, { selection });
   assert.equal(verified.querySelector(".crossover-row").dataset.range, "crossed");
   assert.match(verified.querySelector(".crossover-warning").textContent, /above/i);
+  const unavailable = new Element("div");
+  const unknownMode = { ...device, canRead: () => false };
+  await populateCrossovers(unavailable, unknownMode, settings, createSettingForms(unknownMode, settings), 1, { selection });
+  const unknownPass = unavailable.querySelectorAll("form").find(form => form.dataset.op === "crossover");
+  draftNumber(unknownPass, "120");
+  assert.equal(unknownPass.querySelector("button").disabled, true);
 });
 
 test("a crossover bank rejects an incomplete group of outputs", async (t) => {
