@@ -125,6 +125,10 @@ h1 {
 }
 
 .preset {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .3rem .7rem;
   min-width: 0;
   padding-inline-start: .7rem;
   border-inline-start: 1px solid #529043;
@@ -132,6 +136,7 @@ h1 {
 
 .preset dt {
   line-height: 1.3;
+  overflow-wrap: anywhere;
 }
 
 .preset dd {
@@ -161,11 +166,9 @@ h1 {
   text-align: start;
 }
 
-.preset-arrow {
-  margin-inline-start: .15rem;
-  color: var(--muted);
-}
-
+#open-presets:disabled, .preset:has(#open-presets:disabled):has(#active-preset[hidden]) { display: none; }
+#open-presets[aria-current="page"] { border-color: var(--green); }
+#active-preset { min-width: 0; }
 #presets-panel {
   scroll-margin-top: 4.5rem;
 }
@@ -2574,4 +2577,99 @@ html:lang(de) #view-overview[data-meters-stale] .level::before { content: "Zulet
 
 @media (orientation: landscape) and (max-height: 30rem) {
   .bank-filter { top: 0; }
+}
+
+.eq-bypass-state {
+  margin: 0 0 .35rem;
+  color: var(--muted);
+  font: .78rem var(--mono);
+}
+
+#presets-title { margin-bottom: .65rem; }
+.preset-summary {
+  margin-block: .6rem;
+  padding-block: .3rem;
+  color: #d8f0cf;
+  font: 600 clamp(.86rem, 2.4vw, 1rem)/1.4 var(--mono);
+}
+.preset-slot-state > span + span::before { content: " · "; }
+.preset-content { border: 0; padding: 0; margin: 0; min-width: 0; }
+.preset-workspace, .preset-controls { min-width: 0; }
+.preset-controls > .field { margin-block: .45rem; }
+.preset-directory {
+  margin-block: 1rem .25rem;
+  border: 1px solid var(--line);
+  border-radius: .35rem;
+  overflow: hidden;
+  background: var(--surface-deep);
+}
+.preset-factory, .preset-table {
+  width: 100%;
+  font-size: .88rem;
+}
+.preset-factory {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .4rem .85rem;
+  min-height: 3rem;
+  padding: .4rem .7rem;
+  border-bottom: 1px solid var(--line);
+}
+.preset-list-scroll {
+  max-height: clamp(13rem, 44dvh, 31rem);
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-color: var(--line) transparent;
+}
+.preset-table { border-collapse: separate; border-spacing: 0; text-align: start; }
+.preset-table :is(td, th) {
+  padding: .43rem .65rem;
+  text-align: start;
+  overflow-wrap: anywhere;
+  border-bottom: 1px solid #213d29;
+}
+.preset-table tbody tr:last-child > * { border-bottom: 0; }
+.preset-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: #14271c;
+  color: var(--muted);
+  font-size: .76rem;
+  font-weight: 650;
+}
+.preset-table th[scope="row"] { width: 6.2rem; white-space: nowrap; }
+.preset-table tbody tr { height: 2.75rem; }
+.preset-slot { min-height: 44px; }
+.preset-slot:has(input:enabled) { cursor: pointer; }
+.preset-slot:has(input:enabled):hover { background: #15271a; }
+.preset-slot[data-selected="true"] { background: #203a23; }
+.preset-slot[data-selected="true"] > :first-child { box-shadow: inset 3px 0 var(--green); }
+.preset-slot:focus-within { outline: 2px solid var(--green); outline-offset: -2px; }
+.preset-slot-id { font: 600 .82rem var(--mono); color: #d9efcf; }
+.preset-radio { margin-inline: 0 .45rem; vertical-align: middle; }
+.preset-slot-name { color: #e7f4e4; }
+.preset-slot-state { color: var(--muted); font-size: .78rem; }
+.preset-slot[data-availability="empty"] .preset-slot-name { color: var(--muted); }
+.preset-active { color: var(--green); font-weight: 650; }
+.preset-slot[data-active="true"] .preset-active::before { content: "●"; margin-inline: .25rem; }
+#presets-panel > h2, #presets-panel > h3 { margin-bottom: .6rem; }
+#presets-panel :is(.preset-action, [data-icon="recall"], [data-icon="save"]) { min-height: 44px; }
+#presets-panel [data-icon="save"]:enabled { border-color: #699854; }
+#presets-panel .control-feedback:not(:empty) { margin-block: .45rem; }
+@media (min-width: 50rem) {
+  .preset-workspace:has(> .preset-directory:not([hidden])) {
+    display: grid;
+    grid-template-columns: minmax(17rem, 2fr) minmax(0, 3fr);
+    gap: clamp(1rem, 2.5vw, 2rem);
+    align-items: start;
+  }
+  .preset-workspace > .preset-directory { margin-block: .5rem; }
+}
+@media (max-width: 36rem) {
+  .preset { gap: .2rem .5rem; }
+  .preset-table :is(td, th) { padding-inline: .4rem; }
+  .preset-table th[scope="row"] { width: 4.9rem; }
+  .preset-factory { gap: .35rem; }
 }

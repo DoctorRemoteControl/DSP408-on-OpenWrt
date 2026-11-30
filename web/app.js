@@ -548,6 +548,13 @@ async function getCapabilities() {
     throw new Error(t("Could not read which DSP settings can be changed"));
   }
   capabilities = data;
+  if (host) {
+    // Some hosts discover processing blocks after the first device snapshot.
+    // Keep navigation and the transport's operation check on the same snapshot.
+    if (Array.isArray(data.reads)) host.state.reads = data.reads;
+    if (Array.isArray(data.writes)) host.state.writes = data.writes;
+    if (data.readChannels) host.state.readChannels = data.readChannels;
+  }
   for (const card of cards.values()) {
     card.canGain = gain.includes(card.id);
     card.canMute = mute.includes(card.id);
@@ -607,11 +614,13 @@ function applyStatus(data, recordedAt, { enableLiveWrites = false, includeMeters
   preset.textContent = typeof data.preset_name === "string" && data.preset_name.trim()
     ? data.preset_name
     : "—";
+  document.querySelector("#active-preset").hidden = preset.textContent === "—";
   statusValid = !liveConsole || writable;
   for (const card of cards.values()) {
     const item = channels.get(card.id);
     renderChannelSettings(card, item);
   }
+  if (!liveMetering) syncSettings();
   return channels;
 }
 
@@ -1125,6 +1134,7 @@ if (host && !host.state.connected) {
 
 if (!host || host.state.connected) syncSettings = mountSettings({
   host: host?.state,
+  get readChannels() { return host?.state.readChannels; },
   canRead(op, channel) {
     if (!host) return true;
     const scope = host.state.readChannels?.[op];

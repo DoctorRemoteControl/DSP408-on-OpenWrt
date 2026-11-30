@@ -194,7 +194,9 @@ export function openEqEditor(device, { channel, count, specs, readBands, onStatu
   const result = status(form);
   const readOnly = status(form);
   readOnly.textContent = t("Read only · Editing requires current channel status and write access");
-  sidebar.append(bandList, form);
+  const bypassStatus = element("p", "eq-bypass-state");
+  bypassStatus.hidden = true;
+  sidebar.append(bypassStatus, bandList, form);
   editor.append(plot, sidebar);
   const content = [header, loading, editor];
   (inline ?? dialog).append(...content);
@@ -202,6 +204,7 @@ export function openEqEditor(device, { channel, count, specs, readBands, onStatu
 
   const drafts = new Map();
   let bands = [];
+  let channelBypass;
   let settingsVersion;
   let selected = 0;
   let view = "magnitude";
@@ -244,7 +247,7 @@ export function openEqEditor(device, { channel, count, specs, readBands, onStatu
       if (!change?.valid) return band;
       const [frequency, q, gain, type, bypass] = change.values;
       return { frequency_hz: Number(frequency), q: Number(q), gain_db: Number(gain), type, bypass: bypass === "on" };
-    }), selected, saving);
+    }), selected, saving, channelBypass);
   }
 
   function valuesForBand(index) {
@@ -288,7 +291,10 @@ export function openEqEditor(device, { channel, count, specs, readBands, onStatu
     render();
   }
 
-  function loadBands({ bands: current, settingsVersion: version }) {
+  function loadBands({ bands: current, channelBypass: bypass, settingsVersion: version }) {
+    channelBypass = typeof bypass === "boolean" ? bypass : undefined;
+    bypassStatus.hidden = channelBypass === undefined;
+    if (!bypassStatus.hidden) bypassStatus.textContent = t("Global bypass") + " · " + t(channelBypass ? "On" : "Off");
     for (const index of drafts.keys()) {
       const previous = bandValues(bands[index]);
       if (bandValues(current[index]).some((value, field) => value !== previous[field])) {

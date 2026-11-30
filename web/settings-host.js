@@ -1,7 +1,9 @@
 import { t } from "./i18n.js";
 import { appendButton, button, controlCard, element, feedback, makeField, option, status } from "./settings-fields.js";
 import { miniSettings } from "./mini-settings.js";
+import { currentMiniPresetDraft, restoreMiniPresetDraft } from "./mini-presets.js";
 import { presetName } from "./settings-presets.js";
+import { createPresetDirectory, presetAction } from "./preset-directory.js";
 
 function post(device, operation, fields) {
   return device.request(device.operationUrl(operation), { method: "POST", body: new URLSearchParams(fields) });
@@ -40,17 +42,23 @@ export function mountMiniReports(grid, run, device, settings) {
   output.field.addEventListener("change", read);
 }
 
-export function mountHostLinks(grid, run, settings) {
+export function mountHostLinks(grid, run, settings, channel) {
   const panel = controlCard(grid, t("Channel links"));
   const content = element("div"), result = status(panel);
   const read = appendButton(panel, t("Read channel links"), () => run(result, t("Reading channel links…"), async () => {
+    content.replaceChildren();
     const data = await settings.readStructured("links-json");
     const list = element("dl", "control-values");
-    for (const row of [...data.inputs, ...data.outputs]) {
-      const value = row.state === "linked" && Array.isArray(row.members) ? row.members.join(", ") :
-        row.state === "independent" ? t("Independent") : t("Unknown");
-      list.append(element("dt", "", row.channel), element("dd", "", value));
-    }
+    const row = [...data.inputs, ...data.outputs].find(item => item.channel === channel);
+    const add = (label, value) => {
+      const pair = element("div");
+      pair.append(element("dt", "", label), element("dd", "", value));
+      list.append(pair);
+    };
+    if (row?.state === "linked") {
+      add(t("Group owner"), row.owner || t("Unknown"));
+      add(t("Group members"), row.members?.join(", ") || t("Unknown"));
+    } else add(channel, t(row?.state === "independent" ? "Independent" : "Unknown"));
     content.replaceChildren(list);
   }));
   panel.append(content);
@@ -64,9 +72,21 @@ export function mountHostPresets(panel, run, device, settings) {
   if (panel.hidden) return () => {};
   const result = status(panel);
   const mini = device.canRead("mini-links-json") && active && directory;
+  let initialRead = true;
+  const readAction = (loadDirectory) => {
+    const refresh = presetAction(appendButton(panel, t("Read preset list"), () =>
+      run(result, t("Loading presets…"), loadDirectory)), "refresh");
+    return busy => {
+      refresh.disabled = busy;
+      if (!busy && initialRead) {
+        initialRead = false;
+        refresh.click();
+      }
+    };
+  };
+
   if (mini) {
-    const content = element("div");
-    panel.append(content);
+    const content = element("fieldset", "preset-content");
     const change = device.canWriteOp("simulation-recall") && device.canWriteOp("simulation-store")
       ? (op, fields, readback) => device.queueTask(async () => {
         await post(device, "simulation-" + op, fields);
@@ -74,57 +94,96 @@ export function mountHostPresets(panel, run, device, settings) {
         settings.discardPresetDrafts();
         return updated;
       }) : undefined;
-    const read = appendButton(panel, t("Read preset list"), () => run(result, t("Loading presets…"), async () => {
-      content.replaceChildren(await miniSettings("presets", undefined, device.firmware, op => miniRead(settings, op), change));
-    }));
-    return busy => { read.disabled = busy; };
+    const sync = readAction(async () => {
+      if (!device.firmware) await settings.readDeviceStatus();
+      const draft = currentMiniPresetDraft(content);
+      const next = await miniSettings("presets", undefined, device.firmware, op => miniRead(settings, op), change);
+      restoreMiniPresetDraft(next, draft);
+      content.replaceChildren(next);
+    });
+    panel.append(content);
+    return busy => { content.disabled = busy; sync(busy); };
   }
 
-  const summary = element("p");
+  const summary = element("p", "preset-summary");
   const slot = makeField({label: t("Select preset"), choices: []});
   const name = makeField(presetName);
   name.field.dataset.presetDraft = "";
+  const slots = createPresetDirectory(slot.field);
   const actions = element("div", "settings-actions");
-  const load = button(t("Load preset")), save = button(t("Save preset"));
+  const load = presetAction(button(t("Load preset")), "recall");
+  const save = presetAction(button(t("Save preset")), "save");
   actions.append(load, save);
-  panel.append(summary, slot.label, name.label, actions);
-  load.hidden = !recall;
-  save.hidden = name.label.hidden = !store;
-  let rows = [], version, ready = false;
+  let rows = [], activeSlot, version, ready = false;
 
+  const normalizedName = name => name.replace(/ +$/, "");
   function sync(busy = device.busy) {
     const selected = rows.find(row => row.slot === slot.field.value);
-    load.disabled = busy || !ready || !selected || selected.available === false;
-    save.disabled = busy || !ready || !selected || selected.slot === "F00" || !name.field.validity.valid;
-    slot.field.disabled = name.field.disabled = busy || !ready;
+    const canApply = ready && Boolean(version) && !busy && selected;
+    load.disabled = !canApply || selected.available === false;
+    save.disabled = !canApply || selected.slot === "F00" || !normalizedName(name.field.value) || !name.field.validity.valid;
+    slot.field.disabled = busy || !ready || !rows.length;
+    name.field.disabled = busy || !ready || !selected || selected.slot === "F00";
+    slots.sync();
+    syncRefresh(busy);
   }
   async function readDirectory() {
     ready = false;
+    if (!device.firmware || !device.capabilities) await settings.readDeviceStatus();
     const data = directory ? await settings.readStructured("presets-json") : undefined;
-    const current = active ? await settings.readStructured("active-preset-slot") : undefined;
+    const current = data && Object.hasOwn(data, "active_slot") ? { slot: data.active_slot } :
+      active ? await settings.readStructured("active-preset-slot") : undefined;
     if (directory && !Array.isArray(data?.slots)) throw new Error(t("Invalid preset list from the DSP"));
     const advertised = device.capabilities?.preset_slots ?? [];
     const known = data?.slots ?? advertised.map(id => ({slot:id}));
-    rows = known.filter(row => /^U\d\d$/.test(row.slot));
-    if (directory || advertised.includes("F00")) rows.unshift({slot:"F00", available:true});
-    version = data?.settings_version ?? device.cachedSettingsVersion;
+    const seen = new Set();
+    for (const row of known) {
+      if (!row || typeof row.slot !== "string" || !/^(F00|U(?!00)[0-9]{2})$/.test(row.slot) ||
+          seen.has(row.slot) || (row.name != null && typeof row.name !== "string") ||
+          (row.available != null && typeof row.available !== "boolean")) {
+        throw new Error(t("Invalid preset list from the DSP"));
+      }
+      seen.add(row.slot);
+    }
+    if (data?.settings_version && current?.settings_version && data.settings_version !== current.settings_version) {
+      throw new Error(t("Preset settings changed. Read settings again."));
+    }
+    rows = known.filter(row => row.slot !== "F00");
+    if (directory || advertised.includes("F00") || current?.slot === "F00") rows.unshift({slot:"F00", available:true});
+    activeSlot = current?.slot;
+    if (current && activeSlot !== null && (typeof activeSlot !== "string" ||
+        !/^(F00|U(?!00)[0-9]{2})$/.test(activeSlot) || (directory && !rows.some(row => row.slot === activeSlot)))) {
+      throw new Error(t("Invalid active preset slot"));
+    }
+    version = directory ? data.settings_version : device.cachedSettingsVersion;
     const previous = slot.field.value;
     slot.field.replaceChildren(...rows.map(row => option(row.slot, row.slot === "F00" ? t("F00 · Factory preset") :
       [row.slot, row.available === false ? t("Empty") : row.name].filter(Boolean).join(" · "))));
-    if (rows.some(row => row.slot === previous)) slot.field.value = previous;
-    else if (rows.some(row => row.slot === current?.slot)) slot.field.value = current.slot;
-    summary.textContent = [current?.slot, data?.active_name || device.presetName].filter(Boolean).join(" · ");
+    // A name can occur in several slots, and the device can report a slot without a name.
+    slot.field.value = rows.some(row => row.slot === previous) ? previous : activeSlot ?? "";
+    const activeName = typeof data?.active_name === "string" ? data.active_name || t("(unnamed)") : device.presetName;
+    summary.textContent = t("Active preset · {0}", [activeSlot, activeName]
+      .filter(value => value && value !== "—").join(" · ") || t("Unknown"));
+    slots.update(rows, activeSlot);
     ready = true;
   }
-  appendButton(panel, t("Read preset list"), () => run(result, t("Loading presets…"), readDirectory));
+  const syncRefresh = readAction(readDirectory);
+  const workspace = element("div", "preset-workspace");
+  const controls = element("div", "preset-controls");
+  controls.append(summary, slot.label, name.label, actions);
+  workspace.append(controls, slots.element);
+  panel.append(workspace);
+  load.hidden = !recall;
+  save.hidden = name.label.hidden = !store;
   function apply(saving) {
     if ((saving ? save : load).disabled) return;
     const target = rows.find(row => row.slot === slot.field.value);
-    const label = [target.slot, target.name].filter(Boolean).join(" · ");
-    if (!window.confirm(saving ? t("Save current settings to {0} as {1}?", label, name.field.value) :
+    const label = [target.slot, normalizedName(target.name ?? "")].filter(Boolean).join(" · ");
+    const requestedName = normalizedName(name.field.value);
+    if (!window.confirm(saving ? t("Save current settings to {0} as {1}?", label, requestedName) :
       t("Load {0}? This will replace the active DSP settings.", label))) return;
     const fields = {value:target.slot};
-    if (saving) fields.arg1 = name.field.value;
+    if (saving) fields.arg1 = requestedName;
     if (target.name !== undefined) fields[saving ? "arg2" : "arg1"] = target.name;
     if (version) fields.settings_version = version;
     ready = false;
@@ -135,15 +194,21 @@ export function mountHostPresets(panel, run, device, settings) {
       await device.getCapabilities();
       await device.refreshStatus();
       await readDirectory();
-      if (saving) name.field.value = "";
-      feedback(result, reply.outcome === "verified" ? "success" : "",
-        reply.outcome === "verified" ? t("Change confirmed") : t("DSP acknowledged the preset command"));
+      const stored = rows.find(row => row.slot === target.slot);
+      if (reply.outcome === "verified" && (saving && directory &&
+          (!stored || stored.available === false || typeof stored.name !== "string" || normalizedName(stored.name) !== fields.arg1) ||
+          !saving && activeSlot && activeSlot !== target.slot)) {
+        ready = false;
+        throw new Error(t("Preset readback does not match the request."));
+      }
+      if (saving && reply.outcome === "verified") name.field.value = "";
+      const confirmed = reply.outcome === "verified" && (saving || activeSlot === target.slot);
+      feedback(result, confirmed ? "success" : "", confirmed ? t("Change confirmed") : t("DSP acknowledged the preset command"));
     });
   }
   slot.field.addEventListener("change", () => sync());
   name.field.addEventListener("input", () => sync());
   load.addEventListener("click", () => apply(false));
   save.addEventListener("click", () => apply(true));
-  sync();
   return sync;
 }

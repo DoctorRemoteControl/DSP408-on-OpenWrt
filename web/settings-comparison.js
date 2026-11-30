@@ -1,4 +1,5 @@
 import { t } from "./i18n.js";
+import { hasScalar } from "./settings-capabilities.js";
 import { channelProcessor, dynamicsValue, processorLabels, readDynamicsBank } from "./settings-dynamics.js";
 import { button, channelLabel, controlCard, displayDecimal, element, errorCard } from "./settings-fields.js";
 
@@ -76,7 +77,8 @@ export function createComparisonView(device, settings, forms, controls, openChan
     const read = forms.manualRead(controls, t(label), token, async (content) => {
       if (kind === "delay") {
         const channels = device.cachedSettings ? device.channels : await settings.readDeviceStatus();
-        for (const [bank, ids] of [["inputs", device.inputIds], ["outputs", device.outputIds]]) {
+        for (const [bank, channelsInBank] of [["inputs", device.inputIds], ["outputs", device.outputIds]]) {
+          const ids = channelsInBank.filter(id => hasScalar(device, id, "delay", "delay_ms", channels));
           if (!ids.length) continue;
           const panel = bankSection(content, bank);
           comparisonTable(panel, device, ids, [t("Delay (ms)")], id => {

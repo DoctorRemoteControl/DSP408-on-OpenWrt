@@ -39,7 +39,7 @@ function mountPeq(device, settings, controls, channel, token) {
       }
       return band;
     });
-    return { bands, settingsVersion: data.settings_version };
+    return { bands, channelBypass: data.global_bypass, settingsVersion: data.settings_version };
   };
   const { onStatusUpdate, sameView, settingSupported } = settings;
   return openEqEditor(device, {

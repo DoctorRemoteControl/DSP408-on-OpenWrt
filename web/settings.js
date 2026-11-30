@@ -1,4 +1,5 @@
 import { channelProcessor } from "./settings-dynamics.js";
+import { hasDiagnostics, hasScalar, routerFir } from "./settings-capabilities.js";
 import { t } from "./i18n.js";
 import { button, channelLabel, feedback, status } from "./settings-fields.js";
 
@@ -28,11 +29,7 @@ export function mountSettings(device) {
     }
   }
   if (device.host) {
-    document.querySelector("#nav-routing").hidden = !device.canRead("matrix-json");
     document.querySelector(".diagnostic-links").hidden = true;
-    const noPresets = !device.canRead("active-preset-slot") && !device.canRead("presets-json") &&
-      !device.canWriteOp("preset-store") && !device.canWriteOp("preset-recall");
-    presets.disabled = noPresets;
   }
   const channelViews = new Set(["channel", "eq", "crossover", "dynamics"]);
   const channelControls = document.querySelector("#channel-controls");
@@ -113,8 +110,9 @@ export function mountSettings(device) {
 
   function supportsCrossover(channel) {
     if (!device.canRead("crossovers-json", channel)) return false;
+    if (!device.host && !routerFir(device) && device.firmware !== "DSP408 V0104") return false;
     return outputIds.includes(channel) || device.firmware === "DSP408 V0104" ||
-      Boolean(device.host?.readChannels?.["crossovers-json"]?.includes(channel));
+      Boolean(device.readChannels?.["crossovers-json"]?.includes(channel));
   }
 
   function markCurrent(tab, current) {
@@ -135,18 +133,31 @@ export function mountSettings(device) {
     const onlyLinks = device.linkEditorOnly;
     const inChannel = group !== "common";
     const view = device.activeView;
+    const utility = view === "presets" || view === "diagnostics";
     const channel = channelSelection.value;
+    const channels = [...inputIds, ...outputIds];
+    if (device.host) presets.disabled = !device.canRead("active-preset-slot") && !device.canRead("presets-json") &&
+      !device.canWriteOp("preset-store") && !device.canWriteOp("preset-recall");
+    for (const kind of ["gate", "compressor", "limiter"]) {
+      document.querySelector("#nav-" + kind).hidden = !channels.some(id => channelProcessor(device, id, kind));
+    }
+    document.querySelector("#nav-delay").hidden = !channels.some(id => hasScalar(device, id, "delay", "delay_ms"));
+    document.querySelector("#nav-routing").hidden = device.host ? !outputIds.some(id => device.canRead("matrix-json", id)) :
+      !routerFir(device) && device.firmware !== "DSP408 V0104";
+    document.querySelector("#nav-geq").hidden = !device.host || !inputIds.some(id => device.canRead("geq-json", id));
+    document.querySelector("#nav-diagnostics").hidden = !hasDiagnostics(device);
     const linksOnly = document.querySelector("#nav-links-only");
     linksOnly.hidden = !onlyLinks || !liveWrites;
     markCurrent(linksOnly, view === "channel" && onlyLinks);
     navigation.querySelector(".view-tabs").hidden = onlyLinks;
     for (const [key, bank] of Object.entries(groups)) {
-      markCurrent(document.querySelector("#nav-" + key), group === key);
-      bank.tabs.hidden = key !== group || onlyLinks;
+      markCurrent(document.querySelector("#nav-" + key), group === key && !utility);
+      bank.tabs.hidden = key !== group || onlyLinks || utility;
     }
-    for (const [id, tab] of channelButtons) markCurrent(tab, channel === id);
-    channelTools.hidden = !inChannel || onlyLinks;
-    document.querySelector("#nav-eq").hidden = !inChannel || !device.canRead("peq-json", channel);
+    for (const [id, tab] of channelButtons) markCurrent(tab, !utility && channel === id);
+    channelTools.hidden = !inChannel || onlyLinks || utility;
+    document.querySelector("#nav-eq").hidden = !inChannel ||
+      !(device.host ? device.canRead("peq-json", channel) : routerFir(device));
     document.querySelector("#nav-crossover").hidden = !inChannel || !supportsCrossover(channel);
     document.querySelector("#nav-channel-geq").hidden = !inChannel || group !== "inputs" ||
       !device.host || !device.canRead("geq-json", channel);
@@ -287,8 +298,9 @@ export function mountSettings(device) {
 
   function hasViewDrafts(view) {
     const root = viewRoots[view];
+    const presetName = root?.querySelector("[data-preset-draft]");
     return Boolean(root && (forms?.hasDrafts(root) || root.querySelector(".eq-band-list .draft, .eq-point.draft") ||
-      root.querySelector("[data-preset-draft]")?.value));
+      (presetName && presetName.value !== presetName.defaultValue)));
   }
 
   function canLeaveView(view) {

@@ -49,14 +49,14 @@ function bandResponse(band, frequency, mode) {
   }
 }
 
-export function eqResponse(bands, frequency, selected, mode = "magnitude", previewBypass = false) {
+export function eqResponse(bands, frequency, selected, mode = "magnitude", previewBypass = false, channelBypass = false) {
   const values = bands.map(band => !band || band.bypass ? 0 : bandResponse(band, frequency, mode));
   const selectedValue = previewBypass && bands[selected]?.bypass
     ? bandResponse(bands[selected], frequency, mode) : values[selected];
-  return [values.reduce((sum, value) => sum + value, 0), selectedValue];
+  return [channelBypass ? 0 : values.reduce((sum, value) => sum + value, 0), selectedValue];
 }
 
-function sampleResponse(bands, selected, mode, previewBypass) {
+function sampleResponse(bands, selected, mode, previewBypass, channelBypass) {
   const points = Array.from({ length: 257 }, (_, index) => minFrequency * Math.exp(logSpan * index / 256));
   for (const band of bands) {
     if (!band) continue;
@@ -67,7 +67,7 @@ function sampleResponse(bands, selected, mode, previewBypass) {
   points[256] = maxFrequency;
   return points.filter((frequency) => frequency >= minFrequency && frequency <= maxFrequency)
     .sort((first, second) => first - second)
-    .map((frequency) => [frequency, ...eqResponse(bands, frequency, selected, mode, previewBypass)]);
+    .map((frequency) => [frequency, ...eqResponse(bands, frequency, selected, mode, previewBypass, channelBypass)]);
 }
 
 function drawResponse(canvas, rows, mode, fixedRange, phone) {
@@ -163,6 +163,7 @@ export function createEqCurve(parent, { count, selectBand, editable, valuesForBa
   legend.append(totalLabel, selectedLabel);
   figure.append(legend);
   parent.append(figure);
+  let channelBypass = false;
   let rows = [];
   let bands = [];
   let selected = 0;
@@ -219,7 +220,7 @@ export function createEqCurve(parent, { count, selectBand, editable, valuesForBa
       handle.style.left = `${scale.x(clamp(band.frequency_hz, minFrequency, maxFrequency))}px`;
       handle.style.top = `${scale.y(gain)}px`;
       handle.setAttribute("aria-pressed", String(index === selected));
-      handle.classList.toggle("bypassed", band.bypass);
+      handle.classList.toggle("bypassed", band.bypass || channelBypass);
     }
   }
 
@@ -228,13 +229,13 @@ export function createEqCurve(parent, { count, selectBand, editable, valuesForBa
     const phone = phoneLayout.matches;
     handles.forEach((handle, index) => { handle.hidden = mode === "phase" || !bands[index]; });
     const partial = bands.some(band => !band);
-    rows = bands.some(Boolean) ? sampleResponse(bands, selected, mode, phone) : [];
+    rows = bands.some(Boolean) ? sampleResponse(bands, selected, mode, phone || channelBypass, channelBypass) : [];
     canvas.hidden = !rows.length;
     caption.textContent = mode === "phase" ? t("Estimated PEQ phase") : t("Estimated PEQ magnitude");
-    totalLabel.textContent = partial ? t("Known bands only") : phone && bands.every(band => band.bypass) ? t("All bands bypassed") : t("All active bands");
-    selectedLabel.textContent = !bands[selected] ? t("Band data unavailable") : phone && bands[selected].bypass ? t("Band {0} · Bypass preview", selected + 1)
+    totalLabel.textContent = channelBypass ? t("Channel PEQ bypassed") : partial ? t("Known bands only") : phone && bands.every(band => band.bypass) ? t("All bands bypassed") : t("All active bands");
+    selectedLabel.textContent = !bands[selected] ? t("Band data unavailable") : (channelBypass || (phone && bands[selected].bypass)) ? t("Band {0} · Bypass preview", selected + 1)
       : `Band ${selected + 1}${bands[selected].bypass ? t(" · Bypassed") : ""}`;
-    canvas.setAttribute("aria-label", partial ? [caption.textContent, totalLabel.textContent, selectedLabel.textContent].join(" · ") : t("{0} from 20 Hz to 20 kHz for all active bands and {1}", caption.textContent, selectedLabel.textContent));
+    canvas.setAttribute("aria-label", partial || channelBypass ? [caption.textContent, totalLabel.textContent, selectedLabel.textContent].join(" · ") : t("{0} from 20 Hz to 20 kHz for all active bands and {1}", caption.textContent, selectedLabel.textContent));
     render();
   }
 
@@ -254,7 +255,8 @@ export function createEqCurve(parent, { count, selectBand, editable, valuesForBa
       for (const handle of handles) handle.hidden = mode === "phase";
       updatePlot();
     },
-    update(next, index, pending) {
+    update(next, index, pending, bypass) {
+      channelBypass = bypass === true;
       bands = next;
       selected = index;
       for (const handle of handles) handle.disabled = pending;

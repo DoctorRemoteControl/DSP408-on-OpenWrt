@@ -1,4 +1,4 @@
-import { miniPresets } from "./mini-presets.js";
+import { currentMiniPresetDraft, miniPresets, restoreMiniPresetDraft } from "./mini-presets.js";
 import { showWorkspaceDialog } from "./workspace-fullscreen.js";
 import { languageLink, locale, t } from "./i18n.js";
 import { element } from "./settings-fields.js";
@@ -112,7 +112,7 @@ export async function miniSettings(topic, output, firmware, read, change) {
     }));
   }
   if (topic !== "presets") throw invalid();
-  return miniPresets(structured, change, table);
+  return miniPresets(structured, change);
 }
 
 export function createMiniSettings(read, simulateChange) {
@@ -121,7 +121,7 @@ export function createMiniSettings(read, simulateChange) {
   const topic = document.querySelector("#mini-topic"), output = document.querySelector("#mini-output");
   const picker = document.querySelector("#mini-output-picker"), refresh = document.querySelector("#read-mini-settings");
   const result = document.querySelector("#mini-feedback"), details = document.querySelector("#mini-values");
-  let identity, revision = 0;
+  let identity, displayed, revision = 0;
   let previousRead = Promise.resolve();
   const modelPicker = document.getElementById("mini-sim-model");
   if (simulateChange) {
@@ -139,29 +139,45 @@ export function createMiniSettings(read, simulateChange) {
   async function reload() {
     if (!identity) return;
     const token = ++revision;
-    refresh.disabled = true;
-    picker.hidden = topic.value !== "peq";
-    details.replaceChildren();
+    const selected = { topic:topic.value, output:output.value, firmware:identity };
+    const samePresetView = selected.topic === "presets" && displayed?.topic === "presets" &&
+      displayed.firmware === selected.firmware;
+    const draft = samePresetView ? currentMiniPresetDraft(details) : null;
+    if (!samePresetView) {
+      displayed = undefined;
+      details.replaceChildren();
+    }
+    refresh.disabled = details.disabled = true;
+    picker.hidden = selected.topic !== "peq";
     result.textContent = simulateChange ? t("Reading from the simulator…") : t("Reading from the DSP…");
     try {
-      const selectedTopic = topic.value, selectedOutput = output.value, selectedFirmware = identity;
-      const change = simulateChange && ((op, body, readback) => enqueue(async () => {
-        if (token !== revision) throw invalid();
-        await simulateChange(op, body);
-        return readback();
-      }));
-      // Serialize reads and simulated changes when the selected view changes.
-      const view = await enqueue(() => miniSettings(selectedTopic, selectedOutput, selectedFirmware, (op) => {
-        if (token !== revision) throw invalid();
+      const canChange = () => displayed === selected && !details.disabled && panel.open;
+      const change = simulateChange && (async (op, body, readback) => {
+        if (!canChange()) throw invalid();
+        refresh.disabled = true;
+        try {
+          return await enqueue(async () => {
+            if (!canChange()) throw invalid();
+            await simulateChange(op, body);
+            return readback();
+          });
+        } finally {
+          if (canChange()) refresh.disabled = false;
+        }
+      });
+      const view = await enqueue(() => miniSettings(selected.topic, selected.output, selected.firmware, op => {
+        if (token !== revision && displayed !== selected) throw invalid();
         return read(op);
       }, change));
       if (token !== revision) return;
-      details.append(view);
+      if (draft) restoreMiniPresetDraft(view, draft);
+      displayed = selected;
+      details.replaceChildren(view);
       result.textContent = "";
     } catch (error) {
       if (token === revision) result.textContent = error.message;
     } finally {
-      if (token === revision) refresh.disabled = false;
+      if (token === revision) refresh.disabled = details.disabled = false;
     }
   }
   open.addEventListener("click", () => {
@@ -173,7 +189,8 @@ export function createMiniSettings(read, simulateChange) {
   panel.addEventListener("close", () => {
     if (panel.open) return;
     revision++;
-    refresh.disabled = false;
+    displayed = undefined;
+    refresh.disabled = details.disabled = false;
     if (identity) open.focus();
   });
   refresh.addEventListener("click", reload);
@@ -182,6 +199,7 @@ export function createMiniSettings(read, simulateChange) {
   return (next) => {
     if (identity === next) return;
     revision++;
+    displayed = undefined;
     identity = next;
     if (simulateChange && identity) modelPicker.value = identity === "4x4MINIPRO V010" ? "mini-pro" : "mini";
     open.hidden = !identity;

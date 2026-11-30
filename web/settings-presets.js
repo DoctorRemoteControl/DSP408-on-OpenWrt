@@ -1,4 +1,5 @@
 import { t } from "./i18n.js";
+import { createPresetDirectory, presetAction } from "./preset-directory.js";
 import { appendButton, button, element, feedback, makeField, selectField,
   status } from "./settings-fields.js";
 
@@ -26,7 +27,7 @@ function presetDirectory(data) {
         (data.firmware === v0104Firmware && typeof entry.available !== "boolean")) {
       throw new Error(t("Preset slot {0} is missing", slot));
     }
-    return [slot, entry.name];
+    return [slot, entry];
   }));
 }
 
@@ -52,7 +53,6 @@ export function mountPresetControls(panel, token, run, device, settings) {
   }
   const { label: presetLabel, field: presetField } = makeField(selectField(t("Select preset"), choices));
   presetField.value = cachedSettings ? "" : "active";
-  const factory = Array.from(presetField.options).find((item) => item.value === "F00");
   const lastSlot = Array.from(presetField.options).find((item) => item.value === "U20");
   const reads = element("div", "settings-actions");
   const writes = element("div", "preset-write");
@@ -61,26 +61,30 @@ export function mountPresetControls(panel, token, run, device, settings) {
   const { label: nameLabel, field: nameField } = makeField(presetName);
   nameField.title = t("1 to 14 printable ASCII characters");
   const storeActions = element("div", "settings-actions");
-  const store = button(t("Save preset"), "submit");
+  const store = presetAction(button(t("Save preset"), "submit"), "save");
   storeActions.append(store);
   storeForm.append(nameLabel, storeActions);
   writes.append(recallActions, storeForm);
   nameField.dataset.presetDraft = "";
-  const activePreset = element("p", "control-feedback");
-  const directoryResult = cachedSettings ? status(panel) : undefined;
-  if (cachedSettings) panel.append(activePreset);
-  panel.append(presetLabel);
-  if (!cachedSettings) panel.append(reads);
-  panel.append(writes);
-  const result = status(panel);
+  const activePreset = element("p", "preset-summary");
+  const slots = createPresetDirectory(presetField);
+  const workspace = element("div", "preset-workspace");
+  const controls = element("div", "preset-controls");
+  const directoryResult = cachedSettings ? status(controls) : undefined;
+  controls.append(activePreset, reads, presetLabel, writes);
+  const result = status(controls);
   const output = element("pre", "diagnostic-output");
   output.hidden = true;
   output.tabIndex = 0;
-  panel.append(output);
+  controls.append(output);
+  workspace.append(controls, slots.element);
+  panel.append(workspace);
   let directory;
   let directoryVersion;
   let directoryActiveName;
   let presetFirmware;
+  let activeSlot, activeVersion;
+  let displayedDirectory, displayedActive;
   let directoryReadAfter = 0;
   let waitingForPresetSettings = false;
 
@@ -102,16 +106,20 @@ export function mountPresetControls(panel, token, run, device, settings) {
     directory = undefined;
     output.hidden = true;
     const data = await readStructured("presets-json");
-    directory = presetDirectory(data);
+    const next = presetDirectory(data);
+    if (Object.hasOwn(data, "active_slot")) {
+      if (data.active_slot !== null && data.active_slot !== "F00" && !next.has(data.active_slot)) {
+        throw new Error(t("Invalid active preset slot"));
+      }
+      activeSlot = data.active_slot;
+      activeVersion = version;
+    } else if (cachedSettings && activeVersion !== version) {
+      activeSlot = undefined;
+    }
+    directory = next;
     directoryVersion = version;
     presetFirmware = data.firmware;
-    if (cachedSettings) {
-      directoryActiveName = data.active_name;
-    } else {
-      showText([`DSP: ${data.firmware}`, t("Active preset: {0}", data.active_name),
-        ...data.slots.map(({ slot, name, available }) =>
-          `${slot} ${name}${available === false ? t(" (empty)") : ""}`)].join("\n"));
-    }
+    directoryActiveName = data.active_name;
   }
 
   function canReadDirectory() {
@@ -157,12 +165,14 @@ export function mountPresetControls(panel, token, run, device, settings) {
     if (isRecall) {
       discardPresetDrafts();
     } else {
-      directory.set(slot, names.arg1);
+      directory = new Map(directory).set(slot, { ...directory.get(slot), name: names.arg1 });
       nameField.value = "";
     }
+    activeSlot = slot;
     let cachePending = false;
     try {
       await readDeviceStatus({ requireNewCache: true });
+      activeVersion = device.cachedSettingsVersion;
     } catch {
       cachePending = true;
     }
@@ -204,12 +214,14 @@ export function mountPresetControls(panel, token, run, device, settings) {
       if (writeError) {
         feedback(result, "error", writeMessage);
       } else if (isRecall) {
+        activeSlot = slot;
         feedback(result, "success", t("Load confirmed · Active preset {0}", device.presetName));
-      } else if (directory.get(slot) === names.arg1) {
+      } else if (directory.get(slot)?.name === names.arg1) {
+        activeSlot = slot;
         nameField.value = "";
         feedback(result, "success", t("Save confirmed · {0} {1}", slot, slotName(names.arg1)));
       } else {
-        feedback(result, "error", t("DSP acknowledged the save · {0} reports {1}", slot, slotName(directory.get(slot))));
+        feedback(result, "error", t("DSP acknowledged the save · {0} reports {1}", slot, slotName(directory.get(slot)?.name)));
       }
     } catch (error) {
       directory = undefined;
@@ -222,19 +234,19 @@ export function mountPresetControls(panel, token, run, device, settings) {
     }
   }
 
+  const readList = presetAction(appendButton(reads, t("Read preset list"), () => run(result, t("Loading presets…"),
+    cachedSettings ? loadCachedDirectory : readDirectory)), "refresh");
+  const readActive = presetAction(appendButton(reads, t("Read active slot"), () => run(result, t("Reading from the DSP…"), async () => {
+    const version = device.cachedSettingsVersion;
+    const data = await readStructured("active-preset-slot");
+    if (data.slot !== "F00" && !readablePresets(data.firmware).includes(data.slot)) throw new Error(t("Invalid active preset slot"));
+    presetFirmware = data.firmware;
+    activeSlot = data.slot;
+    activeVersion = version;
+  })), "refresh");
   let readName;
   if (!cachedSettings) {
-    appendButton(reads, t("Read preset list"), () => run(result, t("Reading from the DSP…"), readDirectory));
-    appendButton(reads, t("Read active slot"), () => run(result, t("Reading from the DSP…"), async () => {
-      output.hidden = true;
-      const data = await readStructured("active-preset-slot");
-      if (data.slot !== "F00" && !readablePresets(data.firmware).includes(data.slot)) {
-        throw new Error(t("Invalid active preset slot"));
-      }
-      presetFirmware = data.firmware;
-      showText(data.slot === "F00" ? t("Active slot: F00 · Factory preset") : t("Active slot: {0}", data.slot));
-    }));
-    readName = appendButton(reads, t("Read preset name"), () => run(result, t("Reading from the DSP…"), async () => {
+    readName = presetAction(appendButton(reads, t("Read preset name"), () => run(result, t("Reading from the DSP…"), async () => {
       const slot = presetField.value;
       output.hidden = true;
       const data = await readStructured("preset-name-json", { value: slot });
@@ -242,20 +254,20 @@ export function mountPresetControls(panel, token, run, device, settings) {
         throw new Error(t("Invalid response for preset {0}", slot));
       }
       const { name } = data;
-      if (directory?.has(slot)) directory.set(slot, name);
+      if (directory?.has(slot)) directory = new Map(directory).set(slot, { ...directory.get(slot), name });
       showText(name);
-    }));
+    })), "refresh");
   }
-  const recall = appendButton(recallActions, t("Load preset"), () => {
+  const recall = presetAction(appendButton(recallActions, t("Load preset"), () => {
     if (device.busy || !canWrite()) return;
     const slot = presetField.value;
     if (slot !== "F00" && !directory.has(slot)) return;
-    const names = slot === "F00" ? undefined : { arg1: directory.get(slot) };
+    const names = slot === "F00" ? undefined : { arg1: directory.get(slot).name };
     const target = names ? `${slot} ${slotName(names.arg1)}` : t("F00 · Factory preset");
     const settingsVersion = device.cachedSettingsVersion;
     if (!window.confirm(t("Load {0}? This will replace the active DSP settings.", target))) return;
     run(result, t("Loading preset…"), () => writePreset("preset-recall", slot, names, settingsVersion));
-  });
+  }), "recall");
   storeForm.addEventListener("submit", (event) => {
     event.preventDefault();
     if (device.busy || !canWrite()) return;
@@ -264,7 +276,7 @@ export function mountPresetControls(panel, token, run, device, settings) {
     const name = nameField.value.trimEnd();
     nameField.setCustomValidity(name ? "" : t("Enter a preset name."));
     if (!nameField.reportValidity()) return;
-    const current = directory.get(slot);
+    const current = directory.get(slot).name;
     const settingsVersion = device.cachedSettingsVersion;
     if (!window.confirm(t("Overwrite {0} {1}? This will save the active DSP settings as {2}.", slot, slotName(current), slotName(name)))) return;
     const names = { arg1: name, arg2: current };
@@ -286,31 +298,32 @@ export function mountPresetControls(panel, token, run, device, settings) {
     const isUser = userPresets.includes(slot);
     const offered = supportsPresets();
     const disabled = busy || !canWrite();
-    factory.hidden = !offered;
-    factory.disabled = !offered;
     presetField.disabled = busy || (cachedSettings && !directory);
+    readList.disabled = readActive.disabled = busy || (cachedSettings && !device.cachedReady);
     if (readName) readName.disabled = busy || slot === "F00";
     writes.hidden = !offered;
-    recall.disabled = disabled || (!isUser && slot !== "F00");
+    recall.disabled = disabled || (!isUser && slot !== "F00") || directory?.get(slot)?.available === false;
     storeForm.hidden = !isUser;
     nameField.disabled = disabled;
     store.disabled = disabled;
     for (const item of presetField.options) {
       if (!readable.includes(item.value)) continue;
-      const name = directory?.get(item.value);
+      const name = directory?.get(item.value)?.name;
       const label = name === undefined ? item.value : `${item.value} · ${slotName(name)}`;
       if (item.textContent !== label) item.textContent = label;
     }
+    const statusName = device.presetName === "—" ? undefined : device.presetName;
+    const name = cachedSettings ? statusName ?? directoryActiveName : directoryActiveName ?? statusName;
+    const confirmedSlot = cachedSettings && activeVersion !== device.cachedSettingsVersion ? undefined : activeSlot;
+    const text = t("Active preset · {0}", [confirmedSlot, name].filter(Boolean).join(" · ") || t("Unknown"));
+    if (activePreset.textContent !== text) activePreset.textContent = text;
+    if (displayedDirectory !== directory || displayedActive !== confirmedSlot) {
+      slots.update(directory ? [{slot:"F00", available:true}, ...directory.values()] : [], confirmedSlot);
+      displayedDirectory = directory;
+      displayedActive = confirmedSlot;
+    }
+    slots.sync();
     if (cachedSettings) {
-      const name = device.presetName === "—" ? directoryActiveName || "—" : device.presetName;
-      const text = t("Active preset · {0}", name);
-      if (activePreset.textContent !== text) activePreset.textContent = text;
-      presetLabel.hidden = !offered;
-      output.hidden = offered || !directory;
-      if (!output.hidden) {
-        const rows = Array.from(directory, ([id, name]) => `${id} · ${slotName(name)}`).join("\n");
-        if (output.textContent !== rows) output.textContent = rows;
-      }
       if (!busy && !directoryCurrent() && canReadDirectory() && performance.now() >= directoryReadAfter) {
         run(directoryResult, t("Loading presets…"), loadCachedDirectory);
       } else if (!device.cachedReady && !directory && !directoryResult.textContent) {

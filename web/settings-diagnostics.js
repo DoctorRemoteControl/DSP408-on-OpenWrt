@@ -4,6 +4,7 @@ import { appendButton, button, controlCard, element, feedback, firTapCount,
 import { mountLinkEdits } from "./settings-links.js";
 import { mountHostPresets, mountHostLinks, mountMiniReports } from "./settings-host.js";
 import { mountPresetControls } from "./settings-presets.js";
+import { routerFir } from "./settings-capabilities.js";
 import { checkedTestTone, testToneSineChoices, testToneSources, testToneValues, writableTestToneFirmware } from "./test-tone.js";
 
 export const firWindowField = numberField(t("Window number"), 0, 39, 1);
@@ -95,7 +96,8 @@ function mountTestTone(grid, device, settings, run) {
   }
 
   function canWrite() {
-    return writableTestToneFirmware(current?.firmware) && (device.liveWrites || !device.liveConsole);
+    return current?.writable !== false && writableTestToneFirmware(current?.firmware) &&
+      (device.liveWrites || !device.liveConsole);
   }
 
   function sync() {
@@ -169,12 +171,13 @@ export function createPresetsView(device, settings, presetControls) {
 }
 
 export function mountChannelLinks(grid, device, settings, token, channel) {
-  const editable = device.linkEditorOnly || !device.host ? device.liveWrites :
-    device.canRead("link-edit-capabilities") && device.canWriteOp("link-edit-preview") && device.canWriteOp("link-edit-apply");
+  const editable = device.host ? device.canRead("link-edit-capabilities") && device.canWriteOp("link-edit-preview") &&
+    device.canWriteOp("link-edit-apply") : device.liveWrites && (device.linkEditorOnly || device.firmware === "DSP408 V0104");
   if (editable) return mountLinkEdits(controlCard(grid, t("Channel links")), device, settings, token, channel);
-  if (device.linkEditorOnly || !device.host || !device.canRead("links-json")) return;
+  if (device.linkEditorOnly || (device.host ? !device.canRead("links-json") :
+    !routerFir(device) && device.firmware !== "DSP408 V0104")) return;
   const run = viewRunner(device, settings, token, sync);
-  const render = mountHostLinks(grid, run, settings);
+  const render = mountHostLinks(grid, run, settings, channel);
   function sync() {
     if (settings.sameView(token)) render(device.busy);
   }
@@ -192,10 +195,15 @@ export function createDiagnosticsView(device, settings, diagnosticControls) {
     if (device.linkEditorOnly) return;
     const grid = element("div", "control-grid");
     const run = viewRunner(device, settings, token, syncControls);
-    const reportsPanel = cachedSettings || device.host ? null : controlCard(grid, t("Device status"));
+    const reports = [["names", t("Read channel names")], ["channels", t("Read channel status")], ["clip", t("Read clip indicators")]]
+      .filter(([op]) => device.host ? device.canRead(op) : !cachedSettings &&
+        (routerFir(device) || (device.firmware === "DSP408 V0104" && op !== "names")));
+    const reportsPanel = reports.length ? controlCard(grid, t("Device status")) : null;
     const firPanel = controlCard(grid, t("FIR coefficients"));
     const dumpPanel = controlCard(grid, t("Configuration"));
-    const syncTestTone = (!device.host || device.canRead("test-tone")) && mountTestTone(grid, device, settings, run);
+    const toneAvailable = device.host ? device.canRead("test-tone") :
+      !cachedSettings && (writableTestToneFirmware(device.firmware) || device.firmware === "DSP408 V0104P");
+    const syncTestTone = toneAvailable && mountTestTone(grid, device, settings, run);
     if (device.host && device.canRead("mini-links-json")) mountMiniReports(grid, run, device, settings);
     diagnosticControls.append(grid);
 
@@ -258,7 +266,7 @@ export function createDiagnosticsView(device, settings, diagnosticControls) {
     if (reportsPanel) {
       const reportActions = element("div", "settings-actions");
       const reportOutput = outputFor(reportsPanel);
-      for (const [op, label] of [["names", t("Read channel names")], ["channels", t("Read channel status")], ["clip", t("Read clip indicators")]]) {
+      for (const [op, label] of reports) {
         appendButton(reportActions, label, () => reportOutput(op));
       }
       reportsPanel.insertBefore(reportActions, reportsPanel.querySelector(".control-feedback"));
@@ -266,7 +274,7 @@ export function createDiagnosticsView(device, settings, diagnosticControls) {
 
     const { label: windowLabel, field: windowField } = makeField(firWindowField);
     windowField.value = "0";
-    windowLabel.hidden = device.host && !device.canRead("fir-window", "InA");
+    windowLabel.hidden = device.host ? !device.canRead("fir-window", "InA") : !routerFir(device);
     firPanel.append(windowLabel);
     const firActions = element("div", "settings-actions");
     const firOutput = outputFor(firPanel, true);
@@ -276,12 +284,12 @@ export function createDiagnosticsView(device, settings, diagnosticControls) {
       }
     });
     for (const channel of device.host ? [...device.inputIds, ...device.outputIds] : ["InA", "InB", "Out8"]) {
-      if (device.host && !device.canRead("fir-backup", channel)) continue;
+      if (device.host ? !device.canRead("fir-backup", channel) : !routerFir(device)) continue;
       appendButton(firActions, `${channel} · ${cachedSettings ? t("Prepare FIR backup") : t("Read FIR backup")}`, () =>
         firOutput("fir-backup", { channel }, `dsp408-${channel.toLowerCase()}-fir-coefficients.json`));
     }
     if (device.host && device.canWriteOp("fir-export")) {
-      const targets = device.host.readChannels?.["fir-export"] ?? [];
+      const targets = device.readChannels?.["fir-export"] ?? [];
       const note = status(firPanel);
       for (const channel of targets) appendButton(firActions, t("Save FIR file for {0}", channel), () => run(note, t("Reading from the DSP…"), async () => {
         const operation = await device.request(device.operationUrl("fir-export"), {
@@ -296,13 +304,22 @@ export function createDiagnosticsView(device, settings, diagnosticControls) {
 
     const dumpActions = element("div", "settings-actions");
     const dumpOutput = outputFor(dumpPanel);
-    if (!device.host || device.canRead("dump")) appendButton(dumpActions, cachedSettings ? t("Prepare configuration export") : t("Read configuration"),
+    if (device.host ? device.canRead("dump") : routerFir(device) || device.firmware === "DSP408 V0104") appendButton(dumpActions, cachedSettings ? t("Prepare configuration export") : t("Read configuration"),
       () => dumpOutput("dump", undefined, "dsp408-configuration.json"));
     if (device.host && device.canWriteOp("refresh-settings")) {
       const note = status(dumpPanel);
       appendButton(dumpActions, t("Refresh settings"), () => run(note, t("Reading from the DSP…"), async () => {
         await device.request(device.operationUrl("refresh-settings"), {method:"POST"});
         await device.refreshStatus();
+      }));
+    }
+    if (cachedSettings && routerFir(device)) {
+      const note = status(dumpPanel);
+      appendButton(dumpActions, t("Refresh settings"), () => run(note, t("Reading from the DSP…"), async () => {
+        const reply = await settingRead("refresh-status");
+        if (reply?.ok !== true) throw new Error(t("Invalid response from the router"));
+        device.invalidateStatus();
+        feedback(note, "", t("Settings refresh requested"));
       }));
     }
     dumpPanel.hidden = !dumpActions.childElementCount;

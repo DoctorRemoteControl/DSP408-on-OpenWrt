@@ -240,11 +240,7 @@ export function createSettingForms(device, { onStatusUpdate, sameView, settingSu
 
   function enableForms(panel) {
     for (const form of panel.querySelectorAll(".control-form")) {
-      const state = formStates.get(form);
-      if (state?.enable) state.enable();
-      else if (!cachedSettings) {
-        for (const submit of form.querySelectorAll("button[type=submit]")) submit.disabled = !writableStatus();
-      }
+      formStates.get(form)?.enable?.();
     }
   }
 

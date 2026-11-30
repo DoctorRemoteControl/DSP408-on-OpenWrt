@@ -1,4 +1,5 @@
 import { t } from "./i18n.js";
+import { createPresetDirectory, presetAction } from "./preset-directory.js";
 import { button, element, feedback, makeField, status } from "./settings-fields.js";
 
 // Printable Windows-1252 bytes accepted by the original editor's name field.
@@ -6,11 +7,32 @@ const namePattern = "[\\x20-\\x7E\\u00A0-\\u00FF€‚ƒ„…†‡ˆ‰Š‹Œ
 const slots = Array.from({ length: 30 }, (_, i) => "U" + String(i + 1).padStart(2, "0"));
 const slotName = (name) => name ? t("“{0}”", name) : t("(unnamed)");
 
-export async function miniPresets(read, change, table) {
+export function currentMiniPresetDraft(root) {
+  return {
+    slot: root.querySelector("#mini-preset-slot")?.value,
+    name: root.querySelector("#mini-preset-name[data-preset-draft]")?.value,
+  };
+}
+
+export function restoreMiniPresetDraft(root, draft) {
+  const select = root.querySelector("#mini-preset-slot");
+  if (draft.slot && [...select.options].some(option => option.value === draft.slot)) {
+    select.value = draft.slot;
+    select.dispatchEvent(new Event("change"));
+  }
+  const name = root.querySelector("#mini-preset-name");
+  if (name && draft.name !== undefined) {
+    name.value = draft.name;
+    name.dispatchEvent(new Event("input"));
+  }
+}
+
+export async function miniPresets(read, change) {
   async function snapshot() {
-    const active = await read("active-preset-slot");
     const data = await read("presets-json");
-    if ((active.slot !== "F00" && !slots.includes(active.slot)) || typeof data.active_name !== "string" ||
+    const active = Object.hasOwn(data, "active_slot") ? { slot:data.active_slot, simulation_revision:data.simulation_revision } :
+      await read("active-preset-slot");
+    if ((active.slot !== null && active.slot !== "F00" && !slots.includes(active.slot)) || typeof data.active_name !== "string" ||
         !Array.isArray(data.slots) || data.slots.length !== slots.length) {
       throw new Error(t("Incomplete Mini settings response"));
     }
@@ -25,34 +47,40 @@ export async function miniPresets(read, change, table) {
     return { ...data, slots: rows, activeSlot: active.slot };
   }
 
-  const block = element("div");
-  const summary = element("p");
-  const directory = element("div");
-  const render = (state) => {
-    summary.textContent = t("Active slot {0} · Configuration name {1}", state.activeSlot, state.active_name || t("(unnamed)"));
-    directory.replaceChildren(table([t("Preset"), t("Stored name"), t("Available")], state.slots.map((row) =>
-      [row.slot, row.name, row.available ? t("On") : t("Off")])));
-  };
+  const block = element("div", "preset-workspace");
+  const controls = element("div", "preset-controls");
+  const summary = element("p", "preset-summary");
+  const { label: slotLabel, field: select } = makeField({ label: t("Select preset"), choices: [] });
+  select.id = "mini-preset-slot";
+  const directory = createPresetDirectory(select);
   let state = await snapshot();
-  render(state);
-  block.append(summary);
+  function render() {
+    summary.textContent = t("Active slot {0} · Configuration name {1}", state.activeSlot ?? t("Unknown"), state.active_name || t("(unnamed)"));
+    select.replaceChildren(new Option(t("F00 · Factory preset"), "F00"));
+    for (const row of state.slots) {
+      select.append(new Option(row.slot + " · " + (row.available ? slotName(row.name) : t("Empty")), row.slot));
+    }
+    select.value = state.activeSlot ?? "";
+    directory.update([{slot:"F00", available:true}, ...state.slots], state.activeSlot);
+  }
+  render();
+  controls.append(summary);
   if (change) {
     const form = element("form", "control-form");
     const fields = element("div", "settings-fields");
-    const { label: slotLabel, field: select } = makeField({ label: t("Select preset"), choices: [] });
     const { label: nameLabel, field: name } = makeField({
       label: t("New preset name"), type: "text", pattern: namePattern, maxLength: 14, required: false,
     });
-    select.id = "mini-preset-slot";
     name.id = "mini-preset-name";
     name.title = t("Use up to 14 Windows-1252 characters.");
     const actions = element("div", "settings-actions");
-    const load = button(t("Load preset")), save = button(t("Save preset"), "submit");
+    const load = presetAction(button(t("Load preset")), "recall");
+    const save = presetAction(button(t("Save preset"), "submit"), "save");
     actions.append(load, save);
     fields.append(slotLabel, nameLabel);
     form.append(fields, actions);
-    block.append(form);
-    const result = status(block);
+    controls.append(form);
+    const result = status(controls);
     let busy = false;
     let needsRead = false;
 
@@ -63,22 +91,21 @@ export async function miniPresets(read, change, table) {
       const row = selectedRow();
       load.disabled = busy || needsRead || (select.value !== "F00" && !row?.available);
       select.disabled = busy;
+      directory.sync();
       name.disabled = busy || !row;
       save.disabled = busy || needsRead || !row || !name.validity.valid;
     }
     function populate() {
-      select.replaceChildren(new Option(t("F00 · Factory preset"), "F00"));
-      for (const row of state.slots) {
-        select.append(new Option(row.slot + " · " + (row.available ? slotName(row.name) : t("Empty")), row.slot));
-      }
-      select.value = state.activeSlot;
+      name.defaultValue = state.active_name;
       name.value = state.active_name;
+      delete name.dataset.presetDraft;
       updateActions();
     }
     async function apply(operation) {
       const store = operation === "store";
-      if ((store ? save : load).disabled) return;
+      if (!form.isConnected || (store ? save : load).matches(":disabled")) return;
       const slot = select.value, row = selectedRow(), newName = name.value;
+      if (busy || needsRead || (store ? !row || !name.validity.valid : slot !== "F00" && !row?.available)) return;
       const label = row ? slot + " " + slotName(row.name) : t("F00 · Factory preset");
       if (store && row.available &&
           !window.confirm(t("Overwrite {0} {1}? This will save the active simulated settings as {2}.",
@@ -104,7 +131,7 @@ export async function miniPresets(read, change, table) {
           throw new Error(t("Preset readback does not match the request."));
         }
         state = next;
-        render(state);
+        render();
         populate();
         feedback(result, "success", store ? t("Saved in simulator · {0}", slot) : t("Loaded in simulator · {0}", slot));
       } catch (error) {
@@ -116,14 +143,20 @@ export async function miniPresets(read, change, table) {
       }
     }
     select.addEventListener("change", updateActions);
-    name.addEventListener("input", updateActions);
+    name.addEventListener("input", () => {
+      if (name.value === state.active_name) delete name.dataset.presetDraft;
+      else name.dataset.presetDraft = "";
+      updateActions();
+    });
     load.addEventListener("click", () => void apply("recall"));
     form.addEventListener("submit", (event) => {
       event.preventDefault();
       void apply("store");
     });
     populate();
+  } else {
+    controls.append(slotLabel);
   }
-  block.append(directory);
+  block.append(controls, directory.element);
   return block;
 }

@@ -2,6 +2,7 @@ import { t } from "./i18n.js";
 import { button, channelLabel, controlCard, element, errorCard, feedback, firTapCount, gainRange, makeField,
   numberField, readOnlyValues, reloadButton, selectField, status } from "./settings-fields.js";
 import { mountChannelLinks } from "./settings-diagnostics.js";
+import { hasScalar, routerFir } from "./settings-capabilities.js";
 
 export const firImportSize = 32768;
 const firNamePattern = /^[\x20-\x7E]{1,8}$/;
@@ -48,7 +49,7 @@ export function createChannelView(device, settings, forms, channelSelect, channe
     }
     if (canImport) {
       firImportControls(fir, channel, token);
-    } else {
+    } else if (routerFir(device)) {
       firFileNameControl(controlCard(fir, t("FIR filename")), channel, token);
     }
   }
@@ -74,21 +75,25 @@ export function createChannelView(device, settings, forms, channelSelect, channe
         }
         return [reportedValue((await readDeviceStatus()).get(channel))];
       };
-      let previous;
+      let previous, mode;
       let updateField;
       const update = (item, freshRead) => {
         if (!freshRead && item === previous) return;
         if (op === "mute") panel.classList.toggle("channel-muted", item?.[key] === true);
         const known = op === "mute" ? typeof item?.[key] === "boolean" : item?.[key] != null;
-        if (previous === undefined || (op === "mute" && known !== (typeof previous[key] === "boolean"))) {
+        panel.hidden = !hasScalar(device, channel, op, key);
+        const nextMode = panel.hidden ? "hidden" : !known ? "unknown" :
+          settings.settingSupported(op, channel) && (cachedSettings || writableStatus()) ? "edit" : "read";
+        if (nextMode !== mode) {
+          mode = nextMode;
           panel.replaceChildren();
+          updateField = undefined;
           try {
-            if (known) {
+            if (mode === "edit" || mode === "read") {
               updateField = valueFields(panel, { op, channel, token, specs: [field],
                 values: [reportedValue(item)], readBack, fromCache: cachedSettings,
                 getSettingsVersion: (cachedSettings || device.host) ? () => device.cachedSettingsVersion : undefined });
-            } else {
-              updateField = undefined;
+            } else if (mode === "unknown") {
               readOnlyValues(panel, [field], [t("Unknown")]);
               panel.append(element("p", "control-feedback", t("Read only")));
             }
@@ -142,7 +147,7 @@ export function createChannelView(device, settings, forms, channelSelect, channe
         fir.replaceChildren();
         updateImport = undefined;
         if (canImport) updateImport = firImportControls(fir, channel, token);
-        else firFileNameControl(controlCard(fir, t("FIR filename")), channel, token);
+        else if (routerFir(device)) firFileNameControl(controlCard(fir, t("FIR filename")), channel, token);
         previousImport = canImport;
       }
       updateImport?.();
