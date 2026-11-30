@@ -1300,7 +1300,7 @@ class InfoTest(unittest.TestCase):
         self.assertEqual(header, "DSP: DSP408 V0104")
         ids = ("InA", "InB", "InC", "InD", *(f"Out{i}" for i in range(1, 9)))
         self.assertEqual([" ".join(line.split()) for line in lines], [
-            f"{channel} Gain {V0104_STATUS_GAINS[index]} dB Delay {index}.010 ms "
+            f"{channel} Gain {V0104_STATUS_GAINS[index]} dB Delay {index}.011 ms "
             f"Phase {'inverted' if index % 2 else 'normal'} Mute {'on' if V0104_STATUS_MUTED[index] else 'off'}"
             for index, channel in enumerate(ids)
         ])
@@ -3780,16 +3780,16 @@ class InfoTest(unittest.TestCase):
     def test_peq_reads_all_bands_for_the_selected_input_or_output(self):
         for channel, indices, expected in (
             ("InA", (0x01, 0x02, 0x1C), (
-                ("25.38", "2.972", "0.0", "peak"), ("59.68", "2.972", "0.0", "peak"),
-                ("157.49", "2.972", "0.0", "peak"), ("406.13", "2.972", "0.0", "peak"),
-                ("1000.00", "2.972", "0.0", "peak"), ("2462.29", "2.972", "0.0", "peak"),
-                ("6062.87", "2.972", "0.0", "peak"), ("16000.00", "2.972", "0.0", "peak"),
+                ("25.38", "3.000", "0.0", "peak"), ("59.68", "3.000", "0.0", "peak"),
+                ("157.49", "3.000", "0.0", "peak"), ("406.13", "3.000", "0.0", "peak"),
+                ("1000.00", "3.000", "0.0", "peak"), ("2462.29", "3.000", "0.0", "peak"),
+                ("6062.87", "3.000", "0.0", "peak"), ("16000.00", "3.000", "0.0", "peak"),
             )),
             ("Out8", (0x1B, 0x1C, 0x1D), (
-                ("20158.74", "2.972", "12.0", "allpass1"), ("84.40", "2.972", "0.0", "peak"),
-                ("176.78", "2.972", "0.0", "peak"), ("370.27", "2.972", "0.0", "peak"),
-                ("757.86", "2.972", "0.0", "peak"), ("1587.40", "2.972", "0.0", "peak"),
-                ("3324.95", "2.972", "0.0", "peak"), ("6805.34", "2.972", "0.0", "peak"),
+                ("20158.74", "3.000", "12.0", "allpass1"), ("84.40", "3.000", "0.0", "peak"),
+                ("176.78", "3.000", "0.0", "peak"), ("370.27", "3.000", "0.0", "peak"),
+                ("757.86", "3.000", "0.0", "peak"), ("1587.40", "3.000", "0.0", "peak"),
+                ("3324.95", "3.000", "0.0", "peak"), ("6805.34", "3.000", "0.0", "peak"),
                 ("19.69", "0.400", "-12.0", "peak"),
             )),
         ):
@@ -3804,6 +3804,24 @@ class InfoTest(unittest.TestCase):
                     *(f"{channel} PEQ{band} Frequency {frequency} Hz Q {q} Gain {gain} dB Type {kind} Bypass on"
                       for band, (frequency, q, gain, kind) in enumerate(expected, start=1)),
                 ])
+
+    def test_fir_peq_json_reports_all_nominal_q_labels(self):
+        indices = (1, 2, 0x1C)
+        for first in range(0, 101, 8):
+            config = configuration_bytes()
+            selectors = [min(first + band, 100) for band in range(8)]
+            for band, raw in enumerate(selectors):
+                config[80 + 6 * band + 4] = raw
+            frames = [configuration_frame(i, config[50 * i:50 * i + 50]) for i in indices]
+            result = self.exchange((*RESPONSES, *frames), options=("--peq-json", "InA"),
+                                   requests=(*REQUESTS, *(block_request(i) for i in indices)))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            bands = json.loads(result.stdout, parse_float=Decimal)["bands"]
+            for raw, band in zip(selectors, bands, strict=True):
+                with self.subTest(selector=raw):
+                    magnitude = Decimal(2) ** (Decimal(raw - 16) / 12)
+                    places = 2 if raw <= 20 else 1 if raw <= 61 else 0
+                    self.assertEqual(band["q"], round(magnitude, places))
 
     def test_compact_peq_reads_split_records_and_separate_global_bypass(self):
         cases = (("DSP204 V0104", 4, "InB", (4, 5, 14), 8, False),
@@ -3824,7 +3842,7 @@ class InfoTest(unittest.TestCase):
                                  [index == (7 if count == 8 else 1) for index in range(count)])
                 self.assertEqual([row["type"] for row in reply["bands"]],
                                  ["peak", "low-shelf", "high-shelf", "lp6", "lp12", "hp6", "hp12", "allpass1", "allpass2"][:count])
-                self.assertAlmostEqual(reply["bands"][0]["q"], 0.698931, places=6)
+                self.assertAlmostEqual(reply["bands"][0]["q"], 0.71, places=6)
                 self.assertEqual(reply["bands"][0]["frequency_hz"], 1000)
 
     def test_compact_peq_write_requires_independent_physical_channel_and_exact_ack(self):
@@ -3893,7 +3911,7 @@ class InfoTest(unittest.TestCase):
             requests=(*REQUESTS, INA_PEQ4_REQUEST, *(block_request(i) for i in (0x01, 0x02, 0x1C))),
         )
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("InA PEQ4 Frequency 8000.00 Hz Q 1.177 Gain -3.1 dB Type low-shelf Bypass off",
+        self.assertIn("InA PEQ4 Frequency 8000.00 Hz Q 1.190 Gain -3.1 dB Type low-shelf Bypass off",
                       " ".join(result.stdout.split()))
 
     def test_typed_peq_gain_keeps_the_first_fractional_digit(self):
@@ -3911,9 +3929,9 @@ class InfoTest(unittest.TestCase):
     def test_peq_uses_the_fir408_editor_selectors_at_rounding_boundaries(self):
         # FIR408 v1.12 frequency and Q inverse anchors from DspLib-408-fir.json.
         cases = (
-            ("1011.6194403019225", "1.30", 170, 21, "1000.00", "1.321"),
+            ("1011.6194403019225", "1.30", 170, 21, "1000.00", "1.300"),
             ("1011.61945", "1.360087734441116", 171, 22, "1023.37", "1.400"),
-            ("19.686266", "1.360087734436392", 0, 21, "19.69", "1.321"),
+            ("19.686266", "1.360087734436392", 0, 21, "19.69", "1.300"),
         )
         mask = block_fields(0x1D, (8, b"\xFE\x81"))
         for hz, q, frequency_raw, q_raw, displayed_hz, displayed_q in cases:
@@ -4420,6 +4438,30 @@ class InfoTest(unittest.TestCase):
                                        requests=(*REQUESTS, request, block_request(0x03)))
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn("InA Delay 11.896 ms", result.stdout)
+
+    def test_delay_immediately_below_five_samples_stays_at_four(self):
+        for value, raw in (("0.05208333333333333", 4), ("0.052083333333333336", 5),
+                           ("0.05208333333333334", 5)):
+            with self.subTest(value=value):
+                stored = struct.pack("<H", raw)
+                request = with_checksum(bytes.fromhex("10 02 00 01 04 38 00") + stored + b"\x10\x03")
+                block = block_fields(0x03, (0, stored))
+                result = self.exchange((*RESPONSES, ACK, block), options=["--set-delay-json", "InA", value],
+                                       requests=(*REQUESTS, request, block_request(0x03)))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                readback = json.loads(result.stdout, parse_float=Decimal)["readback"]["delay_ms"]
+                self.assertEqual(int(readback * 96), raw)
+
+    def test_copying_confirmed_cli_delay_keeps_the_same_wire_word(self):
+        request = with_checksum(bytes.fromhex("10 02 00 01 04 38 00 01 00 10 03"))
+        block = block_fields(0x03, (0, b"\x01\x00"))
+        value = "0.010417"
+        for _ in range(2):
+            result = self.exchange((*RESPONSES, ACK, block), options=["--set-delay", "InA", value],
+                                   requests=(*REQUESTS, request, block_request(0x03)))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            value = result.stdout.split("Delay ")[1].split(" ms")[0]
+            self.assertEqual(int(Decimal(value) * 96), 1)
 
     def test_delay_accepts_both_endpoints(self):
         for ms, request, delay_bytes in (

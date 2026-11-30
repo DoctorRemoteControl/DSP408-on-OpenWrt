@@ -1117,7 +1117,7 @@ esac
         self.assert_api_response("post", "peq", written, 200)
         result = self.cgi(server, path_info="/v1/peq-json", query="channel=Out8")
         band = self.assert_api_response("get", "peq-json", result, 200)["bands"][-1]
-        self.assertEqual(band, {"band": 9, "frequency_hz": 19.686266, "q": 1.321283,
+        self.assertEqual(band, {"band": 9, "frequency_hz": 19.686266, "q": 1.3,
                                "gain_db": 0, "type": "peak", "bypass": False})
 
     def test_v0104_crossover_http_schema_reports_inputs_and_outputs(self):

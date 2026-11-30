@@ -918,7 +918,8 @@ selects −21.0 dB for a channel, and −19.85 dB selects −19.8 dB.
 `--set-delay <Channel> <ms> <IP> [Port]` accepts 0 to 680 ms in decimal
 or exponential notation. It truncates `ms × 96` to an integer as in the
 FIR408 v1.12 editor. For example, `11.903` and `1.1903e1` both select raw
-`1142`. The command-line display rounds the result to three decimal places.
+`1142`. The command-line display rounds upward to three decimal places so
+copying the displayed delay into another command preserves the same DSP step.
 `--set-phase <Channel> <normal|inverted> <IP> [Port]` sets the polarity
 to `normal` (0°) or `inverted` (180°). Both commands apply to all twelve
 channels on FIR408 V0113P.
@@ -1017,10 +1018,9 @@ The ratio indices for input compressors and output limiters follow
 sets all five settings for one band. Use band numbers 1 to 8 for inputs
 and 1 to 9 for outputs. Frequency input ranges from 19.686266 to 20160 Hz,
 Q from 0.4 to 128, and gain from −12 to +12 dB. Raw frequency `170`
-is 1000 Hz, and a Q input of `1.30` selects raw `21`. The displayed and
-API-reported Q is estimated from the inverse of the selector scale. It
-can differ slightly from the editor's display. Writes are verified
-against the exact selector read back from the DSP. Gain truncates toward zero
+is 1000 Hz, and a Q input of `1.30` selects raw `21`. The command line
+and API return the editor's nominal Q for each of its 101 selector positions.
+Writes are verified against the exact selector read back from the DSP. Gain truncates toward zero
 to a 0.1 dB step, so −3.19 dB selects −3.1 dB.[^fir408-catalog-audit]
 The filter types are `peak`,
 `low-shelf`, `high-shelf`, `lp6`, `lp12`, `hp6`, `hp12`, `allpass1`, and

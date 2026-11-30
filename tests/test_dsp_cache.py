@@ -480,7 +480,7 @@ class DspCacheTest(unittest.TestCase):
         current = self.call("peq-json", query="channel=InA")
         self.assertNotEqual(current["settings_version"], before["settings_version"])
         self.assertEqual(current["bands"][0]["gain_db"], 2)
-        self.assertEqual(current["bands"][0]["q"], 1.321283)
+        self.assertEqual(current["bands"][0]["q"], 1.3)
         self.call("peq", "POST", form=draft, expected=409)
         self.assertEqual(self.dsp.commands, after_recall)
 

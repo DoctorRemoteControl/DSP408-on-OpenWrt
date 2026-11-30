@@ -890,16 +890,12 @@ static double gain_db(unsigned raw)
     return raw <= 80 ? raw / 2.0 - 60.0 : raw / 10.0 - 28.0;
 }
 
-static double delay_ms(unsigned raw)
+static void write_delay_ms(FILE *out, unsigned raw, unsigned steps_per_ms, bool json)
 {
-    return (double)raw / DELAY_STEPS_PER_MS;
-}
-
-static void write_delay_json(FILE *out, unsigned raw, unsigned steps_per_ms)
-{
-    // Round up to a millionth of a millisecond so truncating this value recovers the raw step.
-    unsigned fraction = ((raw % steps_per_ms) * 1000000u + steps_per_ms - 1) / steps_per_ms;
-    fprintf(out, "%u.%06u", raw / steps_per_ms, fraction);
+    // Round upward so the editor's truncating input recovers the same DSP step.
+    unsigned scale = json ? 1000000u : 1000u;
+    unsigned fraction = ((raw % steps_per_ms) * scale + steps_per_ms - 1) / steps_per_ms;
+    fprintf(out, "%u.%0*u", raw / steps_per_ms, json ? 6 : 3, fraction);
 }
 
 static const char *phase_state(unsigned raw)
@@ -1109,8 +1105,10 @@ static int read_mini_channels(struct session *session, const char *name)
         printf("%-4s Gain %6.1f dB  Delay ", channels[channel], gain_db(state[channel].gain));
         if (channel < OUT_1)
             fputs("n/a", stdout);
-        else
-            printf("%.3f ms", (double)state[channel].delay / MINI_DELAY_STEPS_PER_MS);
+        else {
+            write_delay_ms(stdout, state[channel].delay, MINI_DELAY_STEPS_PER_MS, false);
+            fputs(" ms", stdout);
+        }
         printf("  Phase %s  Mute %s\n", phase_state(state[channel].phase), mute_state(state[channel].muted));
     }
     return 0;
@@ -1137,8 +1135,9 @@ int read_channels(struct session *session, const char *name)
     printf("DSP: %s\n", name);
     for (unsigned index = 0; index < status_channel_count(compact); index++) {
         unsigned channel = status_channel(index, compact);
-        printf("%-4s Gain %6.1f dB  Delay %.3f ms  Phase %s  Mute %s\n",
-               channels[channel], gain_db(state[channel].gain), delay_ms(state[channel].delay),
+        printf("%-4s Gain %6.1f dB  Delay ", channels[channel], gain_db(state[channel].gain));
+        write_delay_ms(stdout, state[channel].delay, DELAY_STEPS_PER_MS, false);
+        printf(" ms  Phase %s  Mute %s\n",
                phase_state(state[channel].phase), mute_state(state[channel].muted));
     }
     return 0;
@@ -1185,7 +1184,7 @@ static void write_status_json(FILE *out, const char *name, const uint8_t *config
         if (mini && channel < OUT_1)
             fputs("null", out);
         else
-            write_delay_json(out, state[channel].delay, mini ? MINI_DELAY_STEPS_PER_MS : DELAY_STEPS_PER_MS);
+            write_delay_ms(out, state[channel].delay, mini ? MINI_DELAY_STEPS_PER_MS : DELAY_STEPS_PER_MS, true);
         fprintf(out, ",\"phase\":\"%s\",\"muted\":%s", phase_state(state[channel].phase), muted);
         if (meters != NULL)
             write_meter_fields(out, meters, channel, scale, active_limiters, dynamics);
@@ -1482,7 +1481,7 @@ static void print_setting_readback(enum mode mode, unsigned channel, unsigned va
         fputs(value ? "true" : "false", stdout);
     } else if (mode == SET_DELAY) {
         start_write_readback(channel, "delay_ms");
-        write_delay_json(stdout, value, DELAY_STEPS_PER_MS);
+        write_delay_ms(stdout, value, DELAY_STEPS_PER_MS, true);
     } else if (mode == SET_PHASE) {
         start_write_readback(channel, "phase");
         print_json_string(phase_state(value));
@@ -1499,9 +1498,11 @@ static void print_setting_confirmation(enum mode mode, unsigned channel, unsigne
         print_setting_readback(mode, channel, actual);
     else if (mode == SET_MUTE)
         printf("%s Mute %s (ACK and readback confirmed)\n", channels[channel], mute_state(actual));
-    else if (mode == SET_DELAY)
-        printf("%s Delay %.3f ms (ACK and readback confirmed)\n", channels[channel], delay_ms(actual));
-    else if (mode == SET_PHASE)
+    else if (mode == SET_DELAY) {
+        printf("%s Delay ", channels[channel]);
+        write_delay_ms(stdout, actual, DELAY_STEPS_PER_MS, false);
+        puts(" ms (ACK and readback confirmed)");
+    } else if (mode == SET_PHASE)
         printf("%s Phase %s (ACK and readback confirmed)\n", channels[channel], phase_state(actual));
     else if (mode == SET_FIR_MODE)
         printf("%s FIR/IIR %s (ACK and readback confirmed)\n", channels[channel], fir_mode_names[actual]);

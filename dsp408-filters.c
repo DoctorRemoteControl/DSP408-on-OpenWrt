@@ -128,8 +128,11 @@ static const char *query_compact_peq(struct session *session, const struct compa
 
 static double peq_q(unsigned raw)
 {
-    // Invert the wire selector scale to estimate the displayed quality factor.
-    return fmax(peq_min_q, peq_max_q / pow(peq_q_step, PEQ_Q_RAW_MAX - raw));
+    if (raw > PEQ_Q_RAW_MAX)
+        return NAN;
+    // Match the original editor's quantized Q labels.
+    unsigned scale = raw <= 20 ? 100 : raw <= 61 ? 10 : 1;
+    return round(scale * exp2(((double)raw - 16) / 12)) / scale;
 }
 
 static void print_peq(unsigned channel, unsigned band, const struct peq_band *state, const char *suffix)
@@ -148,15 +151,6 @@ static void print_peq_band_json(unsigned band, const struct peq_band *state)
 }
 
 #ifdef DSP408_ENABLE_USB
-static double mini_peq_q(unsigned raw)
-{
-    if (raw > PEQ_Q_RAW_MAX)
-        return NAN;
-    // Match the original editor's quantized Q labels.
-    unsigned scale = raw <= 20 ? 100 : raw <= 61 ? 10 : 1;
-    return round(scale * exp2(((double)raw - 16) / 12)) / scale;
-}
-
 static void print_mini_peq_value(double value, unsigned raw, int precision, const char *unit, bool json)
 {
     if (isfinite(value))
@@ -183,7 +177,7 @@ static void print_mini_peq_band(unsigned channel, unsigned band, const struct pe
         printf("%s PEQ%u Frequency ", channels[channel], band + 1);
     print_mini_peq_value(frequency, state->frequency, json ? 6 : 2, " Hz", json);
     fputs(json ? ",\"q\":" : " Q ", stdout);
-    print_mini_peq_value(mini_peq_q(state->q), state->q, 2, "", json);
+    print_mini_peq_value(peq_q(state->q), state->q, 2, "", json);
     fputs(json ? ",\"gain_db\":" : " Gain ", stdout);
     print_mini_peq_value(gain, state->gain, 1, " dB", json);
 

@@ -470,6 +470,9 @@ static bool parse_setting(enum mode mode, const char *name, const char *input_na
         }
         // The FIR408 editor truncates the scaled value entered in milliseconds.
         *target = (unsigned)(value * DELAY_STEPS_PER_MS);
+        // A binary64 product can round up to the next tick before truncation.
+        if (value < (double)*target / DELAY_STEPS_PER_MS)
+            (*target)--;
         return true;
     }
     struct db_input db;
