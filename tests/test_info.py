@@ -1317,7 +1317,7 @@ class InfoTest(unittest.TestCase):
                 )
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual(result.stdout, "")
-                self.assertIn("DSP status block" if fault == "wrong length" else "Out8: invalid raw Gain value 401",
+                self.assertIn("DSP configuration block" if fault == "wrong length" else "Out8: invalid raw Gain value 401",
                               result.stderr)
 
     def test_status_rejects_other_firmware_before_reading_blocks(self):
@@ -3902,14 +3902,37 @@ class InfoTest(unittest.TestCase):
                 result = self.exchange(replies, options=options, requests=(*REQUESTS, *reads, command, *reads))
                 self.assertEqual(result.returncode, 0, result.stderr)
 
+    def fir_peq_write(self, options, request, after=None, *, before=None, ack=ACK, blocked=False):
+        # Exercise the two FIR records used below, including a split record and the ninth bypass bit.
+        input_channel = options[1] == "InA"
+        peq_blocks = (1, 2, 28) if input_channel else (27, 28, 29)
+        links = FIR408_LINK_POSITIONS[:4] if input_channel else FIR408_LINK_POSITIONS[4:]
+        indices = sorted({*peq_blocks, *(address // 50 for address in links)})
+        initial = {} if input_channel else {29: block_fields(29, (8, b"\xFE\x80"))}
+        base = BLOCKS | initial | (before or {})
+        reads = tuple(map(block_request, indices))
+        requests = [*REQUESTS, *reads]
+        replies = [*RESPONSES, *(base[i] for i in indices)]
+        if not blocked:
+            requests.append(request)
+            replies.append(ack)
+            if after is not None:
+                expected = base | after
+                requests.extend(reads)
+                replies.extend(expected[i] for i in indices)
+        return self.exchange(replies, options=options, requests=requests)
+
+    def test_fir_peq_rejects_a_link_follower_before_sending_a_write(self):
+        before = {13: block_fields(13, (24, b"\x81\x00")), 28: block_fields(28, (30, b"\x00\x00"))}
+        result = self.fir_peq_write(OUT8_PEQ9_OPTIONS, OUT8_PEQ9_REQUEST, before=before, blocked=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("independent", result.stderr)
+
     def test_peq_write_encodes_quantized_values_and_verifies_split_input_band(self):
         first = block_fields(0x01, (48, bytes.fromhex("59 00")))
         second = block_fields(0x02, (0, bytes.fromhex("04 01 13 01")))
         mask = block_changed(0x1C, 36, 0xF7)
-        result = self.exchange(
-            (*RESPONSES, ACK, first, second, mask), options=INA_PEQ4_OPTIONS,
-            requests=(*REQUESTS, INA_PEQ4_REQUEST, *(block_request(i) for i in (0x01, 0x02, 0x1C))),
-        )
+        result = self.fir_peq_write(INA_PEQ4_OPTIONS, INA_PEQ4_REQUEST, {1: first, 2: second, 28: mask})
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("InA PEQ4 Frequency 8000.00 Hz Q 1.190 Gain -3.1 dB Type low-shelf Bypass off",
                       " ".join(result.stdout.split()))
@@ -3922,8 +3945,7 @@ class InfoTest(unittest.TestCase):
                 blocks = (block_fields(1, (48, word)), block_fields(2, (0, bytes.fromhex("04 01 13 01"))),
                           block_changed(0x1C, 36, 0xF7))
                 options = (*INA_PEQ4_OPTIONS[:5], text, *INA_PEQ4_OPTIONS[6:])
-                result = self.exchange((*RESPONSES, ACK, *blocks), options=options,
-                                       requests=(*REQUESTS, frame, *map(block_request, (1, 2, 0x1C))))
+                result = self.fir_peq_write(options, frame, dict(zip((1, 2, 0x1C), blocks, strict=True)))
                 self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_peq_uses_the_fir408_editor_selectors_at_rounding_boundaries(self):
@@ -3938,11 +3960,8 @@ class InfoTest(unittest.TestCase):
             with self.subTest(hz=hz, q=q):
                 record = struct.pack("<HHBB", 120, frequency_raw, q_raw, 0)
                 request = with_checksum(bytes.fromhex("10 02 00 01 0A 33 0B 08") + record + b"\x01\x10\x03")
-                result = self.exchange(
-                    (*RESPONSES, ACK, block_fields(0x1C, (8, record)), mask),
-                    options=("--set-peq", "Out8", "9", hz, q, "0", "peak", "on"),
-                    requests=(*REQUESTS, request, block_request(0x1C), block_request(0x1D)),
-                )
+                result = self.fir_peq_write(("--set-peq", "Out8", "9", hz, q, "0", "peak", "on"),
+                                            request, {28: block_fields(28, (8, record)), 29: mask})
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn(f"Out8 PEQ9 Frequency {displayed_hz} Hz Q {displayed_q}",
                               " ".join(result.stdout.split()))
@@ -3952,10 +3971,7 @@ class InfoTest(unittest.TestCase):
         values = block_fields(0x1C, (8, bytes.fromhex("F0 00 2C 01 64 08")))
         # The mask bytes are independent. Bit 0 of the first byte is off.
         mask = block_fields(0x1D, (8, b"\xFE\x81"))
-        result = self.exchange(
-            (*RESPONSES, ACK, values, mask), options=OUT8_PEQ9_OPTIONS,
-            requests=(*REQUESTS, OUT8_PEQ9_REQUEST, block_request(0x1C), block_request(0x1D)),
-        )
+        result = self.fir_peq_write(OUT8_PEQ9_OPTIONS, OUT8_PEQ9_REQUEST, {28: values, 29: mask})
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("Out8 PEQ9 Frequency 20158.74 Hz Q 128.000 Gain 12.0 dB Type allpass2 Bypass on",
                       " ".join(result.stdout.split()))
@@ -3964,10 +3980,7 @@ class InfoTest(unittest.TestCase):
         for ack in (b"", ACK[:-1] + b"\x01",
                     with_checksum(bytes.fromhex("10 02 01 00 02 01 00 10 03"))):
             with self.subTest(ack=ack.hex()):
-                result = self.exchange(
-                    (*RESPONSES, ack), options=INA_PEQ4_OPTIONS,
-                    requests=(*REQUESTS, INA_PEQ4_REQUEST),
-                )
+                result = self.fir_peq_write(INA_PEQ4_OPTIONS, INA_PEQ4_REQUEST, ack=ack)
                 self.assertEqual(result.returncode, 1, result.stderr)
                 self.assertIn("ACK", result.stderr)
                 self.assertEqual(result.stdout, "")
@@ -3979,16 +3992,16 @@ class InfoTest(unittest.TestCase):
             ("Q", 0x1C, 12, b"\x63"),
             ("type", 0x1C, 13, b"\x07"),
             ("bypass", 0x1D, 9, b"\x80"),
+            ("another band's bypass", 0x1D, 8, b"\xFF"),
+            ("another band's frequency", 0x1B, 14, b"\xAC"),
+            ("another output's link", 0x0D, 24, b"\x81"),
         ):
             with self.subTest(field=field):
                 fields = {0x1C: [(8, bytes.fromhex("F0 00 2C 01 64 08"))],
                           0x1D: [(8, b"\xFE\x81")]}
-                fields[index].append((offset, value))
-                result = self.exchange(
-                    (*RESPONSES, ACK, block_fields(0x1C, *fields[0x1C]), block_fields(0x1D, *fields[0x1D])),
-                    options=OUT8_PEQ9_OPTIONS,
-                    requests=(*REQUESTS, OUT8_PEQ9_REQUEST, block_request(0x1C), block_request(0x1D)),
-                )
+                fields.setdefault(index, []).append((offset, value))
+                changed = {i: block_fields(i, *values) for i, values in fields.items()}
+                result = self.fir_peq_write(OUT8_PEQ9_OPTIONS, OUT8_PEQ9_REQUEST, changed)
                 self.assertEqual(result.returncode, 1, result.stderr)
                 self.assertIn("readback", result.stderr)
                 self.assertEqual(result.stdout, "")

@@ -1013,7 +1013,7 @@
         "operationId": "setPeqBand",
         "tags": ["Filters and dynamics"],
         "summary": "Set one parametric EQ band",
-        "description": "Inputs have eight bands, and outputs have nine. Direct LAN writes on DSP204 and DSP206 V0104 and V0104P require an independent physical channel. Send the version from a cached FIR408 EQ read to protect against intervening changes.",
+        "description": "Inputs have eight bands, and outputs have nine. Writes require an independent channel on FIR408 and on direct LAN DSP204 and DSP206 V0104 and V0104P. A versioned FIR408 write rechecks the selected band on the DSP before sending. Readback verifies the neighboring EQ settings, bypass and channel links.",
         "servers": [{"url": "https://192.0.2.1:8443", "description": "OpenWrt LAN (sign in as dsp)"}],
         "security": [{"BasicAuth": []}],
         "parameters": [{"$ref": "#/components/parameters/PostHeader"}, {"$ref": "#/components/parameters/Origin"}],

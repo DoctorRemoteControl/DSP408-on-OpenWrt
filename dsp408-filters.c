@@ -1,4 +1,5 @@
-#include "dsp408.h"
+#include "dsp408-broker.h"
+#include "dsp408-cache.h"
 
 #include <float.h>
 #include <math.h>
@@ -72,12 +73,16 @@ static const char *decode_peq_bands(const uint8_t *records, unsigned first_band,
     return NULL;
 }
 
+static unsigned fir_peq_base(unsigned channel)
+{
+    return channel < OUT_1 ? 80 + INPUT_RECORD_STRIDE * channel : 604 + FIR_OUTPUT_RECORD_STRIDE * (channel - OUT_1);
+}
+
 static const char *query_peq(struct session *session, unsigned channel, unsigned first_band,
                              unsigned count, struct peq_band *bands)
 {
     // Absolute byte offsets in DspLib-408-fir.json, across 50-byte block payloads.
-    unsigned base = channel < OUT_1 ? 80 + 138 * channel : 604 + 108 * (channel - OUT_1);
-    unsigned address = base + PEQ_RECORD_SIZE * first_band;
+    unsigned address = fir_peq_base(channel) + PEQ_RECORD_SIZE * first_band;
     unsigned mask_address = 1436 + 2 * channel;
     const uint8_t *data = session->response + HEADER_SIZE + 2;
     uint8_t records[PEQ_OUTPUT_BANDS * PEQ_RECORD_SIZE];
@@ -1049,23 +1054,63 @@ int write_compact_peq(struct session *session, const struct compact_dsp_profile 
 
 int write_peq(struct session *session, unsigned channel, unsigned band, const struct peq_band *target)
 {
+    unsigned base = fir_peq_base(channel), address = base + band * PEQ_RECORD_SIZE;
+    unsigned mask_address = 1436 + 2 * channel, bit = 1u << band;
+    unsigned first = channel < OUT_1 ? IN_A : OUT_1;
+    unsigned count = channel < OUT_1 ? OUT_1 : OUTPUT_COUNT;
+    uint32_t band_blocks = field_blocks(base, PEQ_RECORD_SIZE * peq_band_count(channel)) |
+                           field_blocks(mask_address, 2);
+    uint32_t blocks = band_blocks;
+    for (unsigned i = 0; i < count; i++)
+        blocks |= field_blocks(channel_link_address(first + i, false), 2);
+
+    uint8_t before[FIR_CONFIG_SIZE], after[FIR_CONFIG_SIZE];
+    if (read_config_blocks(session, blocks, before, false, NULL) != 0)
+        return 1;
+    uint16_t links[OUTPUT_COUNT];
+    for (unsigned i = 0; i < count; i++)
+        links[i] = read_u16(before + channel_link_address(first + i, false));
+    if (!compact_link_bank_valid(links, count) || !compact_channel_independent(links, count, channel - first)) {
+        fprintf(stderr, "%s PEQ%u: writes require a confirmed independent channel.\n", channels[channel], band + 1);
+        return COMPACT_CHANNEL_LINKED;
+    }
+    unsigned mask = read_u16(before + mask_address);
+    if (decode_peq_bands(before + address, band, 1, mask, NULL) != NULL) {
+        fprintf(stderr, "%s PEQ%u: stored band is outside the editor range.\n", channels[channel], band + 1);
+        return PEQ_SETTINGS_UNSUPPORTED;
+    }
+    if (session->loan && session->loan->reviewed) {
+        const uint8_t *reviewed = session->loan->reviewed->config;
+        if (memcmp(before + address, reviewed + address, PEQ_RECORD_SIZE) != 0 ||
+            ((mask ^ read_u16(reviewed + mask_address)) & bit)) {
+            fprintf(stderr, "%s PEQ%u: reviewed band changed.\n", channels[channel], band + 1);
+            return PEQ_BAND_CHANGED;
+        }
+    }
     if (!send_peq(session, channel, channel, band, target))
         return 1;
-
-    struct peq_band actual;
-    const char *error = query_peq(session, channel, band, 1, &actual);
-    if (error != NULL) {
-        fprintf(stderr, "%s PEQ%u: DSP ACK received. The readback failed (%s).\n",
-                channels[channel], band + 1, error);
+    if (read_config_blocks(session, blocks, after, false, NULL) != 0) {
+        fprintf(stderr, "%s PEQ%u: DSP ACK received. The readback failed.\n", channels[channel], band + 1);
         return 1;
     }
-    if (actual.gain != target->gain || actual.frequency != target->frequency || actual.q != target->q ||
-        actual.type != target->type || actual.bypass != target->bypass) {
-        fprintf(stderr, "%s PEQ%u: DSP ACK received. The readback returned different raw values.\n",
-                channels[channel], band + 1);
-        return 1;
+    encode_peq_record(before + address, target);
+    write_u16(before + mask_address, target->bypass ? mask | bit : mask & ~bit);
+    for (unsigned i = 0; i < count; i++) {
+        if (links[i] != read_u16(after + channel_link_address(first + i, false))) {
+            fprintf(stderr, "%s PEQ%u: channel links changed during readback.\n", channels[channel], band + 1);
+            return 1;
+        }
     }
-    print_peq(channel, band, &actual, " (ACK and readback confirmed)");
+    for (unsigned block = 0; block < FIR_BLOCK_COUNT; block++) {
+        unsigned offset = block * BLOCK_DATA_SIZE;
+        if ((band_blocks & (UINT32_C(1) << block)) &&
+            memcmp(before + offset, after + offset, configuration_block_size(block, false)) != 0) {
+            fprintf(stderr, "%s PEQ%u: DSP ACK received. The readback returned different raw values.\n",
+                    channels[channel], band + 1);
+            return 1;
+        }
+    }
+    print_peq(channel, band, target, " (ACK and readback confirmed)");
     return 0;
 }
 

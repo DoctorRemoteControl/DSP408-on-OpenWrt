@@ -491,6 +491,21 @@ class DspCacheTest(unittest.TestCase):
         self.assertNotEqual(updated["settings_version"], current["settings_version"])
         self.assertEqual(self.dsp.connections, 1)
 
+    def test_reviewed_peq_detects_front_panel_change_and_refreshes_the_band(self):
+        self.start_worker()
+        self.ready()
+        snapshot = self.call("peq-json", query="channel=InA")
+        form = {"channel": "InA", "value": 1, "arg1": 1000, "arg2": 3, "arg3": -2,
+                "arg4": "peak", "arg5": "on", "settings_version": snapshot["settings_version"]}
+        self.dsp.write_record(84, bytes([21]))
+        start = len(self.dsp.commands)
+        self.call("peq", "POST", form=form, expected=409)
+        self.assertTrue(all(cmd[0] == 0x27 for cmd in self.dsp.commands[start:]))
+        current = self.call("peq-json", query="channel=InA")
+        self.assertNotEqual(current["settings_version"], snapshot["settings_version"])
+        self.assertEqual(current["bands"][0]["q"], 1.3)
+        self.assertEqual(self.dsp.connections, 1)
+
     def test_versioned_crossover_write_preserves_the_mode_from_a_newer_preset(self):
         preset_filter_block = self.dsp.presets[2][0x0B]
         preset_filter_block[BLOCK_PREFIX + 42:BLOCK_PREFIX + 44] = bytes.fromhex("08 09")

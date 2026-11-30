@@ -142,11 +142,12 @@ struct output_dynamics {
     enum meter_indicator compressor, limiter;
 };
 
-// Each of these fields spans at most two adjacent blocks.
-static uint32_t field_blocks(unsigned address, unsigned size)
+uint32_t field_blocks(unsigned address, unsigned size)
 {
-    return (UINT32_C(1) << (address / BLOCK_DATA_SIZE)) |
-           (UINT32_C(1) << ((address + size - 1) / BLOCK_DATA_SIZE));
+    uint32_t blocks = 0;
+    for (unsigned block = address / BLOCK_DATA_SIZE; block <= (address + size - 1) / BLOCK_DATA_SIZE; block++)
+        blocks |= UINT32_C(1) << block;
+    return blocks;
 }
 
 static unsigned v0104_output_ratio_address(const struct compact_dsp_profile *compact, unsigned output)
@@ -1007,7 +1008,7 @@ static uint32_t status_blocks(bool v0104, bool include_names, const struct compa
     return blocks;
 }
 
-static int read_status_blocks(struct session *session, uint32_t blocks, uint8_t *config, bool v0104,
+int read_config_blocks(struct session *session, uint32_t blocks, uint8_t *config, bool v0104,
                               const struct compact_dsp_profile *compact)
 {
     unsigned block_count = compact ? compact->block_count : v0104 ? V0104_BLOCK_COUNT : FIR_BLOCK_COUNT;
@@ -1024,7 +1025,7 @@ static int read_status_blocks(struct session *session, uint32_t blocks, uint8_t 
             size = configuration_block_size(block, v0104);
         }
         if (error != NULL) {
-            fprintf(stderr, "DSP status block 0x%02X: %s\n", block, error);
+            fprintf(stderr, "DSP configuration block 0x%02X: %s\n", block, error);
             return 1;
         }
         memcpy(config + block * BLOCK_DATA_SIZE, session->response + HEADER_SIZE + 2, size);
@@ -1125,7 +1126,7 @@ int read_channels(struct session *session, const char *name)
     const struct compact_dsp_profile *compact = compact_dsp_profile_for(name);
     if (compact || strcasecmp(name, dsp408_v0104_firmware) == 0) {
         uint8_t config[V0104_CONFIG_SIZE];
-        if (read_status_blocks(session, status_blocks(true, false, compact), config, true, compact) != 0 ||
+        if (read_config_blocks(session, status_blocks(true, false, compact), config, true, compact) != 0 ||
             !decode_configuration(config, state, true, compact))
             return 1;
     } else if (read_fir_channels(session, state) != 0) {
@@ -1254,7 +1255,7 @@ int read_status(struct session *session, const char *name, bool include_meters)
 #endif
     {
         blocks = status_blocks(v0104, true, compact);
-        if (read_status_blocks(session, blocks, config, v0104, compact) != 0 ||
+        if (read_config_blocks(session, blocks, config, v0104, compact) != 0 ||
             !decode_configuration(config, state, v0104, compact))
             return 1;
     }

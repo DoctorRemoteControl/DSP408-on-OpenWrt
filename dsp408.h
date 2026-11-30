@@ -83,7 +83,7 @@ enum { CROSSOVER_SETTINGS_UNSUPPORTED = 6, CROSSOVER_CHANNEL_LINKED = 7, COMPACT
 enum { COMPACT_DYNAMICS_UNSUPPORTED = 10, COMPACT_TONE_SELECTOR_INVALID = 11, TEST_TONE_UNSUPPORTED = 12 };
 enum { LINK_READ_UNSUPPORTED = 13, MINI_LINKS_UNSUPPORTED = 14,
        LINK_EDIT_UNSUPPORTED = 15, LINK_EDIT_CONFLICT = 16, LINK_EDIT_TAP_LIMIT = 17, LINK_EDIT_INTERRUPTED = 18 };
-enum { MATRIX_ROW_CHANGED = 19 };
+enum { MATRIX_ROW_CHANGED = 19, PEQ_BAND_CHANGED = 20, PEQ_SETTINGS_UNSUPPORTED = 21 };
 enum { SHA256_HEX_SIZE = 64 };
 enum { TEST_TONE_SINE_SELECTOR_MAX = 30 };
 enum { MODE_IIR = 0, MODE_FIR = 1 };
@@ -220,6 +220,9 @@ const char *exchange(struct session *session, const uint8_t *body, uint8_t size,
 const char *discard_pending_responses(struct session *session);
 unsigned configuration_block_size(unsigned block, bool v0104);
 unsigned compact_configuration_block_size(unsigned block, const struct compact_dsp_profile *compact);
+uint32_t field_blocks(unsigned address, unsigned size);
+int read_config_blocks(struct session *session, uint32_t blocks, uint8_t *config, bool v0104,
+                       const struct compact_dsp_profile *compact);
 const char *query_block(struct session *session, uint8_t block);
 const char *query_v0104_block(struct session *session, uint8_t block);
 const char *query_mini_block(struct session *session, uint8_t block);

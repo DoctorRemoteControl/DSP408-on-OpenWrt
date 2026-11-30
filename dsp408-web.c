@@ -1102,13 +1102,14 @@ static int run_service_request(const char *binary, const char *address, const ch
     if (borrowed) {
         bool preset_conflict = (store || recall) &&
                                (status == PRESET_SLOT_CHANGED || status == PRESET_OCCUPANCY_CHANGED);
-        bool link_conflict = write && status == CROSSOVER_CHANNEL_LINKED;
+        bool link_conflict = write && (status == CROSSOVER_CHANNEL_LINKED || status == COMPACT_CHANNEL_LINKED);
+        bool peq_observed = write && (status == PEQ_BAND_CHANGED || status == PEQ_SETTINGS_UNSUPPORTED);
         bool matrix_observed = write && (status == MATRIX_ROW_CHANGED ||
                                          (status == MATRIX_SETTINGS_UNSUPPORTED && !loan.reviewed));
-        bool healthy = status == 0 || status == 2 || preset_conflict || link_conflict || matrix_observed ||
+        bool healthy = status == 0 || status == 2 || preset_conflict || link_conflict || peq_observed || matrix_observed ||
                        status == MATRIX_SETTINGS_UNSUPPORTED || status == CROSSOVER_SETTINGS_UNSUPPORTED ||
                        (!write && (status == FIR_COEFFICIENTS_UNAVAILABLE || status == DSP_SYSTEM_INFO_UNAVAILABLE));
-        const struct dsp_capture *verified = status == 0 || preset_conflict || link_conflict || matrix_observed ? capture : NULL;
+        const struct dsp_capture *verified = status == 0 || preset_conflict || link_conflict || peq_observed || matrix_observed ? capture : NULL;
         if (finish_dsp_session(&loan, healthy, verified, recall && status == 0) != 0 &&
             (status == 0 || verified))
             status = 1;
@@ -1130,6 +1131,10 @@ static int run_service_request(const char *binary, const char *address, const ch
                response_error("502 Bad Gateway", "Could not verify the preset operation. Reload the channel status and preset list.");
     if (upload && status != 0)
         return response_error("502 Bad Gateway", "Could not fully verify the FIR import.");
+    if (write && status == PEQ_BAND_CHANGED)
+        return response_error("409 Conflict", "The EQ band changed on the DSP. Review its current settings.");
+    if (write && status == PEQ_SETTINGS_UNSUPPORTED)
+        return response_error("409 Conflict", "The selected EQ band contains unsupported settings.");
     if (write && status == MATRIX_ROW_CHANGED)
         return response_error("409 Conflict", "The matrix row changed on the DSP. Review the current routing and gains.");
     if (write && status == MATRIX_SETTINGS_UNSUPPORTED)

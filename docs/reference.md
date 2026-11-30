@@ -1025,8 +1025,10 @@ to a 0.1 dB step, so −3.19 dB selects −3.1 dB.[^fir408-catalog-audit]
 The filter types are `peak`,
 `low-shelf`, `high-shelf`, `lp6`, `lp12`, `hp6`, `hp12`, `allpass1`, and
 `allpass2`. `on` sets the bypass bit to 1 and bypasses the band. `off`
-clears the bit and activates the band. The success message shows the
-quantized values reported by the DSP.
+clears the bit and activates the band. On the FIR408, a write requires an independent channel. After the ACK, the
+command checks the channel's EQ blocks, the band bypass mask and the channel
+link bank. If the selected band has changed since a versioned browser read,
+the API returns HTTP 409 with the current band available for review.
 
 DSP204 and DSP206 V0104 and V0104P accept `--set-peq` and the write-enabled
 `POST /v1/peq` on independent physical channels over direct LAN. The write
