@@ -12,6 +12,27 @@ export const selectField = (label, choices) => ({ label, choices });
 export const gainRange = numberField(t("Gain (dB)"), -60, 12, 0.1);
 export const firTapCount = 512;
 
+// The original editors give each stored gain word one fader position.
+export function gainAtPosition(position) {
+  return position <= 80 ? position / 2 - 60 : (position - 280) / 10;
+}
+
+export function gainPosition(db) {
+  return db <= -20 ? Math.round(db * 2) + 120 : Math.round(db * 10) + 280;
+}
+
+export function configureGainSlider(slider) {
+  Object.assign(slider, { type: "range", min: 0, max: 400, step: 1 });
+  slider.dataset.gainSlider = "";
+}
+
+export function showGainSliderValue(slider) {
+  const value = displayDecimal(gainAtPosition(Number(slider.value)).toFixed(1)) + " dB";
+  slider.setAttribute("aria-valuetext", value);
+  const output = slider.nextElementSibling;
+  if (output?.tagName === "OUTPUT") output.textContent = value;
+}
+
 export function element(tag, className, content) {
   const node = document.createElement(tag);
   if (className) node.className = className;
@@ -60,6 +81,15 @@ export function makeField(spec) {
   const field = element(spec.choices ? "select" : "input");
   field.setAttribute("aria-labelledby", caption.id);
   field.required = spec.required !== false;
+  if (spec === gainRange) {
+    configureGainSlider(field);
+    const output = element("output", "gain-draft");
+    output.setAttribute("aria-hidden", "true");
+    label.append(field, output);
+    field.addEventListener("input", () => showGainSliderValue(field));
+    showGainSliderValue(field);
+    return { label, field };
+  }
   if (spec.choices) {
     const placeholder = option("", t("Select an option"));
     placeholder.disabled = true;

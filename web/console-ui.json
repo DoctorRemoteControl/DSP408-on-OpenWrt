@@ -1,7 +1,7 @@
 {
-  "revision": "4882a5bad5cc7e5c634a073a801a39628b9ad6d6",
+  "revision": "42fe7a97e69f4b45b14ed1df17d799b27fe910e6",
   "sha256": {
-    "app.js": "211108391579e2b3e8fd88fec3c09cbaad439bb9256c2176cfebe36a07253ba1",
+    "app.js": "ac4b5425574a3951ec5d8a3ba3ea24e1d055bea864198bb4d4dc7f4d6d86433a",
     "console-host.js": "6fd371aa1c131e3cf0ca34fb063655c788bd6595987c4b332eec076058f5cc1b",
     "control-icons.css": "01752f2021c1e7ac5ae29de2a713d7cc3adc78b2176a6b8dfef18bd44079191c",
     "eq-inline.css": "14e261b66a7f67a8df4ed60a66e92700c7ca352958fdb921ecaa8711a0fe9d80",
@@ -24,9 +24,9 @@
     "settings-eq-curve.js": "4be65a3cc5e1fefa054a285047a8eafdaf9899126416315059c7e8397abaafbf",
     "settings-eq-editor.js": "e7f39b64067b019455e0b080d315501fc1dba20f5c39a484ea95b81185b689c9",
     "settings-eq.js": "21380ac22571683fdd390e5568d64aced280e05c0be688425336508307ab0b9d",
-    "settings-fields.js": "5a0fb15a5d69530efa0625a69d075e3867a0cf2d1f23baca029a7302163cef52",
+    "settings-fields.js": "0c562cc4e50f375a77c0eefc8e929b219413dd7049829acd552f347c9862d224",
     "settings-fir.js": "ac82e3c1aeb0b31efd8636239f24b905a1408cd8708ea2c51063e8f1c8b73e23",
-    "settings-forms.js": "018c20b7c94a41ee271614d3d09bfe4d1ae6185b995aa115cc84d918e56d74a8",
+    "settings-forms.js": "a4ab519e6993cb04007634440633d1ca763b7d14679d8c2594a6fbaf674a9563",
     "settings-host.js": "9ac884b1b4c5826eb7a5056d40823736aa0254abbe05f7368bab271cedf98f9e",
     "settings-links.js": "dea42068ae0a42f8330fa48f1a623741047b4c40c5c117a332edb4a514ef31d8",
     "settings-presets.js": "0c50f23ed7794790e7f470a75f2db24ff07a863253f447f3bc15ab77ba3fd087",

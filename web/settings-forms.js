@@ -1,6 +1,6 @@
 import { t } from "./i18n.js";
-import { appendButton, button, displayDecimal, element, feedback,
-  makeField, readOnlyValues, status } from "./settings-fields.js";
+import { appendButton, button, displayDecimal, element, feedback, gainAtPosition, gainPosition,
+  makeField, readOnlyValues, showGainSliderValue, status } from "./settings-fields.js";
 
 export function createSettingForms(device, { onStatusUpdate, sameView, settingSupported }) {
   const { cachedSettings, handleWriteError, invalidateStatus, liveWrites, postSetting, queueTask,
@@ -26,12 +26,20 @@ export function createSettingForms(device, { onStatusUpdate, sameView, settingSu
     content.replaceChildren(next);
   }
 
-  const fieldValue = (field) => field.type === "checkbox" ? field.checked : field.value;
+  const isGainSlider = (field) => field.dataset.gainSlider !== undefined;
+  const numericField = (field) => field.type === "number" || isGainSlider(field);
+  const fieldValue = (field) => {
+    if (isGainSlider(field)) return String(gainAtPosition(Number(field.value)));
+    return field.type === "checkbox" ? field.checked : field.value;
+  };
   const sameValue = (field, first, second) => first === second ||
-    (field.type === "number" && first !== "" && second !== "" && Number(first) === Number(second));
+    (numericField(field) && first !== "" && second !== "" && Number(first) === Number(second));
   const setFieldValue = (field, value) => {
     if (sameValue(field, fieldValue(field), value)) return;
-    if (field.type === "checkbox") field.checked = value;
+    if (isGainSlider(field)) {
+      field.value = String(gainPosition(Number(value)));
+      showGainSliderValue(field);
+    } else if (field.type === "checkbox") field.checked = value;
     else field.value = value;
   };
 
@@ -77,7 +85,7 @@ export function createSettingForms(device, { onStatusUpdate, sameView, settingSu
           const label = field.labels?.[0]?.querySelector("span")?.textContent ?? t("Value");
           const choice = Array.from(field.options ?? []).find((option) => option.value === current);
           const shown = field.type === "checkbox" ? (current ? t("on") : t("off")) :
-            field.type === "number" ? displayDecimal(current) : choice?.textContent ?? current;
+            numericField(field) ? displayDecimal(current) : choice?.textContent ?? current;
           return `${label} ${shown}`;
         });
         if (changed.length) {
@@ -265,7 +273,7 @@ export function createSettingForms(device, { onStatusUpdate, sameView, settingSu
     };
     const initial = fieldValues(values);
     controls.forEach(({ field }, index) => setFieldValue(field, initial[index]));
-    return changeForm(panel, op, channel, token, () => [...prefix, ...controls.map(({ field }) => field.value)],
+    return changeForm(panel, op, channel, token, () => [...prefix, ...controls.map(({ field }) => fieldValue(field))],
       readBack, fieldValues, fields, action, fromCache, getSettingsVersion, prefix, { successMessage, onDraftChange, requireDraft, canEdit });
   }
 

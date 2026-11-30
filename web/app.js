@@ -2,7 +2,7 @@ import { initLanguage, languageLink, locale, t } from "./i18n.js";
 import { createMeterIndicators } from "./meter-indicators.js";
 import { createLevelLeds, displayedMeterLevel } from "./level-leds.js";
 import { mountSettings } from "./settings.js";
-import { gainRange } from "./settings-fields.js";
+import { configureGainSlider, gainAtPosition, gainPosition, gainRange } from "./settings-fields.js";
 import { showWorkspaceDialog } from "./workspace-fullscreen.js";
 
 const endpoint = "./cgi-bin/dsp/v1";
@@ -82,8 +82,6 @@ function formatDb(value) {
   return Number.isFinite(value) ? `${meterFormat.format(value)} dB` : "— dB";
 }
 
-const gainStepBoundary = -20;
-
 function createChannel(id, container) {
   const article = template.content.firstElementChild.cloneNode(true);
   const get = (selector) => article.querySelector(selector);
@@ -126,29 +124,16 @@ function createChannel(id, container) {
     card.details.hidden = !card.details.hidden;
     card.disclosure.setAttribute("aria-expanded", String(!card.details.hidden));
   });
-  const { min, max, step } = gainRange;
-  Object.assign(card.slider, { min, max, step });
+  configureGainSlider(card.slider);
   card.slider.setAttribute("aria-label", t("Target gain for {0}", id));
   card.apply.setAttribute("aria-label", t("Apply gain to {0}", id));
   card.mute.setAttribute("aria-label", t("Mute {0}", id));
 
-  function draftGain() {
-    const value = card.slider.valueAsNumber;
-    // The DSP stores channel gain in half-decibel increments below -20 dB.
-    const target = value < gainStepBoundary ? Math.round(value * 2) / 2 : value;
+  card.slider.addEventListener("input", () => {
+    const target = gainAtPosition(card.slider.valueAsNumber);
     if (host && card.draft === undefined) card.draftVersion = cachedSettingsVersion;
     card.draft = target === card.gain ? undefined : target;
     renderControls(card);
-  }
-  card.slider.addEventListener("input", draftGain);
-  card.slider.addEventListener("keydown", (event) => {
-    const direction = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1 }[event.key];
-    const value = card.slider.valueAsNumber;
-    if (!direction || event.altKey || event.ctrlKey || event.metaKey ||
-        (value > gainStepBoundary || (value === gainStepBoundary && direction > 0))) return;
-    event.preventDefault();
-    card.slider.valueAsNumber = Math.max(gainRange.min, value + direction * 0.5);
-    draftGain();
   });
   card.form.addEventListener("submit", (event) => {
     event.preventDefault();
@@ -256,8 +241,9 @@ function renderControls(card) {
   card.gainNow.textContent = formatDb(card.gain);
   card.disclosure.setAttribute("aria-label", t("Gain {0} and channel details for {1}", card.gainNow.textContent, card.id));
   card.slider.disabled = !editable || !card.canGain || !gainInRange;
-  if (validDraft && card.slider.valueAsNumber !== nextGain) {
-    card.slider.value = String(nextGain);
+  if (validDraft) {
+    const position = gainPosition(nextGain);
+    if (card.slider.valueAsNumber !== position) card.slider.valueAsNumber = position;
   }
   card.gainDraft.textContent = formatDb(validDraft ? nextGain : undefined);
   card.slider.setAttribute("aria-valuetext", card.gainDraft.textContent);
