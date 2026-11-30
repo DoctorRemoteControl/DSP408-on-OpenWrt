@@ -13,7 +13,7 @@ The C50 serves these assets locally and provides its own DSP HTTP API and Wi-Fi 
 
 ## Optional chat and MCP
 
-Open **Assistant → Set up assistant** on the connected console to pair the companion and configure your OpenAI key in **Device settings → Assistant**. Return to **Assistant** to chat and review proposed crossover changes before applying them. MCP clients can use the connection without an OpenAI key. Start the companion with `python3 assistant/service.py` in the shared UI checkout corresponding to this console’s pinned revision. The same checkout includes the MCP stdio entry point and Windows instructions in `docs/assistant.md`. [Shared UI and assistant setup](https://github.com/DoctorRemoteControl/dsp408-console-ui)
+Open **Assistant** on the connected console, enter your OpenAI API key, and select **Start chat**. Ask about the device or review a proposed crossover change before applying it. To share the console with an external MCP client or use a key saved on the companion computer, open **Assistant settings → External MCP connection**. [Companion and MCP setup](https://github.com/DoctorRemoteControl/dsp408-console-ui/blob/main/docs/assistant.md)
 
 ## Get started
 

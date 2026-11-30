@@ -3,8 +3,8 @@ import { createCrossoverPlot } from "./settings-crossover-plot.js";
 import { displayDecimal, element } from "./settings-fields.js";
 
 const keySourceMessages = {
-  none: "No OpenAI API key configured.",
-  session: "Using a key for this session.",
+  none: "No OpenAI API key configured on the companion.",
+  session: "Using a session key on the companion computer.",
   saved: "Using the key saved on the companion computer.",
   environment: "Using the companion’s OPENAI_API_KEY environment variable.",
 };
@@ -80,15 +80,16 @@ export function mountAssistant({ device }) {
   const badge = get("badge"), connectionStatus = get("connection"), readback = get("readback");
   const chat = get("chat"), compose = get("compose"), send = get("send"), message = get("message");
   const log = get("messages"), chatStatus = get("chat-status"), review = get("review");
-  const model = get("model");
+  const model = get("model"), directForm = get("direct-form"), directKey = get("direct-key");
   const keyForm = get("key-form"), keyStatus = get("key-status"), keySave = get("key-save"), refresh = get("key-refresh");
   const remember = get("remember"), replace = get("key-replace"), remove = get("key-remove"), cancel = get("key-cancel");
   const allowed = (globalThis.origin !== "null" && secureOrigin(location)) ||
     (location.protocol === "file:" && Boolean(globalThis.dsp408));
-  let current, pending, pollTimer;
+  let current, direct, pending, proposalInFlight, readbackOwner, pollTimer;
+  let localKeyError = "";
 
   function showKeyRefresh() {
-    refresh.hidden = !current?.session || Boolean(key.value);
+    refresh.hidden = Boolean(direct) || !current?.session || Boolean(key.value);
   }
 
   function renderConnection() {
@@ -97,12 +98,14 @@ export function mountAssistant({ device }) {
     disconnect.hidden = !current;
     disconnect.disabled = !current?.session;
 
-    const status = current?.keyStatus;
-    const hasKey = Boolean(status && status.key_source !== "none");
-    const editing = Boolean(status && (!hasKey || current.editKey));
-    const busy = Boolean(current?.updatingKey || current?.sending);
+    const local = Boolean(direct || !current);
+    const status = local ? undefined : current.keyStatus;
+    const hasKey = Boolean(direct || (status && status.key_source !== "none"));
+    const owner = direct || current;
+    const editing = Boolean((local || status) && (!hasKey || owner?.editKey));
+    const busy = Boolean(owner?.updatingKey || owner?.sending);
     get("key-editor").hidden = !editing;
-    key.disabled = !editing || busy;
+    key.disabled = !allowed || !editing || busy;
     remember.disabled = !editing || !status?.can_remember || busy;
     get("remember-field").hidden = !status?.can_remember;
     keySave.disabled = key.disabled;
@@ -112,21 +115,19 @@ export function mountAssistant({ device }) {
     showKeyRefresh();
     remove.hidden = replace.hidden || status?.key_source === "environment";
     cancel.hidden = !hasKey;
-    keyStatus.textContent = current?.updatingKey === "status" ? t("Checking key status …") :
-      current?.keyError || (status ? t(keySourceMessages[status.key_source]) :
-      current?.session ? t("Checking key status …") : t("Pair the companion to configure chat."));
+    keyStatus.textContent = local ? (localKeyError || (direct ? t("Using a key in this console session.") : t("No OpenAI API key configured."))) :
+      current.updatingKey === "status" ? t("Checking key status …") :
+      current.keyError || (status ? t(keySourceMessages[status.key_source]) : t("Checking key status …"));
     chat.hidden = !hasKey;
+    directForm.hidden = !allowed || hasKey;
+    directKey.disabled = get("direct-save").disabled = directForm.hidden || busy;
     const modelReady = Boolean(model.value.trim());
     send.disabled = !hasKey || !modelReady || busy;
-    get("setup").hidden = hasKey && modelReady;
     const hint = get("chat-hint");
-    if (!allowed) hint.textContent = t("Open this console over HTTPS or on loopback to pair a companion.");
-    else if (!current) hint.textContent = t("Pair the companion in device settings to use the assistant.");
-    else if (!current.session) hint.textContent = t("Pairing …");
-    else if (!status) hint.textContent = current.keyError || t("Checking key status …");
+    if (!allowed) hint.textContent = t("Open this console over HTTPS or on loopback to use the assistant.");
     else if (hasKey && !modelReady) hint.textContent = t("Enter an OpenAI model in device settings to chat.");
-    else hint.textContent = hasKey ? t("Paired with {0}", current.origin) :
-      t("MCP is paired. Add an OpenAI API key in device settings to chat.");
+    else if (local || localKeyError) hint.textContent = localKeyError;
+    else hint.textContent = current.session ? t("Paired with {0}", current.origin) : t("Pairing …");
     const reviewLabel = t("Review change");
     badge.textContent = pending ? reviewLabel : current?.session ? t("Paired") : "";
     tab.toggleAttribute("data-pending", Boolean(pending));
@@ -152,8 +153,10 @@ export function mountAssistant({ device }) {
         throw new Error(t("Invalid companion response."));
       connection.keyStatus = status;
       connection.editKey = false;
-      key.value = "";
-      remember.checked = false;
+      if (!direct) {
+        key.value = "";
+        remember.checked = false;
+      }
     } catch (error) {
       if (current === connection) connection.keyError = error.message;
     } finally {
@@ -164,35 +167,84 @@ export function mountAssistant({ device }) {
     }
   }
 
+  function protectCredential(secret) {
+    if (!direct) return;
+    // A pairing can start or change while a direct turn is waiting for the DSP or for OpenAI.
+    direct.turnSecrets?.add(secret);
+    for (const item of direct.history) item.content = item.content.replaceAll(secret, "[redacted]");
+    for (const line of log.querySelectorAll("p")) {
+      if (line.textContent.includes(secret)) line.textContent = line.textContent.replaceAll(secret, "[redacted]");
+    }
+  }
+
+  function useDirectKey(input) {
+    const value = input.value.trim();
+    if (input.disabled || !allowed) return;
+    if (!/^[!-~]{1,1024}$/.test(value)) {
+      localKeyError = t("Enter a valid OpenAI API key.");
+      renderConnection();
+      return;
+    }
+    if (!direct) {
+      direct = { history: [], controller: new AbortController() };
+      clearChat();
+    }
+    protectCredential(value);
+    direct.key = value;
+    direct.editKey = false;
+    localKeyError = "";
+    key.value = directKey.value = "";
+    remember.checked = false;
+    renderConnection();
+  }
+
+  directForm.addEventListener("submit", event => {
+    event.preventDefault();
+    useDirectKey(directKey);
+    if (direct) message.focus();
+  });
   keyForm.addEventListener("submit", event => {
     event.preventDefault();
+    if (key.disabled) return;
+    if (direct || !current) {
+      useDirectKey(key);
+      return;
+    }
     const value = key.value.trim();
-    if (!value || key.disabled) return;
+    if (!value) return;
     const scope = current.keyStatus.can_remember && remember.checked ? "saved" : "session";
     void updateKey(current, { action: "set", scope, key: value });
   });
   key.addEventListener("input", showKeyRefresh);
   refresh.addEventListener("click", () => {
-    if (!key.value) void updateKey(current, { action: "status" });
+    if (!direct && !key.value) void updateKey(current, { action: "status" });
   });
   model.addEventListener("input", renderConnection);
   remember.addEventListener("change", renderConnection);
   replace.addEventListener("click", () => {
-    if (!current?.keyStatus || replace.disabled) return;
-    current.editKey = true;
+    const owner = direct || current;
+    if (!owner || replace.disabled) return;
+    owner.editKey = true;
     renderConnection();
     key.focus();
   });
   cancel.addEventListener("click", () => {
-    if (!current || cancel.disabled) return;
-    current.editKey = false;
-    current.keyError = "";
+    const owner = direct || current;
+    if (!owner || cancel.disabled) return;
+    owner.editKey = false;
+    owner.keyError = localKeyError = "";
     key.value = "";
     remember.checked = false;
     renderConnection();
     replace.focus();
   });
   remove.addEventListener("click", () => {
+    if (remove.disabled) return;
+    if (direct) {
+      endDirect();
+      renderConnection();
+      return;
+    }
     const scope = current?.keyStatus?.key_source;
     if (scope === "session" || scope === "saved") void updateKey(current, { action: "remove", scope });
   });
@@ -205,7 +257,35 @@ export function mountAssistant({ device }) {
     renderConnection();
   }
 
-  function endSession(reason = "") {
+  function clearChat() {
+    message.value = "";
+    chatStatus.textContent = "";
+    log.replaceChildren();
+  }
+
+  function retireReviews(owner) {
+    if (!owner) return;
+    if (pending?.owner === owner) clearReview();
+    if (readbackOwner === owner) {
+      readbackOwner = undefined;
+      readback.textContent = "";
+    }
+  }
+
+  function endDirect() {
+    if (direct) {
+      direct.controller.abort();
+      direct.key = "";
+      direct.history.length = 0;
+      retireReviews(direct);
+      direct = undefined;
+    }
+    localKeyError = "";
+    directKey.value = key.value = "";
+    clearChat();
+  }
+
+  function endCompanion(reason = "") {
     const previous = current;
     current = undefined;
     clearTimeout(pollTimer);
@@ -215,26 +295,57 @@ export function mountAssistant({ device }) {
       void post(previous, "detach", { session: previous.session }, { keepalive: true }).catch(() => {});
     }
     if (previous) previous.token = "";
-    token.value = key.value = message.value = "";
-    log.replaceChildren();
-    remember.checked = false;
-    readback.textContent = chatStatus.textContent = "";
-    clearReview();
+    token.value = "";
+    if (!direct) {
+      key.value = "";
+      remember.checked = false;
+      clearChat();
+    }
+    retireReviews(previous);
     connectionStatus.textContent = reason;
+    renderConnection();
   }
 
-  function showProposal(result) {
+  function showProposal(owner, result) {
     get("target").textContent = [result.channel, result.pass === "hp" ? t("High-pass") : t("Low-pass"), result.firmware].join(" · ");
     get("original").textContent = filterText(result.original);
     get("desired").textContent = filterText(result.desired, false);
     const draw = createCrossoverPlot(get("curve"));
     draw({ pair: result.filters, draft: { ...result.filters, [result.pass]: result.desired } });
-    pending = result;
+    pending = { owner, result };
+    readbackOwner = owner;
     readback.textContent = "";
     get("apply").disabled = false;
     get("discard").disabled = false;
     review.hidden = false;
     renderConnection();
+  }
+
+  // Hold the single review slot until the companion accepts the result or the local chat receives it.
+  async function callTool(owner, name, args, signal, report) {
+    signal.throwIfAborted();
+    const proposes = name === "dsp_propose_crossover";
+    if (proposes && (pending || proposalInFlight)) {
+      if (report) return report({ error: "proposal_pending" });
+      throw Object.assign(new Error("proposal_pending"), { code: "proposal_pending" });
+    }
+    if (proposes) proposalInFlight = owner;
+    try {
+      let result;
+      try { result = await device.call(name, args); }
+      catch (error) {
+        signal.throwIfAborted();
+        if (!report) throw error;
+        return await report({ error: publicToolErrors.has(error?.code) ? error.code : "device_error" });
+      }
+      signal.throwIfAborted();
+      if (report && !await report({ result })) return;
+      signal.throwIfAborted();
+      if (proposes) showProposal(owner, result);
+      return result;
+    } finally {
+      if (proposes) proposalInFlight = undefined;
+    }
   }
 
   async function poll(connection) {
@@ -245,26 +356,12 @@ export function mountAssistant({ device }) {
       if (!job || typeof job !== "object" || Array.isArray(job)) throw new Error(t("Invalid companion response."));
       if (Object.keys(job).length) {
         if (!job.id || typeof job.name !== "string") throw new Error(t("Invalid companion response."));
-        const report = { session: connection.session, id: job.id };
-        const proposes = job.name === "dsp_propose_crossover";
-        let proposal;
-        if (proposes && pending) {
-          report.error = "proposal_pending";
-        } else {
-          try {
-            report.result = await device.call(job.name, job.arguments);
-            if (proposes) proposal = report.result;
-          } catch (error) {
-            report.error = publicToolErrors.has(error?.code) ? error.code : "device_error";
-          }
-        }
-        if (current !== connection) return;
-        const accepted = await request(connection, "result", report);
-        if (accepted && proposal && current === connection) showProposal(proposal);
+        await callTool(connection, job.name, job.arguments, connection.signal, outcome =>
+          request(connection, "result", { session: connection.session, id: job.id, ...outcome }));
       }
       if (connection === current) pollTimer = setTimeout(() => poll(connection), 200);
     } catch (error) {
-      if (current === connection) endSession(error.message);
+      if (current === connection) endCompanion(error.message);
     }
   }
 
@@ -277,6 +374,11 @@ export function mountAssistant({ device }) {
     const controller = new AbortController();
     const connection = { origin, token: token.value.trim(), controller, signal: controller.signal };
     current = connection;
+    protectCredential(connection.token);
+    // An unsubmitted local credential must never become a companion settings request.
+    if (!direct) key.value = directKey.value = "";
+    remember.checked = false;
+    localKeyError = "";
     token.value = "";
     renderConnection();
     connectionStatus.textContent = t("Pairing …");
@@ -285,37 +387,42 @@ export function mountAssistant({ device }) {
       if (current !== connection) return;
       if (typeof response?.session !== "string" || !response.session) throw new Error(t("Invalid companion response."));
       connection.session = response.session;
+      protectCredential(connection.session);
       connectionStatus.textContent = t("Paired with {0}", origin);
       void updateKey(connection, { action: "status" });
       void poll(connection);
-    } catch (error) { if (current === connection) endSession(error.message); }
+    } catch (error) { if (current === connection) endCompanion(error.message); }
   });
 
-  disconnect.addEventListener("click", () => endSession(t("Disconnected")));
-  window.addEventListener("pagehide", () => endSession());
+  disconnect.addEventListener("click", () => endCompanion(t("Disconnected")));
+  function leaveDevice() {
+    endDirect();
+    endCompanion();
+  }
+  window.addEventListener("pagehide", leaveDevice);
   document.getElementById("host-connection")?.addEventListener("disconnecting", event => {
-    queueMicrotask(() => { if (!event.defaultPrevented) endSession(); });
+    queueMicrotask(() => { if (!event.defaultPrevented) leaveDevice(); });
   });
 
   get("discard").addEventListener("click", () => clearReview());
   get("apply").addEventListener("click", async () => {
-    if (!current || !pending || get("apply").disabled) return;
-    const connection = current, proposal = pending;
+    if (!pending || get("apply").disabled) return;
+    const review = pending;
     get("apply").disabled = get("discard").disabled = true;
     readback.textContent = t("Sending change …");
     try {
-      const result = await device.apply(proposal);
-      if (current !== connection) return;
+      const result = await device.apply(review.result);
+      if (pending !== review) return;
       readback.textContent = result?.actual
         ? t("DSP readback · {0} · {1}", get("target").textContent, filterText(result.actual))
         : t("Command accepted · Readback pending");
     } catch (error) {
-      if (current !== connection) return;
+      if (pending !== review) return;
       readback.textContent = error.actual
         ? error.message + " · " + t("DSP readback · {0} · {1}", get("target").textContent, filterText(error.actual))
         : error.message;
     } finally {
-      if (current === connection) clearReview();
+      if (pending === review) clearReview();
     }
   });
 
@@ -326,24 +433,54 @@ export function mountAssistant({ device }) {
 
   compose.addEventListener("submit", async event => {
     event.preventDefault();
-    const connection = current, question = message.value.trim(), modelName = model.value.trim();
-    if (!connection?.session || send.disabled || !question || !modelName) return;
-    connection.sending = true;
+    const owner = direct || current, modelName = model.value.trim();
+    if (!owner || send.disabled || !message.value.trim() || !modelName) return;
+    const local = owner === direct;
+    const secrets = new Set(local ? [owner.key, current?.token, current?.session].filter(Boolean) : []);
+    const redact = text => {
+      for (const secret of secrets) text = text.replaceAll(secret, "[redacted]");
+      return text;
+    };
+    const question = redact(message.value.trim());
+    if (local && question.length > 8000) {
+      chatStatus.textContent = t("Enter a message of up to 8000 characters.");
+      return;
+    }
+    if (local) owner.turnSecrets = secrets;
+    owner.sending = true;
     renderConnection();
     appendMessage(t("You"), question);
     message.value = "";
     chatStatus.textContent = t("Waiting for OpenAI …");
+    const signal = owner.controller.signal;
     try {
-      const response = await request(connection, "chat", { session: connection.session, model: modelName, message: question }, 180000);
-      if (current !== connection) return;
-      if (typeof response?.text !== "string") throw new Error(t("Invalid companion response."));
-      appendMessage("OpenAI", response.text);
+      let answer;
+      if (local) {
+        const { runDirectChat } = await import("./assistant-chat.js");
+        signal.throwIfAborted();
+        const text = await runDirectChat({ key: owner.key, model: modelName, message: question, history: owner.history,
+          signal, redact, callTool: (name, args, turnSignal) => callTool(owner, name, args, turnSignal) });
+        signal.throwIfAborted();
+        answer = redact(text);
+        owner.history.push({ role: "user", content: redact(question) }, { role: "assistant", content: answer });
+        owner.history = owner.history.slice(-16);
+      } else {
+        const response = await request(owner, "chat", { session: owner.session, model: modelName, message: question }, 180000);
+        signal.throwIfAborted();
+        if (typeof response?.text !== "string") throw new Error(t("Invalid companion response."));
+        answer = response.text;
+      }
+      appendMessage("OpenAI", answer);
       chatStatus.textContent = "";
     } catch (error) {
-      if (current === connection) chatStatus.textContent = error.message;
+      if (!signal.aborted) chatStatus.textContent = redact(error.message);
     } finally {
-      if (current === connection) {
-        connection.sending = false;
+      if (local) {
+        owner.turnSecrets = undefined;
+        secrets.clear();
+      }
+      if (!signal.aborted) {
+        owner.sending = false;
         renderConnection();
       }
     }

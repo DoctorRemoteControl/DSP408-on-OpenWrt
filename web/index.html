@@ -176,9 +176,14 @@
       <header class="assistant-header">
         <h2 id="assistant-heading" tabindex="-1" data-i18n>Assistant</h2>
         <p><span id="assistant-device"></span><span id="assistant-badge" role="status"></span></p>
+        <button id="assistant-setup" class="icon-only" type="button" data-icon="settings" aria-controls="view-diagnostics" title="Assistant settings" data-i18n-title data-i18n>Assistant settings</button>
       </header>
       <p id="assistant-chat-hint" class="control-feedback" role="status"></p>
-      <button id="assistant-setup" type="button" data-icon="settings" aria-controls="view-diagnostics" data-i18n>Set up assistant</button>
+      <form id="assistant-direct-form" autocomplete="off" hidden>
+        <label class="field"><span data-i18n>OpenAI API key</span><input id="assistant-direct-key" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="1024" required></label>
+        <button id="assistant-direct-save" type="submit" data-i18n>Start chat</button>
+        <p data-i18n>Chat messages and requested DSP data are sent to OpenAI.</p>
+      </form>
       <div id="assistant-messages" role="log" aria-labelledby="assistant-heading"></div>
       <section id="assistant-review" class="assistant-review" aria-labelledby="assistant-review-heading" hidden>
         <h3 id="assistant-review-heading" data-i18n>Review change</h3>
@@ -208,23 +213,8 @@
         <a href="./openapi.json" data-icon="export" download data-i18n>Download the OpenAPI specification</a></p>
       <details id="assistant-settings" class="assistant-panel">
         <summary id="assistant-settings-heading" data-i18n>Assistant</summary>
-        <h3 data-i18n>Companion connection</h3>
-        <form id="assistant-pairing" autocomplete="off">
-          <p data-i18n>Start the DSP408 companion on your computer. Paste the supplied pairing token or copy it from the private token file.</p>
-          <code>${XDG_CONFIG_HOME:-~/.config}/dsp408-assistant/token</code>
-          <div class="assistant-fields">
-            <label class="field"><span data-i18n>Companion address</span><input id="assistant-address" type="url" value="http://127.0.0.1:17840" required spellcheck="false" autocapitalize="none"></label>
-            <label class="field"><span data-i18n>Pairing token</span><input id="assistant-token" type="password" required autocomplete="off" spellcheck="false"></label>
-          </div>
-          <p data-i18n>On a phone, enter the HTTPS address of your computer’s companion. Pairing gives its MCP clients access to this console.</p>
-          <div class="settings-actions">
-            <button id="assistant-pair" type="submit" data-i18n>Pair</button>
-            <button id="assistant-disconnect" type="button" hidden data-i18n>Disconnect</button>
-          </div>
-        </form>
-        <p id="assistant-connection" role="status" class="control-feedback"></p>
         <h3>OpenAI</h3>
-        <p data-i18n>The paired companion sends your messages and requested DSP data to OpenAI.</p>
+        <p data-i18n>Chat messages and requested DSP data are sent to OpenAI.</p>
         <label class="field"><span data-i18n>Model</span><input id="assistant-model" value="gpt-5.4-mini" required spellcheck="false" autocapitalize="none"></label>
         <form id="assistant-key-form" autocomplete="off">
           <p id="assistant-key-status" role="status" class="control-feedback"></p>
@@ -242,6 +232,23 @@
             <button id="assistant-key-remove" type="button" hidden data-i18n>Remove</button>
           </div>
         </form>
+        <details id="assistant-mcp">
+          <summary data-i18n>External MCP connection</summary>
+          <form id="assistant-pairing" autocomplete="off">
+            <p data-i18n>Start the DSP408 companion on your computer. Paste the supplied pairing token or copy it from the private token file.</p>
+            <code>${XDG_CONFIG_HOME:-~/.config}/dsp408-assistant/token</code>
+            <div class="assistant-fields">
+              <label class="field"><span data-i18n>Companion address</span><input id="assistant-address" type="url" value="http://127.0.0.1:17840" required spellcheck="false" autocapitalize="none"></label>
+              <label class="field"><span data-i18n>Pairing token</span><input id="assistant-token" type="password" required autocomplete="off" spellcheck="false"></label>
+            </div>
+            <p data-i18n>On a phone, enter the HTTPS address of your computer’s companion. Pairing gives its MCP clients access to this console.</p>
+            <div class="settings-actions">
+              <button id="assistant-pair" type="submit" data-i18n>Pair</button>
+              <button id="assistant-disconnect" type="button" hidden data-i18n>Disconnect</button>
+            </div>
+          </form>
+          <p id="assistant-connection" role="status" class="control-feedback"></p>
+        </details>
         <button id="assistant-back" type="button" aria-controls="view-assistant" data-i18n>Back to assistant</button>
       </details>
       <div id="diagnostic-controls"></div>

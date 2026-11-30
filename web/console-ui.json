@@ -1,9 +1,10 @@
 {
-  "revision": "e318b4d38a7a7db81b13445750c262290e763ba7",
+  "revision": "d4994a1c2e214c4d46cc46fa609c14604f291fef",
   "sha256": {
     "app.js": "6a9a804247a09cffd951a21a2c5d2880362bc8a74f9d5d0421eee44cc543674d",
+    "assistant-chat.js": "7eaa74b39d700ea26c3f3b65fbb71e808bd1c79fcfafd5fa10ea1c56d0547865",
     "assistant-device.js": "c36b247d1a63a23a15e993715feb144d89d6a0a743581ff0c4f24579ec40ff2c",
-    "assistant-panel.js": "e9fa85e628cdbfe45904dccbea49115f726b70263bf14e7747c202aa535ad11a",
+    "assistant-panel.js": "2f83e723fbc1a23f39562da900cd8339f6aafafc68dfc59a83f23546c1bb2864",
     "assistant-tools.json": "6c6a8d7d365515c691ccf5507158ea38cd8c4e8e7c7b4c475d63270f373811a1",
     "console-host.js": "8925bc803d0a53acbe736c182aabf8ddd48f6951d9c5eea704a9b872d27f9e6d",
     "control-icons.css": "caff52cb139d2b7261d757f3072735f88bf8819a859ad1d7b009eaf49d8a78ad",
@@ -15,11 +16,11 @@
     "fir-painter.css": "a165167715d2bf5196c677b91b403ce0e64c3e812f825c0af7680ba1da152c72",
     "fir-painter.js": "369b72f0883abacdeababd36d4e812ec91c03bd90eceff4abfa17fd0ae8aca88",
     "i18n.js": "95e2ef6ec00c44202b28aefc905df0f33074180bb6224956af1ee24fce22a96b",
-    "index.html": "0e3f8f4cae70b7dc4c339e30186f05855f5c2eea04a5569c7c42a6a9457ad01e",
+    "index.html": "e153be9e83a008d2de583f41e01d0ea08c997c41c20e1b502f74aab599facad6",
     "level-leds.js": "768eedb364720991f758c866c557cba9e98a0eb1d0b4b2e980664996dd17de0b",
     "live.html": "658d8d68f0d99c96a280299cfa4ea5ced47a84cd79b398b7481f79624e809925",
     "live.js": "26e3cbbc4cc524a7e589a57f63c34b1099f968de97573d3ff0ecaa6bed8bb292",
-    "messages-console.js": "fdff0490317ef4bd7689a5b5fdf38770839e019149da1d9139fe20c90db8efdf",
+    "messages-console.js": "8ff78aa16277e54c8a5662ab18027cf2a23d63733d019b621052859ffce7c56d",
     "messages-settings.js": "3a145d08a7e85e8873b0f817d7e1da463c8877b6687536055df1616d259ebb28",
     "messages-wlan.js": "dba6c44764d872fde9e6d6adf1752219dc68c78ff1db345b0391a6c25a405ec4",
     "meter-indicators.js": "222c29e14c46713e4aa03f677cfa6a5d58efae96287c0ab8489bc7b84e66d48f",
@@ -46,7 +47,7 @@
     "settings-presets.js": "a8d09d42f5d1c221fee47148095d922f1477e87b3b4ce2b10bc659db7a9ae58a",
     "settings-routing.js": "872e41fb5437e648fe0a535c015b8264b06c465eb74c5f0677dc11dc0e5fe5ee",
     "settings.js": "55ce11e0b977d2a75904c4d6ef644acb6d42e61d6096382670b8c3fa1e3c5a4f",
-    "style.css": "80a555ce8c44a2b3ab0c6395f121d35979decb21434ad469b667e6ea259ff30c",
+    "style.css": "d176bd473c9f41c4b6ff87cb43530e1e476fd9f827f709b40f2b14843304434b",
     "test-tone.js": "af2e37f0ad2bd28b5f5f47ba17dbf7798139b374e99cbf51960f9ab75688e082",
     "workspace-fullscreen.js": "6d36400ae6c9e2d22432e24816b07ac770a40ffb56cfe476184da234ab06bff1"
   }
