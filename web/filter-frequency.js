@@ -9,3 +9,8 @@ export function frequencySelector(hz) {
   const lower = Math.floor(position);
   return lower + (position - lower > 0.5 ? 1 : 0);
 }
+
+export function matchesFrequencyReadback(actual, requested) {
+  // The C50 formats the selector's frequency to two decimal places in its crossover reply.
+  return Number.isFinite(actual) && Math.abs(actual - frequencyHz(frequencySelector(requested))) <= 0.005001;
+}

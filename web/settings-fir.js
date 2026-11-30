@@ -33,7 +33,11 @@ export async function populateFirMode(panel, device, settings, forms, channel, t
     if (sameView(token)) onMode?.(data.mode);
     return [data.mode];
   };
-  const values = await read();
+  const readMode = () => read().catch(error => {
+    if (sameView(token)) onMode?.("unknown");
+    throw error;
+  });
+  const values = await readMode();
   if (!sameView(token)) return;
   const update = valueFields(panel, {
     op: firMode.op, channel, token, specs: firMode.fields, values, fromCache: cachedSettings,
@@ -41,13 +45,13 @@ export async function populateFirMode(panel, device, settings, forms, channel, t
     readOnlyMessage: usbReadOnlyMessage(device),
     getSettingsVersion: (cachedSettings || device.host) ? () => settingsVersion : undefined,
     async readBack() {
-      const current = await read();
+      const current = await readMode();
       await onReadBack?.();
       return current;
     },
   });
   return async () => {
-    const current = await read();
+    const current = await readMode();
     if (sameView(token)) update(current);
   };
 }

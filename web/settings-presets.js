@@ -86,7 +86,7 @@ export function mountPresetControls(panel, token, run, device, settings) {
   let activeSlot, activeVersion;
   let displayedDirectory, displayedActive;
   let directoryReadAfter = 0;
-  let waitingForPresetSettings = false;
+  let pendingWrite;
 
   const firmware = () => device.firmware ?? presetFirmware;
   const supportsPresets = () => (!liveConsole || liveWrites) && firmware() !== v0104Firmware &&
@@ -120,6 +120,24 @@ export function mountPresetControls(panel, token, run, device, settings) {
     directoryVersion = version;
     presetFirmware = data.firmware;
     directoryActiveName = data.active_name;
+    if (pendingWrite) {
+      reportPresetReadback(pendingWrite.isRecall, pendingWrite.slot, pendingWrite.names);
+      pendingWrite = undefined;
+    }
+  }
+
+  function reportPresetReadback(isRecall, slot, names) {
+    const changed = (activeSlot != null && activeSlot !== slot) ||
+      (names && directory.get(slot)?.name !== names.arg1);
+    if (changed) {
+      feedback(result, "", t("Write confirmed · DSP settings changed again · Showing current values"));
+    } else if (activeSlot == null) {
+      feedback(result, "", t("DSP acknowledged the preset command"));
+    } else if (isRecall) {
+      feedback(result, "success", t("Load confirmed · Active preset {0}", directoryActiveName || slot));
+    } else {
+      feedback(result, "success", t("Save confirmed · {0} {1}", slot, slotName(names.arg1)));
+    }
   }
 
   function canReadDirectory() {
@@ -162,34 +180,26 @@ export function mountPresetControls(panel, token, run, device, settings) {
       return;
     }
 
-    if (isRecall) {
-      discardPresetDrafts();
-    } else {
-      directory = new Map(directory).set(slot, { ...directory.get(slot), name: names.arg1 });
-      nameField.value = "";
-    }
-    activeSlot = slot;
-    let cachePending = false;
+    if (isRecall) discardPresetDrafts();
+    else nameField.value = "";
+    directory = undefined;
+    activeSlot = undefined;
+    directoryReadAfter = 0;
+    pendingWrite = { isRecall, slot, names };
+    feedback(result, "", isRecall ? t("Load confirmed · Waiting for updated channel settings") :
+      t("DSP acknowledged the preset command"));
     try {
       await readDeviceStatus({ requireNewCache: true });
-      activeVersion = device.cachedSettingsVersion;
+      await loadCachedDirectory();
     } catch {
-      cachePending = true;
+      // The next ready cache will provide the directory and the active slot together.
     }
-    if (isRecall) {
-      waitingForPresetSettings = cachePending;
-      feedback(result, "success", cachePending
-        ? t("Load confirmed · Waiting for updated channel settings")
-        : t("Load confirmed · Active preset {0}", device.presetName));
-      refreshPresetView();
-    } else {
-      feedback(result, "success", t("Save confirmed · {0} {1}", slot, slotName(names.arg1)));
-    }
+    if (isRecall) refreshPresetView();
   }
 
   async function writePreset(op, slot, names, settingsVersion) {
     if (!canWrite()) throw new Error(t("Read channel status and the preset list first"));
-    waitingForPresetSettings = false;
+    pendingWrite = undefined;
     const isRecall = op === "preset-recall";
     let writeError;
     try {
@@ -284,10 +294,6 @@ export function mountPresetControls(panel, token, run, device, settings) {
   });
 
   function render(busy) {
-    if (waitingForPresetSettings && device.cachedReady) {
-      waitingForPresetSettings = false;
-      feedback(result, "success", t("Load confirmed · Active preset {0}", device.presetName));
-    }
     const readable = readablePresets(firmware());
     if (lastSlot) {
       lastSlot.hidden = !readable.includes(lastSlot.value);

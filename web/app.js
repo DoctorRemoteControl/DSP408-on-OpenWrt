@@ -1,4 +1,5 @@
 import { initLanguage, languageLink, locale, t } from "./i18n.js";
+import { matchesFrequencyReadback } from "./filter-frequency.js";
 import { createMeterIndicators } from "./meter-indicators.js";
 import { createLevelLeds, displayedMeterLevel } from "./level-leds.js";
 import { mountSettings } from "./settings.js";
@@ -1061,7 +1062,7 @@ async function postSetting(operation, channel, [value, ...args], settingsVersion
     const confirmed = data.readback;
     const filtersValid = (filter) => Number.isFinite(filter?.frequency_hz) && typeof filter.mode === "string";
     if (confirmed?.channel !== channel || !filtersValid(confirmed.hp) || !filtersValid(confirmed.lp) ||
-        confirmed[value]?.mode !== args[1]) {
+        confirmed[value]?.mode !== args[1] || !matchesFrequencyReadback(confirmed[value].frequency_hz, Number(args[0]))) {
       throw new Error(t("The response did not confirm the requested crossover"));
     }
     return confirmed;

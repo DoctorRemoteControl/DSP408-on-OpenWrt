@@ -54,10 +54,11 @@ export async function miniSettings(topic, output, firmware, read, change) {
   if (topic === "channels") {
     const data = await structured("channel-status");
     const rows = ordered(data.channels, ids, "id").map((row) => {
-      if (typeof row.name !== "string" || typeof row.muted !== "boolean" || !Number.isFinite(row.gain_db) ||
-          !["normal", "inverted"].includes(row.phase) ||
-          (row.id.startsWith("In") ? row.delay_ms !== null : !Number.isFinite(row.delay_ms))) throw invalid();
-      return [row.id, row.name, value(row.gain_db), row.delay_ms === null ? "—" : value(row.delay_ms),
+      const input = row.id.startsWith("In");
+      if (typeof row.name !== "string" || typeof row.muted !== "boolean" || !["normal", "inverted"].includes(row.phase) ||
+          (row.gain_db !== null && !Number.isFinite(row.gain_db)) ||
+          (row.delay_ms !== null && (input || !Number.isFinite(row.delay_ms)))) throw invalid();
+      return [row.id, row.name, value(row.gain_db), input ? "—" : value(row.delay_ms),
         row.phase === "normal" ? "0°" : "180°", onOff(row.muted)];
     });
     return table([t("Channel"), t("Channel name"), t("Gain (dB)"), t("Delay (ms)"), t("Polarity"), t("Mute")], rows);

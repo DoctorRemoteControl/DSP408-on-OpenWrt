@@ -21,6 +21,10 @@ const compactHz = (hz) => hz >= 1000 ? displayDecimal(Number((hz / 1000).toPreci
 
 function drawPlot(record) {
   if (!record.plot) return;
+  if (record.mode === "unknown") {
+    record.plot({});
+    return;
+  }
   if (record.mode === "fir") {
     const fir = record.firDraft ?? record.fir;
     if (!fir || fir.type === "external") {
@@ -38,8 +42,9 @@ function drawPlot(record) {
 }
 
 function channelLink(rows, id) {
-  const link = Array.isArray(rows) && rows.find((row) => row?.channel === id);
-  if (link?.state === "independent" && link.owner === null && link.members?.length === 0)
+  const matches = Array.isArray(rows) ? rows.filter(row => row?.channel === id) : [];
+  const link = matches.length === 1 ? matches[0] : undefined;
+  if (link?.state === "independent" && link.owner === null && Array.isArray(link.members) && link.members.length === 0)
     return { state: "independent", label: t("Independent") };
   if (link?.state === "linked" && Array.isArray(link.members) && link.members.length > 1 &&
       link.members[0] === link.owner && link.members.includes(id)) {
@@ -93,7 +98,7 @@ function cutoffRow(list, channel, label, select) {
       labelRow();
     },
     setMode(mode) {
-      signalPath.textContent = mode.toUpperCase();
+      signalPath.textContent = mode === "unknown" ? t("Unknown") : mode.toUpperCase();
       signalPath.hidden = false;
       labelRow();
     },
@@ -163,12 +168,14 @@ export async function populateCrossovers(panel, device, settings, forms, token, 
         }
       }
     }
-    if ((!device.host || device.canRead("links-json")) && !device.cachedSettings && (data.firmware === "DSP408 V0104" || data.firmware === "FIR408 V0113P")) {
+    const missingLinks = ids.some(id => data[id.startsWith("In") ? "input_links" : "output_links"] === undefined);
+    if (missingLinks && !device.cachedSettings && (device.host ? device.canRead("links-json") :
+        data.firmware === "DSP408 V0104" || data.firmware === "FIR408 V0113P")) {
       try {
         const links = await settings.readStructured("links-json");
         if (links.firmware === data.firmware) {
-          data.output_links = links.outputs;
-          data.input_links = links.inputs;
+          if (data.output_links === undefined) data.output_links = links.outputs;
+          if (data.input_links === undefined) data.input_links = links.inputs;
         }
       } catch {
         // Keep confirmed filters visible when link membership cannot be read.
@@ -240,7 +247,11 @@ export async function populateCrossovers(panel, device, settings, forms, token, 
   const modeReads = [];
   for (const id of ids) {
     const output = crossoverRow(initial, id);
-    const record = { updates: new Map(), drafts: new Map(), cutoffs: new Map(), link: linkFor(initial, id), output };
+    const switchable = initial.firmware === "FIR408 V0113P" && device.outputIds.includes(id);
+    const record = { updates: new Map(), drafts: new Map(), cutoffs: new Map(), link: linkFor(initial, id),
+      mode: switchable ? "unknown" : "iir", output };
+    const canSetPass = pass => record.mode === "iir" && record.link.state === "independent" &&
+      (record.output[pass].writable === undefined || record.output[pass].writable === true);
     records.set(id, record);
     let parent = panel;
     if (bank) {
@@ -275,7 +286,7 @@ export async function populateCrossovers(panel, device, settings, forms, token, 
     record.linkNote = element("p", "crossover-link-note", linkNote(record.link));
     parent.append(record.linkNote);
     const passes = element("div", "crossover-passes");
-    if (initial.firmware === "FIR408 V0113P" && device.outputIds.includes(id)) {
+    if (switchable) {
       let generator;
       let showStandby = false;
       const generatorId = "crossover-fir-" + id;
@@ -317,9 +328,11 @@ export async function populateCrossovers(panel, device, settings, forms, token, 
         passes.hidden = mode === "fir";
         if (record.warning) record.warning.hidden = passes.hidden;
         record.marker?.setMode(mode);
+        forms.enableForms(passes);
         syncGenerator();
         drawPlot(record);
       };
+      record.marker?.setMode("unknown");
       if (device.canRead("fir-mode-json", id)) {
         const modePanel = element("section", "crossover-signal-path");
         parent.append(modePanel);
@@ -334,8 +347,7 @@ export async function populateCrossovers(panel, device, settings, forms, token, 
       }
     }
     if (bank) {
-      const canDrag = (pass) => record.cutoffs.has(pass) &&
-        record.link.state === "independent" && record.output[pass].writable !== false;
+      const canDrag = pass => record.cutoffs.has(pass) && canSetPass(pass);
       record.plot = createCrossoverPlot(parent, {
         canDrag,
         cutoffValue: pass => record.cutoffs.get(pass).value,
@@ -376,7 +388,7 @@ export async function populateCrossovers(panel, device, settings, forms, token, 
           readBack: () => readBack(id, pass), prefix: [pass], fromCache: device.cachedSettings,
           getSettingsVersion: (device.cachedSettings || device.host) ? () => version : undefined,
           requireDraft: Boolean(bank),
-          canEdit: () => record.link.state === "independent" && record.output[pass].writable !== false,
+          canEdit: () => canSetPass(pass),
           readOnlyMessage: (device.host?.transport ?? device.host?.target?.transport) === "usb" ?
             t("Read-only over this USB connection") : undefined,
           action: bank ? (pass === "hp" ? t("Apply high-pass") : t("Apply low-pass")) : undefined,

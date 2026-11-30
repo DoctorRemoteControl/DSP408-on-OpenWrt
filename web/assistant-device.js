@@ -1,5 +1,5 @@
 // Both the browser console and the local MCP host bind these operations to their selected DSP.
-import { frequencyHz, frequencySelector } from "./filter-frequency.js";
+import { matchesFrequencyReadback } from "./filter-frequency.js";
 
 const channelId = /^(In[A-D]|Out[1-8])$/;
 const modeId = /^(bypass|(?:bw|bs)(?:6|12|18|24|30|36|42|48)|lr(?:12|24|36|48))$/;
@@ -21,9 +21,7 @@ function filterValue(filter) {
 }
 
 function matchesRequested(actual, desired) {
-  if (!actual || actual.mode !== desired.mode) return false;
-  const hz = frequencyHz(frequencySelector(desired.frequency_hz));
-  return Math.abs(actual.frequency_hz - hz) <= 0.005001 || actual.frequency_hz === desired.frequency_hz;
+  return actual?.mode === desired.mode && matchesFrequencyReadback(actual.frequency_hz, desired.frequency_hz);
 }
 
 function sameFilter(left, right) {
@@ -61,7 +59,7 @@ export function createAssistantDevice({ status, capabilities, read, canRead, can
     if (typeof data?.firmware !== "string" || !data.firmware.trim() || !Array.isArray(data.channels) ||
         !data.channels.length || data.channels.some(c => typeof c?.id !== "string" || !channelId.test(c.id)) ||
         new Set(data.channels.map(c => c.id)).size !== data.channels.length) fail("device_error", "Incomplete response from the DSP");
-    return { firmware: data.firmware, channels: data.channels.map(({ id, name }) => ({ id, name: typeof name === "string" ? name : "" })) };
+    return { firmware: data.firmware, channels: data.channels.map(({ id, name }) => ({ id, name: typeof name === "string" ? name : null })) };
   }
 
   async function readChecked(firmware, operation, query) {
