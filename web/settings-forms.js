@@ -1,6 +1,6 @@
 import { t } from "./i18n.js";
 import { appendButton, button, displayDecimal, element, feedback, gainAtPosition, gainPosition,
-  makeField, readOnlyValues, showGainSliderValue, status, updateDbPreview } from "./settings-fields.js";
+  makeField, readOnlyValues, sameNumericInput, showGainSliderValue, status, updateDbPreview } from "./settings-fields.js";
 
 export function createSettingForms(device, { onStatusUpdate, sameView, settingSupported }) {
   const { cachedSettings, handleWriteError, invalidateStatus, liveWrites, postSetting, queueTask,
@@ -33,7 +33,7 @@ export function createSettingForms(device, { onStatusUpdate, sameView, settingSu
     return field.type === "checkbox" ? field.checked : field.value;
   };
   const sameValue = (field, first, second) => first === second ||
-    (numericField(field) && first !== "" && second !== "" && Number(first) === Number(second));
+    (numericField(field) && sameNumericInput(field, first, second));
   const setFieldValue = (field, value) => {
     if (sameValue(field, fieldValue(field), value)) return;
     if (isGainSlider(field)) {
@@ -270,7 +270,9 @@ export function createSettingForms(device, { onStatusUpdate, sameView, settingSu
     };
     const initial = fieldValues(values);
     controls.forEach(({ field }, index) => setFieldValue(field, initial[index]));
-    return changeForm(panel, op, channel, token, () => [...prefix, ...controls.map(({ field }) => fieldValue(field))],
+    const payload = () => [...prefix, ...controls.map(({ field }, index) =>
+      specs[index].storedDb ? String(specs[index].storedDb(field.value)) : fieldValue(field))];
+    return changeForm(panel, op, channel, token, payload,
       readBack, fieldValues, fields, action, fromCache, getSettingsVersion, prefix, { successMessage, onDraftChange, requireDraft, canEdit });
   }
 

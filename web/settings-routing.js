@@ -1,3 +1,4 @@
+import { storedDbStep } from "./db-steps.js";
 import { t } from "./i18n.js";
 import { button, channelLabel, controlCard, displayDecimal, element, feedback, numberField, reloadButton,
   status } from "./settings-fields.js";
@@ -5,11 +6,7 @@ import { showWorkspaceDialog } from "./workspace-fullscreen.js";
 
 export const matrixGainField = (input) => ({
   ...numberField(`${input} (dB)`, -60, 0),
-  storedDb(db) {
-    let tenths = Math.trunc(db * 10);
-    if (tenths / 10 < db) tenths++;
-    return tenths < -200 ? -20 + Math.trunc((tenths + 200) / 5) / 2 : tenths / 10;
-  },
+  storedDb: db => storedDbStep(db, "matrix"),
 });
 
 function matrixTable(inputIds, outputIds, channels, onSelect) {

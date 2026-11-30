@@ -1,3 +1,4 @@
+import { storedDbStep } from "./db-steps.js";
 import { t } from "./i18n.js";
 import { controlCard, displayDecimal, element, numberField, readOnlyValues, selectField } from "./settings-fields.js";
 
@@ -8,7 +9,7 @@ const ratioLabels = ["1:1.0", "1:1.1", "1:1.3", "1:1.5", "1:1.7", "1:2.0", "1:2.
 const compressorTypeLabels = ["Bypass", "LC6", "LC12", "HC6", "HC12", "1.0", "2.0", "3.0", "5.0", "10.0"];
 const indexedChoices = (labels) => labels.map((label, index) => [String(index), displayDecimal(label)]);
 const thresholdField = (max) => ({
-  ...numberField(t("Threshold (dB)"), -90, max), storedDb: db => Math.trunc(db * 2) / 2,
+  ...numberField(t("Threshold (dB)"), -90, max), storedDb: db => storedDbStep(db, "threshold"),
 });
 const dynamicsFields = [
   thresholdField(20),

@@ -1,3 +1,4 @@
+import { storedDbStep } from "./db-steps.js";
 import { t } from "./i18n.js";
 import { element, numberField, selectField } from "./settings-fields.js";
 import { openEqEditor } from "./settings-eq-editor.js";
@@ -8,7 +9,7 @@ const settingsVersionPattern = /^[1-9][0-9]{0,18}$/;
 export const filterFields = [
   frequencyField(),
   numberField("Q", 0.4, 128),
-  { ...numberField(t("Gain (dB)"), -12, 12), storedDb: db => Math.trunc(db * 10) / 10 },
+  { ...numberField(t("Gain (dB)"), -12, 12), storedDb: db => storedDbStep(db, "peq") },
   selectField(t("Filter type"), ["peak", "low-shelf", "high-shelf", "lp6", "lp12", "hp6", "hp12", "allpass1", "allpass2"]),
   selectField("Bypass", [["off", t("Off")], ["on", t("On")]]),
 ];

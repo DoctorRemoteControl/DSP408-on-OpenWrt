@@ -1,4 +1,5 @@
 export const settingsMessages = {
+  "Enter a value from {0} to {1} dB.": "Einen Wert von {0} bis {1} dB eingeben.",
   "DSP step · {0} dB": "DSP-Stufe · {0} dB",
   "Mini simulator": "Mini-Simulator",
   "Mini simulator settings": "Mini-Simulator · Einstellungen",

@@ -1,5 +1,5 @@
 import { t } from "./i18n.js";
-import { button, channelLabel, displayDecimal, element, feedback, makeField, status, updateDbPreview } from "./settings-fields.js";
+import { button, channelLabel, displayDecimal, element, feedback, makeField, sameNumericInput, status, updateDbPreview } from "./settings-fields.js";
 import { createEqCurve } from "./settings-eq-curve.js";
 import { showWorkspaceDialog } from "./workspace-fullscreen.js";
 
@@ -247,7 +247,7 @@ export function openEqEditor(device, { channel, count, specs, readBands, onStatu
       const change = drafts.get(index);
       if (!change?.valid) return band;
       const [frequency, q, gain, type, bypass] = change.values;
-      return { frequency_hz: Number(frequency), q: Number(q), gain_db: specs[2].storedDb(Number(gain)), type, bypass: bypass === "on" };
+      return { frequency_hz: Number(frequency), q: Number(q), gain_db: specs[2].storedDb(gain), type, bypass: bypass === "on" };
     }), selected, saving, channelBypass);
   }
 
@@ -283,7 +283,7 @@ export function openEqEditor(device, { channel, count, specs, readBands, onStatu
     const values = controls.map(({ field }) => field.value);
     const original = bandValues(bands[selected]);
     if (values.every((value, index) => value === original[index] ||
-        (index < 3 && value !== "" && Number(value) === Number(original[index])))) {
+        (index < 3 && sameNumericInput(controls[index].field, value, original[index])))) {
       drafts.delete(selected);
     } else {
       drafts.set(selected, { values, version: drafts.get(selected)?.version ?? settingsVersion, valid: controls.every(({ field }) => field.validity.valid) });
@@ -358,7 +358,9 @@ export function openEqEditor(device, { channel, count, specs, readBands, onStatu
         }
         let writeError, response;
         try {
-          response = await device.postSetting("peq", channel, [String(index + 1), ...draft.values], device.host ? draft.version : settingsVersion);
+          const values = [...draft.values];
+          values[2] = String(specs[2].storedDb(values[2]));
+          response = await device.postSetting("peq", channel, [String(index + 1), ...values], device.host ? draft.version : settingsVersion);
         } catch (error) {
           writeError = error;
           device.handleWriteError(error);

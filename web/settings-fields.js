@@ -1,3 +1,4 @@
+import { dbInRange } from "./db-steps.js";
 import { locale, t } from "./i18n.js";
 let fieldId = 0;
 const dbPreviews = new WeakMap();
@@ -78,12 +79,22 @@ export function controlCard(parent, title) {
   return panel;
 }
 
+export function sameNumericInput(field, first, second) {
+  if (first === second) return true;
+  if (first === "" || second === "" || Number(first) !== Number(second)) return false;
+  const preview = dbPreviews.get(field);
+  return !preview || preview.spec.storedDb(first) === preview.spec.storedDb(second) &&
+    dbInRange(first, preview.spec.min, preview.spec.max) === dbInRange(second, preview.spec.min, preview.spec.max);
+}
+
 export function updateDbPreview(field) {
   const preview = dbPreviews.get(field);
   if (!preview) return;
-  const db = field.valueAsNumber;
-  const stored = Number.isFinite(db) && field.validity.valid ? preview.storedDb(db) : undefined;
-  const visible = stored !== undefined && stored !== db;
+  const { value } = field;
+  const inRange = dbInRange(value, preview.spec.min, preview.spec.max);
+  field.setCustomValidity(value && !inRange ? t("Enter a value from {0} to {1} dB.", preview.spec.min, preview.spec.max) : "");
+  const stored = inRange ? preview.spec.storedDb(value) : undefined;
+  const visible = stored !== undefined && !dbInRange(value, stored, stored);
   preview.output.hidden = !visible;
   preview.output.textContent = visible ? t("DSP step · {0} dB", displayDecimal((stored || 0).toFixed(1))) : "";
 }
@@ -123,7 +134,7 @@ export function makeField(spec) {
     output.hidden = true;
     output.id = `db-step-${fieldId}`;
     field.setAttribute("aria-describedby", output.id);
-    dbPreviews.set(field, { storedDb: spec.storedDb, output });
+    dbPreviews.set(field, { spec, output });
     field.addEventListener("input", () => updateDbPreview(field));
     label.append(output);
   }
