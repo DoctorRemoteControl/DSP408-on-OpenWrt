@@ -52,32 +52,29 @@
               <span data-account-text>Username</span>
               <input name="username" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="32" required>
             </label>
-            <label>
-              <span data-account-text>Role</span>
-              <select name="role" required>
-                <option value="volume" data-account-text>Volume only</option>
+            <label id="user-password-field">
+              <span data-account-text>Password</span>
+              <input name="password" type="password" autocomplete="new-password" maxlength="256" required>
+            </label>
+            <div class="account-field" id="user-role-field">
+              <label for="user-role" data-account-text>Permissions</label>
+              <select id="user-role" name="role" required>
                 <option value="read" data-account-text>Read-only</option>
-                <option value="surface" data-account-text>Control surfaces</option>
+                <option value="volume" data-account-text>Volume only</option>
                 <option value="tech" data-account-text>Technician</option>
+                <option value="surface" data-account-text>Control surfaces</option>
                 <option value="admin" data-account-text>Administrator</option>
               </select>
-            </label>
+            </div>
             <div class="account-field" id="user-area-field">
               <label for="user-area" data-account-text>Area</label>
               <select id="user-area" name="area" aria-describedby="user-area-hint"></select>
               <small id="user-area-hint"></small>
+              <button type="button" class="account-secondary" id="user-new-area" data-account-text hidden>New area</button>
             </div>
-            <label class="account-check">
-              <input name="enabled" type="checkbox" checked>
-              <span data-account-text>Enabled</span>
-            </label>
-            <div class="account-field">
-              <label for="user-password" data-account-text>Password</label>
-              <input id="user-password" name="password" type="password" autocomplete="new-password" maxlength="256" aria-describedby="password-hint">
-              <small id="password-hint" data-account-text hidden>Leave blank to keep the current password.</small>
-            </div>
+            <div id="user-surface-field" class="account-field" hidden></div>
             <div class="account-actions">
-              <button type="submit" data-account-text>Save account</button>
+              <button type="submit" id="save-user" data-account-text>Save account</button>
               <button type="button" class="account-secondary" id="cancel-user" data-account-text>Cancel</button>
             </div>
           </fieldset>

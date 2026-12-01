@@ -20,6 +20,7 @@
 
 #define SESSION_COOKIE "dsp408_session"
 #define BOOTSTRAP_USER "dsp"
+#define BOOTSTRAP_LOGIN "admin"
 
 enum {
     USER_LIMIT = 32, AREA_LIMIT = 32, SESSION_LIMIT = 64, SESSIONS_PER_USER = 8,
@@ -1084,6 +1085,15 @@ static int issue_session(struct store *store, struct principal principal, const 
     return session_response(principal, token);
 }
 
+static struct user *login_user(struct store *store, const char *username)
+{
+    struct user *user = find_user(store, username);
+    /* An existing account owns its name even when it is disabled. */
+    if (!user && !strcmp(username, BOOTSTRAP_LOGIN))
+        return &store->users[0];
+    return user;
+}
+
 static int sign_in(const char *base, const char *runtime, const struct form *form, const char *old_digest)
 {
     const char *username = field(form, FIELD_USERNAME), *password = field(form, FIELD_PASSWORD);
@@ -1100,7 +1110,7 @@ static int sign_in(const char *base, const char *runtime, const struct form *for
     if (lock_store(&store, base, runtime, true) && load_accounts(&store) && (now = session_time()) >= 0) {
         retry = reserve_login_attempt(store.runtime, source, now, &start);
         if (!retry) {
-            struct principal principal = current_principal(&store, find_user(&store, username));
+            struct principal principal = current_principal(&store, login_user(&store, username));
             active = principal.user != NULL;
             snapshot = active ? *principal.user : store.users[0];
         }
@@ -1124,8 +1134,9 @@ static int sign_in(const char *base, const char *runtime, const struct form *for
         !restore_login_attempt(store.runtime, source, start, now)) {
         result = storage_error();
     } else {
-        struct principal principal = current_principal(&store, find_user(&store, username));
-        if (!principal.user || !constant_equal(snapshot.revision, principal.user->revision, SHA256_HEX_SIZE))
+        struct principal principal = current_principal(&store, login_user(&store, username));
+        if (!principal.user || strcmp(snapshot.username, principal.user->username) ||
+            !constant_equal(snapshot.revision, principal.user->revision, SHA256_HEX_SIZE))
             result = error_response("401 Unauthorized", "Invalid username or password.");
         else
             result = issue_session(&store, principal, old_digest, now);
@@ -1980,9 +1991,32 @@ static int update_user(struct store *store, const struct form *form)
     const char *username = field(form, FIELD_USERNAME), *action = field(form, FIELD_ACTION);
     if (!identifier(username, true))
         return error_response("400 Bad Request", "Invalid username.");
-    if (!strcmp(username, BOOTSTRAP_USER))
-        return error_response("403 Forbidden", "The bootstrap administrator cannot be changed here.");
     struct user *existing = find_user(store, username);
+    if (!strcmp(username, BOOTSTRAP_USER) || (!existing && !strcmp(username, BOOTSTRAP_LOGIN)))
+        return error_response("403 Forbidden", "The bootstrap administrator cannot be changed here.");
+    if (!strcmp(action, "password") || !strcmp(action, "enabled")) {
+        if (!existing)
+            return error_response("404 Not Found", "Unknown user.");
+        struct user updated = *existing;
+        if (!strcmp(action, "password")) {
+            const char *password = field(form, FIELD_PASSWORD);
+            if (!*password || strnlen(password, PASSWORD_LIMIT + 1) > PASSWORD_LIMIT)
+                return error_response("400 Bad Request", "Provide a valid password.");
+            if (!make_password_hash(password, updated.hash))
+                return storage_error();
+        } else {
+            const char *enabled = field(form, FIELD_ENABLED);
+            if (strcmp(enabled, "0") && strcmp(enabled, "1"))
+                return error_response("400 Bad Request", "Invalid account status.");
+            updated.enabled = enabled[0] == '1';
+            if (updated.enabled == existing->enabled)
+                return mutation_response(true, false);
+        }
+        if (!random_digest(updated.revision))
+            return storage_error();
+        *existing = updated;
+        return mutation_response(save_accounts(store), false);
+    }
     if (!strcmp(action, "delete")) {
         if (!existing)
             return error_response("404 Not Found", "Unknown user.");
@@ -1998,7 +2032,8 @@ static int update_user(struct store *store, const struct form *form)
 
     const char *area_id = field(form, FIELD_AREA), *enabled = field(form, FIELD_ENABLED), *password = field(form, FIELD_PASSWORD);
     struct user user = {0};
-    if (!parse_role(field(form, FIELD_ROLE), &user.role) || (strcmp(enabled, "0") && strcmp(enabled, "1")) ||
+    bool keep_enabled = existing && !*enabled;
+    if (!parse_role(field(form, FIELD_ROLE), &user.role) || (!keep_enabled && strcmp(enabled, "0") && strcmp(enabled, "1")) ||
         (role_uses_area(user.role) ? !identifier(area_id, false) : *area_id != '\0') ||
         !area_allows_role(find_area(store, area_id), user.role) ||
         (!existing && !*password) || strnlen(password, PASSWORD_LIMIT + 1) > PASSWORD_LIMIT)
@@ -2008,7 +2043,7 @@ static int update_user(struct store *store, const struct form *form)
 
     strcpy(user.username, username);
     strcpy(user.area, area_id);
-    user.enabled = enabled[0] == '1';
+    user.enabled = keep_enabled ? existing->enabled : enabled[0] == '1';
     if (*password) {
         if (!make_password_hash(password, user.hash))
             return storage_error();

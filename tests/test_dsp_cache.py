@@ -224,7 +224,7 @@ class DspCacheTest(unittest.TestCase):
         def login(user):
             return request("account/login", {"username": user, "password": password}, expect_cookie=True)
 
-        admin = login("dsp")
+        admin = login("admin")
         request("account/areas", dict(action="save", id="stage", name="Stage", device="default",
                                       channels="Out8", min_gain="-30", max_gain="-4.13"), admin)
         for name, role in (("operator", "volume"), ("observer", "read")):

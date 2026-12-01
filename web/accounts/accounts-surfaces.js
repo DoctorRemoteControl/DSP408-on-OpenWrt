@@ -14,6 +14,9 @@ const messages = {
   "Delete surface {0} and its grants?": "Oberfläche {0} und ihre Freigaben löschen?",
   "Replace the published surface {0}? Existing grants for matching elements still apply.": "Veröffentlichte Oberfläche {0} ersetzen? Freigaben für Elemente mit derselben ID gelten weiterhin.",
   "Surface grants": "Oberflächenfreigaben",
+  "First surface": "Erste Bedienoberfläche",
+  "Choose a surface or assign one later": "Oberfläche auswählen oder später zuweisen",
+  "Publish a surface to grant access to this account.": "Veröffentliche eine Oberfläche, um sie für dieses Konto freizugeben.",
   "Assigned surfaces": "Freigegebene Oberflächen",
   "Staff account": "Mitarbeiterkonto",
   "Choose a staff account": "Mitarbeiterkonto auswählen",
@@ -71,7 +74,62 @@ function options(select, placeholder, items, selected = select.value) {
   select.value = items.some(([value]) => value === selected) ? selected : "";
 }
 
-export function mountSurfaceAdmin(root, { account, openLogin }) {
+function widgetChoices(checks, record, selected = []) {
+  const allowed = new Set(selected);
+  checks.replaceChildren(...(record?.surface.widgets ?? []).map(widget => {
+    const checkbox = el("input");
+    checkbox.type = "checkbox";
+    checkbox.value = widget.id;
+    checkbox.checked = allowed.has(widget.id);
+    const label = el("label", undefined, "account-check");
+    const text = el("span");
+    text.textContent = widget.label;
+    label.append(checkbox, text);
+    return label;
+  }));
+}
+
+function selectedWidgets(checks) {
+  return [...checks.querySelectorAll("input:checked")].map(checkbox => checkbox.value);
+}
+
+export function mountFirstSurface(root) {
+  const select = el("select");
+  const field = labelled("First surface", select);
+  const hint = el("small", "Publish a surface to grant access to this account.");
+  const elements = el("fieldset");
+  const checks = el("div", undefined, "surface-grant-elements");
+  elements.append(el("legend", "Allowed elements"), checks);
+  root.append(hint, field, elements);
+  field.hidden = elements.hidden = true;
+  let records = [];
+
+  function draw(widgets) {
+    const record = records.find(item => item.id === select.value);
+    elements.hidden = !record;
+    widgetChoices(checks, record, widgets);
+  }
+  select.addEventListener("change", () => draw());
+  return {
+    setSurfaces(surfaces) {
+      const widgets = selectedWidgets(checks);
+      records = surfaces;
+      options(select, "Choose a surface or assign one later", records.map(item => [item.id, item.surface.name]));
+      field.hidden = !records.length;
+      hint.hidden = Boolean(records.length);
+      draw(widgets);
+    },
+    reset() {
+      select.value = "";
+      draw();
+    },
+    selection() {
+      if (select.value) return { id: select.value, widgets: selectedWidgets(checks) };
+    },
+  };
+}
+
+export function mountSurfaceAdmin(root, { account, openLogin, onSurfaces = () => {} }) {
   const publishForm = el("form", undefined, "account-editor");
   const grantForm = el("form", undefined, "account-editor");
   const published = el("select");
@@ -106,7 +164,9 @@ export function mountSurfaceAdmin(root, { account, openLogin }) {
   const grantsActions = el("div", undefined, "account-actions");
   grantsActions.append(save, revoke);
   const hint = el("p", "Add a Control surfaces account to assign published surfaces.", "account-muted");
-  grantForm.append(el("h3", "Surface grants"), hint, labelled("Staff account", member),
+  const grantTitle = el("h3", "Surface grants");
+  grantTitle.tabIndex = -1;
+  grantForm.append(grantTitle, hint, labelled("Staff account", member),
     assignments, labelled("Control surface", granted), elements, grantsActions);
   const columns = el("div", undefined, "account-columns surface-admin-forms");
   const feedback = el("p", undefined, "account-feedback");
@@ -115,7 +175,7 @@ export function mountSurfaceAdmin(root, { account, openLogin }) {
   root.replaceChildren(columns, feedback);
   root.hidden = false;
 
-  let users = [], areas = [], records = [], grants = [], busy = false;
+  let users = [], areas = [], records = [], grants = [], busy = false, running;
   const picked = () => records.find(record => record.id === published.value);
   const assigned = () => grants.find(item => item.username === member.value && item.surface === granted.value);
 
@@ -134,9 +194,8 @@ export function mountSurfaceAdmin(root, { account, openLogin }) {
     hint.hidden = users.some(user => user.role === "surface");
   }
 
-  function showGrant() {
+  function showGrant(widgets = assigned()?.widgets) {
     const record = records.find(item => item.id === granted.value);
-    const allowed = new Set(assigned()?.widgets);
     assignments.replaceChildren(...grants.filter(item => item.username === member.value).flatMap(item => {
       const surface = records.find(entry => entry.id === item.surface);
       if (!surface) return [];
@@ -147,17 +206,7 @@ export function mountSurfaceAdmin(root, { account, openLogin }) {
       row.append(edit);
       return [row];
     }));
-    checks.replaceChildren(...(record?.surface.widgets ?? []).map(widget => {
-      const checkbox = el("input");
-      checkbox.type = "checkbox";
-      checkbox.value = widget.id;
-      checkbox.checked = allowed.has(widget.id);
-      const label = el("label", undefined, "account-check");
-      const text = el("span");
-      text.textContent = widget.label;
-      label.append(checkbox, text);
-      return label;
-    }));
+    widgetChoices(checks, record, widgets);
     updateButtons();
   }
 
@@ -173,6 +222,7 @@ export function mountSurfaceAdmin(root, { account, openLogin }) {
     if (!Array.isArray(surfaces.surfaces) || !Array.isArray(access.grants)) throw new Error("Could not load control surfaces.");
     records = surfaces.surfaces;
     grants = access.grants;
+    onSurfaces(records);
     const choices = records.map(item => [item.id, item.surface.name]);
     options(published, "New published surface", choices);
     options(granted, "Select a published surface", choices);
@@ -180,21 +230,24 @@ export function mountSurfaceAdmin(root, { account, openLogin }) {
     updateButtons();
   }
 
-  async function run(work, success) {
+  function run(work, success) {
     if (busy) return;
     busy = true;
     show("");
     updateButtons();
-    try {
-      await work();
-      if (success) show(success);
-    } catch (error) {
-      if (error.httpStatus === 401) openLogin();
-      else show(error.message, true);
-    } finally {
-      busy = false;
-      updateButtons();
-    }
+    running = (async () => {
+      try {
+        await work();
+        if (success) show(success);
+      } catch (error) {
+        if (error.httpStatus === 401) openLogin();
+        else show(error.message, true);
+      } finally {
+        busy = false;
+        updateButtons();
+      }
+    })();
+    return running;
   }
 
   publishForm.addEventListener("submit", event => {
@@ -233,7 +286,7 @@ export function mountSurfaceAdmin(root, { account, openLogin }) {
 
   grantForm.addEventListener("submit", event => {
     event.preventDefault();
-    const widgets = [...checks.querySelectorAll("input:checked")].map(checkbox => checkbox.value);
+    const widgets = selectedWidgets(checks);
     if (!widgets.length) return show("Choose at least one element for this account.", true);
     void run(async () => {
       await account("surface-grants", { action: "save", username: member.value, id: granted.value, widgets: widgets.join(",") });
@@ -247,8 +300,8 @@ export function mountSurfaceAdmin(root, { account, openLogin }) {
   }, "Grant revoked."));
 
   published.addEventListener("change", editPublished);
-  member.addEventListener("change", showGrant);
-  granted.addEventListener("change", showGrant);
+  member.addEventListener("change", () => showGrant());
+  granted.addEventListener("change", () => showGrant());
   checks.addEventListener("change", updateButtons);
   openFile.addEventListener("click", () => file.click());
   file.addEventListener("change", () => {
@@ -261,14 +314,23 @@ export function mountSurfaceAdmin(root, { account, openLogin }) {
     });
   });
 
-  function setAccountData(data) {
+  async function setAccountData(data) {
     ({ users, areas } = data);
     options(area, "Choose an area", areas.map(item => [item.id, item.name]));
     options(member, "Choose a staff account", users.filter(user => user.role === "surface")
       .map(user => [user.username, user.username]));
     showGrant();
-    void run(load);
+    if (busy) await running;
+    await run(load);
   }
 
-  return { setAccountData };
+  function focusGrant(username, draft) {
+    member.value = username;
+    if (!member.value) return;
+    granted.value = draft?.id ?? grants.find(item => item.username === username)?.surface ?? "";
+    showGrant(draft?.widgets);
+    grantTitle.focus();
+  }
+
+  return { setAccountData, focusGrant };
 }

@@ -142,6 +142,60 @@ class AccountApiTest(unittest.TestCase):
         self.assertIn("Max-Age=0", headers["Set-Cookie"])
         self.assertEqual(self.invoke("session", cookie=admin)[0], 401)
 
+    def test_admin_login_uses_the_installed_password_and_reserves_the_alias(self):
+        legacy, _ = self.login()
+        cookie, account = self.login("admin", ADMIN_PASSWORD)
+        self.assertEqual(account["role"], "admin")
+        self.assertEqual(self.invoke("session", cookie=legacy)[0], 200)
+        self.assertEqual(self.invoke("login", {"username": "admin", "password": "admin"})[0], 401)
+        self.assertEqual(self.save_user(cookie, username="admin", role="admin", area="")[0], 403)
+        self.assertEqual(self.invoke("users", {"action": "delete", "username": "admin"}, cookie)[0], 403)
+
+    def test_a_legacy_user_named_admin_keeps_their_login_and_role(self):
+        router_admin, _ = self.login()
+        self.assertEqual(self.save_area(router_admin)[0], 200)
+        self.assertEqual(self.save_user(router_admin, username="legacy-name")[0], 200)
+        path = self.base / "accounts.tsv"
+        path.write_text(path.read_text().replace("user\tlegacy-name\t", "user\tadmin\t", 1))
+        self.assertEqual(self.invoke("login", {"username": "admin", "password": ADMIN_PASSWORD})[0], 401)
+        cookie, account = self.login("admin", "synthetic /ä&+pass")
+        self.assertEqual((account["username"], account["role"], account["area"]["id"]), ("admin", "volume", "foyer"))
+        self.assertEqual(self.invoke("users", cookie=cookie)[0], 403)
+        self.assertEqual(self.save_user(router_admin, username="admin", role="read", password="")[0], 200)
+        self.assertEqual(self.login("admin", "synthetic /ä&+pass")[1]["role"], "read")
+
+    def test_password_and_status_actions_preserve_current_rights_and_revoke_old_sessions(self):
+        admin, _ = self.login()
+        self.assertEqual(self.save_area(admin)[0], 200)
+        self.assertEqual(self.save_user(admin)[0], 200)
+        cookie, original = self.login("sound", "synthetic /ä&+pass")
+        change = {"action": "password", "username": "sound", "password": "synthetic reset value"}
+        self.assertEqual(self.invoke("users", change, cookie)[0], 403)
+        self.assertEqual(self.invoke("users", change | {"password": ""}, admin)[0], 400)
+        self.assertEqual(self.invoke("users", change, admin)[0], 200)
+        self.assertEqual(self.invoke("session", cookie=cookie)[0], 401)
+        self.assertEqual(self.invoke("login", {"username": "sound", "password": "synthetic /ä&+pass"})[0], 401)
+        cookie, after = self.login("sound", change["password"])
+        self.assertEqual(after, original)
+        toggle = {"action": "enabled", "username": "sound", "enabled": "0"}
+        self.assertEqual(self.invoke("users", toggle, admin)[0], 200)
+        self.assertEqual(self.invoke("session", cookie=cookie)[0], 401)
+        self.assertEqual(self.invoke("login", {"username": "sound", "password": change["password"]})[0], 401)
+        self.assertEqual(self.invoke("users", toggle | {"enabled": "1"}, admin)[0], 200)
+        self.assertEqual(self.login("sound", change["password"])[1], original)
+        self.assertEqual(self.invoke("session", cookie=admin)[0], 200)
+
+    def test_rights_only_changes_preserve_the_account_status(self):
+        admin, _ = self.login()
+        self.assertEqual(self.save_area(admin)[0], 200)
+        self.assertEqual(self.save_user(admin)[0], 200)
+        self.assertEqual(self.invoke("users", {"action": "enabled", "username": "sound", "enabled": "0"}, admin)[0], 200)
+        rights = {"action": "save", "username": "sound", "role": "read", "area": "foyer"}
+        self.assertEqual(self.invoke("users", rights, admin)[0], 200)
+        users = self.invoke("users", cookie=admin)[2]["users"]
+        self.assertEqual([(user["enabled"], user["role"]) for user in users if user["username"] == "sound"], [(False, "read")])
+        self.assertEqual(self.invoke("users", rights | {"username": "new", "password": "synthetic initial value"}, admin)[0], 400)
+
     def test_live_area_scope_and_account_authorization(self):
         admin, _ = self.login()
         self.assertEqual(self.invoke("users")[0], 401)

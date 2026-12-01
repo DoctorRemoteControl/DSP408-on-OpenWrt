@@ -192,6 +192,14 @@
   font-weight: 700;
 }
 
+#user-new-area {
+  justify-self: start;
+}
+
+#user-surface-field .surface-grant-elements {
+  margin-bottom: .35rem;
+}
+
 .account-range-fields {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));

@@ -250,10 +250,18 @@ touch /etc/dsp408/accounts-enabled
 /etc/init.d/dsp408 restart
 ```
 
-Open `https://dsp.lan/` and sign in as `dsp` with the existing administrator
-password. In **Accounts and areas**, select the DSP and its channels, set
-the gain limits, then assign an account to the area. Each staff account takes
-one area or receives individual control surface grants.
+Open `https://dsp.lan/` and sign in as `admin` with the router's existing
+administrator password. For a fresh installation, use the device-specific
+password generated above. If an existing staff account already uses `admin`,
+that account owns the name and the built-in administrator signs in as `dsp`.
+Use the existing `dsp` credentials on the maintenance listener at port 8443.
+
+In **Accounts and areas**, select **New account** and enter a username,
+password and role. Choose a saved area for read-only, volume or technician
+access, or grant access to published control surfaces. The area defines the
+DSP and channel scope and the gain limits. Use **Set password** in the account
+list to give someone a new password. Changing a password or disabling an
+account invalidates its active sessions.
 
 | Role | Access |
 | --- | --- |

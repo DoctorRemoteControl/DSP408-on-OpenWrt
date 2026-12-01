@@ -31,12 +31,21 @@ const messages = {
   "Technician": "Technik",
   "Administrator": "Administration",
   "Router administrator": "Router-Administratorkonto",
-  "Role": "Rolle",
+  "Permissions": "Rechte",
   "Enabled": "Aktiv",
   "Disabled": "Deaktiviert",
   "New account": "Neues Konto",
   "New area": "Neuer Bereich",
-  "Edit account": "Konto bearbeiten",
+  "Edit permissions": "Rechte ändern",
+  "Edit permissions for {0}": "Rechte für {0} ändern",
+  "Set password": "Passwort setzen",
+  "Set password for {0}": "Passwort für {0} setzen",
+  "Deactivate": "Deaktivieren",
+  "Deactivate {0}": "{0} deaktivieren",
+  "Activate": "Aktivieren",
+  "Activate {0}": "{0} aktivieren",
+  "Surface permissions": "Oberflächenfreigaben",
+  "Surface permissions for {0}": "Oberflächenfreigaben für {0}",
   "Edit area": "Bereich bearbeiten",
   "Edit": "Bearbeiten",
   "Edit {0}": "{0} bearbeiten",
@@ -45,9 +54,10 @@ const messages = {
   "Delete account {0}?": "Konto {0} löschen?",
   "Delete area {0}?": "Bereich {0} löschen?",
   "Save account": "Konto speichern",
+  "Save permissions": "Rechte speichern",
+  "Save password": "Passwort speichern",
   "Save area": "Bereich speichern",
   "Cancel": "Abbrechen",
-  "Leave blank to keep the current password.": "Leer lassen, um das aktuelle Passwort beizubehalten.",
   "Choose an area": "Bereich auswählen",
   "Choose a device": "Gerät auswählen",
   "Technicians need an area with all channels (*).": "Technikkonten benötigen einen Bereich mit allen Kanälen (*).",
@@ -85,11 +95,19 @@ const messages = {
   "Could not load accounts and areas.": "Konten und Bereiche konnten nicht geladen werden.",
   "Saving …": "Wird gespeichert …",
   "Account saved.": "Konto gespeichert.",
+  "Account saved. Its surface permissions still need to be saved.": "Konto gespeichert. Seine Oberflächenfreigaben müssen noch gespeichert werden.",
+  "Ask another administrator to change your permissions and assign a surface.": "Bitte einen anderen Admin, deine Rechte zu ändern und dir eine Oberfläche zuzuweisen.",
+  "Choose at least one element for this account.": "Wähle mindestens ein Element für dieses Konto aus.",
+  "Password updated.": "Passwort geändert.",
+  "Account deactivated.": "Konto deaktiviert.",
+  "Account activated.": "Konto aktiviert.",
   "Area saved.": "Bereich gespeichert.",
   "Account deleted.": "Konto gelöscht.",
   "Area deleted.": "Bereich gelöscht.",
   "The change was saved. Refresh the lists to see it.": "Die Änderung wurde gespeichert. Aktualisiere die Listen, um sie anzuzeigen.",
   "Could not save the account.": "Das Konto konnte nicht gespeichert werden.",
+  "Could not set the password.": "Das Passwort konnte nicht gesetzt werden.",
+  "Could not update the account status.": "Der Kontostatus konnte nicht geändert werden.",
   "Could not save the area.": "Der Bereich konnte nicht gespeichert werden.",
   "Could not delete the account.": "Das Konto konnte nicht gelöscht werden.",
   "Could not delete the area. The area may still be assigned to an account.": "Der Bereich konnte nicht gelöscht werden. Möglicherweise ist er noch einem Konto zugewiesen.",
@@ -537,16 +555,22 @@ async function admin(current) {
   const newUser = byId("new-user");
   const newArea = byId("new-area");
   const reload = byId("reload-accounts");
+  const { mountFirstSurface, mountSurfaceAdmin } = await import("./accounts-surfaces.js");
+  const firstSurface = mountFirstSurface(byId("user-surface-field"));
   let users = [];
   let areas = [];
   let devices = [];
   let busy = false;
   let surfaceAdmin;
+  let userMode = "new";
+  let editedRole;
 
   function userAreas(value = userFields.area.value) {
     const { role } = userFields;
-    const visible = role.value !== "admin" && role.value !== "surface";
+    const showPermissions = userMode !== "password";
+    const visible = showPermissions && role.value !== "admin" && role.value !== "surface";
     byId("user-area-field").hidden = !visible;
+    byId("user-surface-field").hidden = !showPermissions || role.value !== "surface" || editedRole === "surface";
     userFields.area.disabled = !visible;
     userFields.area.required = visible;
     const eligible = areas.filter(area => {
@@ -557,6 +581,7 @@ async function admin(current) {
     userFields.area.replaceChildren(option("", tr("Choose an area")),
       ...eligible.map(area => option(area.id, area.name)));
     userFields.area.value = eligible.some(area => area.id === value) ? value : "";
+    byId("user-new-area").hidden = !visible || Boolean(eligible.length);
     const hint = role.value === "tech" ? "Technicians need an area with all channels (*)."
       : role.value === "volume" ? "Volume accounts need an area with a list of outputs." : "";
     byId("user-area-hint").textContent = tr(hint);
@@ -568,19 +593,22 @@ async function admin(current) {
     areaFields.device.value = devices.some(device => device.id === value) ? value : "";
   }
 
-  function editUser(user) {
+  function editUser(user, mode = user ? "rights" : "new") {
     if (busy) return;
+    userMode = mode;
+    editedRole = user?.role;
     userForm.reset();
+    firstSurface.reset();
     userForm.hidden = false;
     userFields.username.readOnly = Boolean(user);
     userFields.username.value = user?.username ?? "";
-    userFields.role.value = user?.role ?? "volume";
-    userFields.enabled.checked = user?.enabled ?? true;
-    userFields.password.required = !user;
-    byId("password-hint").hidden = !user;
-    byId("user-editor-title").textContent = tr(user ? "Edit account" : "New account");
+    userFields.role.value = user?.role ?? "read";
+    userFields.role.disabled = byId("user-role-field").hidden = mode === "password";
+    userFields.password.disabled = byId("user-password-field").hidden = mode === "rights";
+    byId("user-editor-title").textContent = tr(mode === "password" ? "Set password" : user ? "Edit permissions" : "New account");
+    byId("save-user").textContent = tr(mode === "password" ? "Save password" : user ? "Save permissions" : "Save account");
     userAreas(user?.area ?? "");
-    (user ? userFields.role : userFields.username).focus();
+    (mode === "password" ? userFields.password : user ? userFields.role : userFields.username).focus();
   }
 
   function editArea(area) {
@@ -612,7 +640,11 @@ async function admin(current) {
     devices = registry.devices;
     userAreas();
     areaDevices();
-    surfaceAdmin?.setAccountData({ users, areas });
+    await surfaceAdmin?.setAccountData({ users, areas });
+    const namedAdmin = users.some(user => user.username === "admin" && !user.bootstrap);
+    if (users.some(user => user.bootstrap && user.username === current.username)) {
+      byId("signed-in").textContent = tr("Signed in as {0}", namedAdmin ? current.username : "admin");
+    }
     userList.replaceChildren();
     for (const user of users) {
       const area = areas.find(item => item.id === user.area);
@@ -620,14 +652,19 @@ async function admin(current) {
       const description = user.bootstrap ? [tr("Router administrator")] : [tr(roleNames[user.role]), tr(state)];
       if (area) description.push(area.name);
       const actions = user.bootstrap ? [] : [
-        ["Edit", "Edit {0}", user.username, () => editUser(user)],
+        ["Edit permissions", "Edit permissions for {0}", user.username, () => editUser(user)],
+        ["Set password", "Set password for {0}", user.username, () => editUser(user, "password")],
+        ...(user.role === "surface" ? [["Surface permissions", "Surface permissions for {0}", user.username,
+          () => { if (!busy) surfaceAdmin?.focusGrant(user.username); }]] : []),
+        user.enabled ? ["Deactivate", "Deactivate {0}", user.username, () => switchAccount(user, false)]
+          : ["Activate", "Activate {0}", user.username, () => switchAccount(user, true)],
         ["Delete", "Delete {0}", user.username, () => {
           if (!busy && confirm(tr("Delete account {0}?", user.username))) {
             mutate("users", { action: "delete", username: user.username }, "Account deleted.", "Could not delete the account.");
           }
         }],
       ];
-      listEntry(userList, user.username, description.join(" · "), actions);
+      listEntry(userList, user.bootstrap && !namedAdmin ? "admin" : user.username, description.join(" · "), actions);
     }
     areaList.replaceChildren();
     byId("no-areas").hidden = Boolean(areas.length);
@@ -670,23 +707,46 @@ async function admin(current) {
     }
   }
 
-  async function mutate(resource, payload, success, failure) {
+  function switchAccount(user, enabled) {
+    void mutate("users", { action: "enabled", username: user.username, enabled: enabled ? "1" : "0" },
+      enabled ? "Account activated." : "Account deactivated.", "Could not update the account status.");
+  }
+
+  async function mutate(resource, payload, success, failure, initialGrant) {
     if (busy) return;
     setBusy(true);
     show("Saving …");
     try {
       await account(resource, payload);
-      if (resource === "users" && (payload.action === "save" || userFields.username.value === payload.username)) {
+      if (resource === "users" && payload.action !== "enabled" &&
+          (payload.action === "save" || userFields.username.value === payload.username)) {
         closeEditor(userForm, newUser);
       }
       if (resource === "areas" && (payload.action === "save" || areaFields.id.value === payload.id)) {
         closeEditor(areaForm, newArea);
       }
+      let pendingGrant;
+      if (initialGrant) {
+        try {
+          await account("surface-grants", { action: "save", username: payload.username,
+            id: initialGrant.id, widgets: initialGrant.widgets.join(",") });
+        } catch (error) {
+          if (error.httpStatus === 401) {
+            go("./");
+            return;
+          }
+          pendingGrant = initialGrant;
+        }
+      }
       try {
         await load();
-        show(success);
+        if (pendingGrant) {
+          surfaceAdmin?.focusGrant(payload.username, pendingGrant);
+          show("Account saved. Its surface permissions still need to be saved.", true);
+        } else show(success);
       } catch (error) {
-        problem(error, "The change was saved. Refresh the lists to see it.");
+        problem(error, pendingGrant ? "Account saved. Its surface permissions still need to be saved."
+          : "The change was saved. Refresh the lists to see it.");
       }
     } catch (error) {
       problem(error, failure);
@@ -698,18 +758,27 @@ async function admin(current) {
   userForm.addEventListener("submit", event => {
     event.preventDefault();
     const username = userFields.username.value.trim();
-    const { role, area, enabled, password } = userFields;
+    const { role, area, password } = userFields;
     if (!usernameId.test(username)) {
       return invalid(userFields.username, "Use letters or digits, followed by up to 31 letters, digits, dots, hyphens or underscores.");
     }
-    if (!userFields.username.readOnly && (username === "dsp" || users.some(user => user.username === username))) {
+    if (userMode === "new" && (["dsp", "admin"].includes(username) || users.some(user => user.username === username))) {
       return invalid(userFields.username, "This username is already in use.");
     }
     if (encoder.encode(password.value).length > 256) return invalid(password, "Enter a password of at most 256 UTF-8 bytes.");
+    if (userMode === "password") {
+      void mutate("users", { action: "password", username, password: password.value }, "Password updated.", "Could not set the password.");
+      return;
+    }
+    const grant = byId("user-surface-field").hidden ? undefined : firstSurface.selection();
+    if (grant && !grant.widgets.length) return show("Choose at least one element for this account.", true);
+    if (grant && username === current.username) {
+      return show("Ask another administrator to change your permissions and assign a surface.", true);
+    }
     mutate("users", {
       action: "save", username, role: role.value, area: area.disabled ? "" : area.value,
-      enabled: enabled.checked ? "1" : "0", password: password.value,
-    }, "Account saved.", "Could not save the account.");
+      ...(userMode === "new" ? { enabled: "1", password: password.value } : {}),
+    }, "Account saved.", "Could not save the account.", grant);
   });
 
   areaForm.addEventListener("submit", event => {
@@ -738,15 +807,16 @@ async function admin(current) {
   userFields.role.addEventListener("change", () => userAreas());
   newUser.addEventListener("click", () => editUser());
   newArea.addEventListener("click", () => editArea());
+  byId("user-new-area").addEventListener("click", () => editArea());
   byId("cancel-user").addEventListener("click", () => closeEditor(userForm, newUser));
   byId("cancel-area").addEventListener("click", () => closeEditor(areaForm, newArea));
   reload.addEventListener("click", refresh);
   byId("accounts-nav").hidden = false;
   activeUser(current);
   await refresh();
-  const { mountSurfaceAdmin } = await import("./accounts-surfaces.js");
-  surfaceAdmin = mountSurfaceAdmin(byId("surface-admin"), { account, openLogin: () => go("./") });
-  surfaceAdmin.setAccountData({ users, areas });
+  surfaceAdmin = mountSurfaceAdmin(byId("surface-admin"), { account, openLogin: () => go("./"),
+    onSurfaces: firstSurface.setSurfaces });
+  await surfaceAdmin.setAccountData({ users, areas });
 }
 
 async function start() {
