@@ -42,6 +42,11 @@ class Element {
   contains(node) { return this === node || this.children.some((child) => child.contains(node)); }
   closest(selector) { return selector === "#channel-controls" ? document.body : undefined; }
   setAttribute(key, value) { this[key] = String(value); }
+  toggleAttribute(key, force = !Object.hasOwn(this, key)) {
+    if (force) this.setAttribute(key, "");
+    else this.removeAttribute(key);
+    return force;
+  }
   setCustomValidity(message) { this.validationMessage = message; }
   removeAttribute(key) { delete this[key]; }
   getClientRects() { return []; }
