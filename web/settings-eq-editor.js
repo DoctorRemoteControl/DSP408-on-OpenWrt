@@ -1,5 +1,6 @@
 import { t } from "./i18n.js";
-import { button, channelLabel, displayDecimal, element, feedback, makeField, sameNumericInput, status, updateDbPreview } from "./settings-fields.js";
+import { button, channelLabel, displayDecimal, element, feedback, makeField, sameNumericInput, status,
+  submitOnChange, updateDbPreview } from "./settings-fields.js";
 import { createEqCurve } from "./settings-eq-curve.js";
 import { showWorkspaceDialog } from "./workspace-fullscreen.js";
 
@@ -190,8 +191,7 @@ export function openEqEditor(device, { channel, count, specs, readBands, onStatu
   const fields = element("fieldset", "settings-fields");
   const controls = specs.map((spec) => makeField(spec));
   fields.append(...controls.map(({ label }) => label));
-  const apply = button(t("Apply"), "submit", "apply");
-  form.append(fields, apply);
+  form.append(fields);
   const result = status(form, "control-feedback eq-write-feedback");
   const readOnly = status(form);
   readOnly.textContent = t("Read only · Editing requires current channel status and write access");
@@ -287,7 +287,6 @@ export function openEqEditor(device, { channel, count, specs, readBands, onStatu
     const enabled = editable();
     curve.setEditable(enabled);
     fields.disabled = !enabled;
-    apply.disabled = !enabled || !drafts.get(selected)?.valid;
     readOnly.hidden = enabled || saving || needsRead;
     readOnly.textContent = !bands[selected] ? t("Band data unavailable") : t("Read only · Editing requires current channel status and write access");
   }
@@ -411,6 +410,7 @@ export function openEqEditor(device, { channel, count, specs, readBands, onStatu
     event.preventDefault();
     void saveBand();
   }, { signal });
+  submitOnChange(form, fields, { signal });
 
   function requestClose() {
     if (saving || (!inline && drafts.size && !window.confirm(t("Discard unapplied EQ changes?")))) return;

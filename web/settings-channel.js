@@ -1,7 +1,7 @@
 import { t } from "./i18n.js";
 import { FIR_MAX_BYTES, parseFirText } from "./fir-design.js";
-import { button, channelLabel, controlCard, element, errorCard, feedback, firTapCount, gainRange, makeField,
-  numberField, readOnlyValues, reloadButton, selectField, status } from "./settings-fields.js";
+import { button, channelLabel, controlCard, directChoiceField, element, errorCard, feedback, firTapCount, gainRange,
+  makeField, numberField, readOnlyValues, reloadButton, status } from "./settings-fields.js";
 import { mountChannelLinks } from "./settings-diagnostics.js";
 import { hasScalar, routerFir } from "./settings-capabilities.js";
 
@@ -10,14 +10,14 @@ const firNamePattern = /^[\x20-\x7E]{1,8}$/;
 export const firImportName = {
   label: t("Name on DSP (1–8 ASCII characters)"), type: "text", maxLength: 8, pattern: firNamePattern.source,
 };
-const muteField = selectField(t("Mute"), [["off", t("Unmuted")], ["on", t("Muted")]]);
+const muteField = directChoiceField(t("Mute"), [["off", t("Off")], ["on", t("On")]]);
 const muteValue = (muted) => typeof muted === "boolean" ? (muted ? "on" : "off") : undefined;
 
 export const basicFields = [
   { op: "mute", key: "muted", field: muteField },
   { op: "gain", key: "gain_db", field: gainRange },
   { op: "delay", key: "delay_ms", field: numberField(t("Delay (ms)"), 0, 680) },
-  { op: "phase", key: "phase", field: selectField(t("Polarity"), [["normal", "0°"], ["inverted", "180°"]]) },
+  { op: "phase", key: "phase", field: directChoiceField(t("Polarity"), [["normal", "0°"], ["inverted", "180°"]]) },
   { op: "name", key: "name", field: { label: t("Channel name"), type: "text", maxLength: 8, pattern: "[\\x20-\\x7E]*", required: false } },
 ];
 
@@ -56,11 +56,12 @@ export function createChannelView(device, settings, forms, channelSelect, channe
 
   function basicSettings(parent, channel, token, current) {
     const updates = [];
-    const strip = controlCard(parent, t("Channel settings"));
-    const fields = element("div", "channel-basic-fields");
-    strip.append(fields);
+    const fields = element("section", "channel-basic-fields");
+    fields.setAttribute("aria-label", t("Channel settings"));
+    parent.append(fields);
     for (const { op, key, field } of basicFields) {
       const panel = element("div", "channel-basic-field");
+      panel.dataset.setting = op;
       fields.append(panel);
       const reportedValue = (item) => {
         const value = op === "mute" ? muteValue(item?.[key]) : item?.[key];
@@ -79,7 +80,6 @@ export function createChannelView(device, settings, forms, channelSelect, channe
       let updateField;
       const update = (item, freshRead) => {
         if (!freshRead && item === previous) return;
-        if (op === "mute") panel.classList.toggle("channel-muted", item?.[key] === true);
         const known = op === "mute" ? typeof item?.[key] === "boolean" : item?.[key] != null;
         panel.hidden = !hasScalar(device, channel, op, key);
         const nextMode = panel.hidden ? "hidden" : !known ? "unknown" :
@@ -91,7 +91,7 @@ export function createChannelView(device, settings, forms, channelSelect, channe
           try {
             if (mode === "edit" || mode === "read") {
               updateField = valueFields(panel, { op, channel, token, specs: [field],
-                values: [reportedValue(item)], readBack, fromCache: cachedSettings,
+                values: [reportedValue(item)], readBack, fromCache: cachedSettings, applyOnChange: !field.directChoice,
                 getSettingsVersion: (cachedSettings || device.host) ? () => device.cachedSettingsVersion : undefined });
             } else if (mode === "unknown") {
               readOnlyValues(panel, [field], [t("Unknown")]);
@@ -355,9 +355,10 @@ export function createChannelView(device, settings, forms, channelSelect, channe
       painter.hidden = !(firImportSupported(channel, false) ||
         firProfile && (outputIds.includes(channel) || channel === "InA" || channel === "InB"));
     };
-    const painterActions = element("div", "settings-actions");
-    painterActions.append(painter);
-    workspace.prepend(painterActions);
+    const toolbar = element("div", "channel-toolbar");
+    if (!liveConsole) reloadButton(toolbar, refresh);
+    toolbar.append(painter);
+    workspace.prepend(toolbar);
     updatePainter();
     onStatusUpdate(updatePainter);
     painter.addEventListener("click", async () => {
@@ -374,8 +375,8 @@ export function createChannelView(device, settings, forms, channelSelect, channe
       return () => focusField?.disconnect();
     }
 
-    reloadButton(channelControls, refresh);
-    const result = status(channelControls);
+    const result = status(workspace);
+    toolbar.after(result);
     channelControls.append(workspace);
     let updateBasic;
     let refreshing = false;

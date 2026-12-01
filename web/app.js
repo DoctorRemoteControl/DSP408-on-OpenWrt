@@ -3,7 +3,7 @@ import { matchesFrequencyReadback } from "./filter-frequency.js";
 import { createMeterIndicators } from "./meter-indicators.js";
 import { createLevelLeds, displayedMeterLevel } from "./level-leds.js";
 import { mountSettings } from "./settings.js";
-import { configureGainSlider, gainAtPosition, gainPosition, gainRange } from "./settings-fields.js";
+import { configureGainSlider, gainAtPosition, gainPosition, gainRange, submitOnChange } from "./settings-fields.js";
 import { showWorkspaceDialog } from "./workspace-fullscreen.js";
 
 async function openOfflineFirPainter() {
@@ -123,7 +123,6 @@ function createChannel(id, container) {
     gainAccess: get(".gain-access"),
     slider: get("input"),
     gainDraft: get(".gain-draft"),
-    apply: get(".apply"),
     muteRow: get(".mute-row"),
     muteState: get(".mute-state"),
     mute: get(".mute"),
@@ -148,7 +147,6 @@ function createChannel(id, container) {
   });
   configureGainSlider(card.slider);
   card.slider.setAttribute("aria-label", t("Target gain for {0}", id));
-  card.apply.setAttribute("aria-label", t("Apply gain to {0}", id));
   card.mute.setAttribute("aria-label", t("Mute {0}", id));
 
   card.slider.addEventListener("input", () => {
@@ -159,10 +157,11 @@ function createChannel(id, container) {
   });
   card.form.addEventListener("submit", (event) => {
     event.preventDefault();
-    if (!card.apply.disabled) {
+    if (!card.slider.disabled && Number.isFinite(card.draft) && card.draft !== card.gain) {
       void writeChange(card, "gain", String(card.draft));
     }
   });
+  submitOnChange(card.form, card.form);
   card.mute.addEventListener("click", () => {
     if (!card.mute.disabled) {
       void writeChange(card, "mute", card.muted ? "off" : "on");
@@ -269,7 +268,6 @@ function renderControls(card) {
   }
   card.gainDraft.textContent = formatDb(validDraft ? nextGain : undefined);
   card.slider.setAttribute("aria-valuetext", card.gainDraft.textContent);
-  card.apply.disabled = card.slider.disabled || !validDraft || nextGain === card.gain;
 
   card.mute.hidden = readOnly || !card.canMute;
   card.muteRow.hidden = card.mute.hidden && !muteKnown;

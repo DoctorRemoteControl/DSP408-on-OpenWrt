@@ -11,6 +11,7 @@ export function displayDecimal(value) {
 
 export const numberField = (label, min, max, step = "any") => ({ label, type: "number", min, max, step });
 export const selectField = (label, choices) => ({ label, choices });
+export const directChoiceField = (label, choices) => ({ label, choices, directChoice: true });
 export const gainRange = numberField(t("Gain (dB)"), -60, 12, 0.1);
 export const firTapCount = 512;
 
@@ -64,6 +65,17 @@ export function button(label, type = "button", icon) {
   return node;
 }
 
+export function submitOnChange(form, fields, options) {
+  fields.addEventListener("change", () => {
+    if (!fields.disabled && form.checkValidity()) form.requestSubmit();
+  }, options);
+  fields.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" || event.isComposing || event.target.tagName !== "INPUT" || fields.disabled) return;
+    event.preventDefault();
+    form.requestSubmit();
+  }, options);
+}
+
 export function option(value, label = value) {
   return new Option(label, value);
 }
@@ -103,10 +115,29 @@ export function updateDbPreview(field) {
 }
 
 export function makeField(spec) {
-  const label = element("label", "field");
+  const label = element(spec.directChoice ? "div" : "label", "field");
   const caption = element("span", "", spec.label);
   caption.id = `setting-label-${++fieldId}`;
   label.append(caption);
+  if (spec.directChoice) {
+    const choices = element("div", "setting-choices");
+    choices.setAttribute("role", "group");
+    choices.setAttribute("aria-labelledby", caption.id);
+    const buttons = spec.choices.map((choice) => {
+      const [value, text] = choiceParts(choice);
+      const control = button(text, "submit");
+      control.value = value;
+      return control;
+    });
+    choices.append(...buttons);
+    const field = element("input");
+    field.type = "hidden";
+    label.append(field, choices);
+    const showSelected = (value) => {
+      for (const control of buttons) control.setAttribute("aria-pressed", String(control.value === value));
+    };
+    return { label, field, showSelected };
+  }
   const field = element(spec.choices ? "select" : "input");
   field.setAttribute("aria-labelledby", caption.id);
   field.required = spec.required !== false;

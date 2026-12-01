@@ -198,7 +198,7 @@ export function createRoutingView(device, settings, forms, routingControls) {
         panel.append(gain);
         bind((rows) => [rows[index].values[inputIndex]], (state) => valueFields(gain, {
           op: "matrix-gain", channel, token, specs: [matrixGainField(input)], prefix: [input],
-          ...state, canEdit,
+          ...state, canEdit, applyOnChange: true,
         }));
         return gain;
       });

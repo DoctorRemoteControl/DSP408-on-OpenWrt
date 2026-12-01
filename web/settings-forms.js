@@ -1,6 +1,6 @@
 import { t } from "./i18n.js";
 import { appendButton, button, displayDecimal, element, feedback, gainAtPosition, gainPosition,
-  makeField, readOnlyValues, sameNumericInput, showGainSliderValue, status, updateDbPreview } from "./settings-fields.js";
+  makeField, readOnlyValues, sameNumericInput, showGainSliderValue, status, submitOnChange, updateDbPreview } from "./settings-fields.js";
 
 export function createSettingForms(device, { onStatusUpdate, sameView, settingSupported }) {
   const { cachedSettings, handleWriteError, invalidateStatus, liveWrites, postSetting, queueTask,
@@ -47,12 +47,15 @@ export function createSettingForms(device, { onStatusUpdate, sameView, settingSu
   };
 
   function changeForm(panel, op, channel, token, getPayload, readBack, fieldValues, fields, action = t("Apply"),
-      fromCache = false, getSettingsVersion, prefix = [], { successMessage, onDraftChange, requireDraft = false, canEdit = () => true } = {}) {
+      fromCache = false, getSettingsVersion, prefix = [], { successMessage, onDraftChange, requireDraft = false,
+        canEdit = () => true, directChoice = false, applyOnChange = false } = {}) {
     const form = element("form", "control-form");
     form.dataset.op = op;
     const actions = element("div", "settings-actions");
     const apply = button(action, "submit", "apply");
     apply.disabled = device.busy;
+    actions.hidden = directChoice || applyOnChange;
+    form.toggleAttribute("data-auto-apply", applyOnChange);
     actions.append(apply);
     form.append(fields, actions);
     const result = status(form);
@@ -61,6 +64,7 @@ export function createSettingForms(device, { onStatusUpdate, sameView, settingSu
     let draftVersion;
     let needsRead = false;
     const controls = Array.from(fields.querySelectorAll("input, select"));
+    const choices = fields.querySelectorAll(".setting-choices button");
     const valuesOnScreen = () => controls.map(fieldValue);
     let confirmedFields = valuesOnScreen();
     let conflicts = new Set();
@@ -150,6 +154,7 @@ export function createSettingForms(device, { onStatusUpdate, sameView, settingSu
         (!getSettingsVersion || getSettingsVersion());
       fields.disabled = !editable;
       apply.disabled = !editable || (requireDraft && !hasDraft()) || Boolean(cachedSettings && device.busy);
+      for (const choice of choices) choice.disabled = apply.disabled;
     };
     registerForm(form, {
       key: JSON.stringify([op, channel, prefix]), snapshot, restoreDraft,
@@ -172,6 +177,8 @@ export function createSettingForms(device, { onStatusUpdate, sameView, settingSu
     form.addEventListener("submit", (event) => {
       event.preventDefault();
       if (!sameView(token) || !canEdit() || device.busy || sending || needsRead || !writableStatus() || !settingSupported(op, channel)) return;
+      const choice = directChoice ? event.submitter?.value : undefined;
+      if (directChoice && (!choice || choice === confirmedFields[0])) return;
       const version = draftVersion ?? getSettingsVersion?.();
       if ((getSettingsVersion && !version) || (requireDraft && !hasDraft())) return;
       if (needsReview()) {
@@ -180,18 +187,21 @@ export function createSettingForms(device, { onStatusUpdate, sameView, settingSu
         report("", t("Draft reviewed · Apply to send the displayed values"));
         return;
       }
-      const values = getPayload();
+      const values = directChoice ? [...prefix, choice] : getPayload();
       const view = document.getElementById(`view-${device.activeView}`);
       const submitButtons = view.querySelectorAll(".control-form button[type=submit]:enabled");
+      const autoFields = view.querySelectorAll(".control-form[data-auto-apply] > fieldset:enabled");
       sending = true;
       fields.disabled = true;
+      for (const other of autoFields) other.disabled = true;
       for (const submit of submitButtons) submit.disabled = true;
       report("pending", t("Sending change…"));
       void queueTask(async () => {
         let writeError;
         let confirmed;
         try {
-          if (liveWrites && (!sameView(token) || !writableStatus())) {
+          if (!sameView(token)) return;
+          if (liveWrites && !writableStatus()) {
             report("error", cachedSettings ? t("Channel settings are not ready") :
               t("Read the channel status under Common → Gain first"));
             return;
@@ -222,6 +232,9 @@ export function createSettingForms(device, { onStatusUpdate, sameView, settingSu
           return;
         } finally {
           sending = false;
+          for (const other of autoFields) {
+            if (other !== fields) other.disabled = !writableStatus();
+          }
           for (const submit of submitButtons) {
             if (submit !== apply) submit.disabled = !writableStatus();
           }
@@ -229,6 +242,7 @@ export function createSettingForms(device, { onStatusUpdate, sameView, settingSu
         enableForms(view);
       });
     });
+    if (applyOnChange) submitOnChange(form, fields);
     return (actual) => {
       if (needsRead) {
         needsRead = false;
@@ -246,7 +260,7 @@ export function createSettingForms(device, { onStatusUpdate, sameView, settingSu
   }
 
   function valueFields(panel, { op, channel, token, specs, values, readBack, prefix = [], action, fromCache,
-      getSettingsVersion, successMessage, onDraftChange, requireDraft, canEdit, readOnlyMessage }) {
+      getSettingsVersion, successMessage, onDraftChange, requireDraft, canEdit, readOnlyMessage, applyOnChange }) {
     if (!settingSupported(op, channel) || (!cachedSettings && !writableStatus())) {
       const update = readOnlyValues(panel, specs, values);
       panel.append(element("p", "control-feedback", readOnlyMessage ?? t("Read only")));
@@ -257,8 +271,9 @@ export function createSettingForms(device, { onStatusUpdate, sameView, settingSu
     const controls = specs.map((spec) => makeField(spec));
     for (const { label } of controls) fields.append(label);
     const fieldValues = (actual) => {
-      return controls.map(({ field }, index) => {
+      return controls.map(({ field, showSelected }, index) => {
         const value = String(actual[index] ?? "");
+        showSelected?.(value);
         let next = value;
         if (field.tagName === "SELECT") {
           const available = Array.from(field.options).some((item) => item.value === value);
@@ -273,7 +288,9 @@ export function createSettingForms(device, { onStatusUpdate, sameView, settingSu
     const payload = () => [...prefix, ...controls.map(({ field }, index) =>
       specs[index].storedDb ? String(specs[index].storedDb(field.value)) : fieldValue(field))];
     return changeForm(panel, op, channel, token, payload,
-      readBack, fieldValues, fields, action, fromCache, getSettingsVersion, prefix, { successMessage, onDraftChange, requireDraft, canEdit });
+      readBack, fieldValues, fields, action, fromCache, getSettingsVersion, prefix,
+      { successMessage, onDraftChange, requireDraft: requireDraft ?? applyOnChange, canEdit, applyOnChange,
+        directChoice: specs[0]?.directChoice });
   }
 
   function manualRead(parent, label, token, render, fromCache = false) {

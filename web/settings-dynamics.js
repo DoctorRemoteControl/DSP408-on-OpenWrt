@@ -139,7 +139,7 @@ async function populateDynamics(panel, config, channel, token, device, settings,
     return;
   }
   valueFields(panel, { op: config.op, channel, token, specs: layout.fields, values, readBack,
-    readOnlyMessage, fromCache: cachedSettings,
+    readOnlyMessage, fromCache: cachedSettings, applyOnChange: config.op !== "limiter",
     getSettingsVersion: (cachedSettings || device.host) ? () => settingsVersion : undefined });
 }
 
