@@ -3,6 +3,7 @@ from hashlib import sha256
 from io import BytesIO
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tarfile
@@ -102,7 +103,30 @@ class UpdateTest(unittest.TestCase):
                     opening = b'<body data-live-console="true" data-live-metering="true" data-live-edit-port="8443"'
                     self.assertIn(opening, data)
                     data = data.replace(opening, b"<body", 1)
+                if name.endswith(".html"):
+                    data = re.sub(rb'(?m)^ *<script type="importmap">[^\n]*</script>\n', b"", data)
+                    data = re.sub(rb'(\.(?:js|css))\?v=[0-9a-f]{12}', rb'\1', data)
                 self.assertEqual(sha256(data).hexdigest(), digest)
+
+    def test_account_console_versions_entry_assets_and_lazy_channel_modules(self):
+        files = console_files(b"binary", 8443)
+
+        def revision(name):
+            return sha256(files[f"www/{name}"][0]).hexdigest()[:12]
+
+        for name, script in (("devices.html", "app.js"), ("index.html", "app.js"),
+                             ("login.html", "accounts.js")):
+            page = files[f"www/{name}"][0].decode()
+            entry = f'<script type="module" src="./{script}?v={revision(script)}"'
+            css = f'href="./style.css?v={revision("style.css")}"'
+            self.assertIn(entry, page)
+            self.assertIn(css, page)
+            mapping = re.search(r'<script type="importmap">(.*?)</script>', page)
+            self.assertIsNotNone(mapping)
+            self.assertLess(mapping.start(), page.index(entry))
+            imports = json.loads(mapping[1])["imports"]
+            for module in ("settings-channel.js", "settings-forms.js", "console-adapter.js"):
+                self.assertEqual(imports[f"./{module}"], f"./{module}?v={revision(module)}")
 
     def test_update_compares_the_entire_served_release_file(self):
         body = b"x" * (175 * 1024)

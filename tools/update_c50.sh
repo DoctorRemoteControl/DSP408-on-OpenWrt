@@ -156,6 +156,8 @@ while IFS= read -r file; do
         fi
     fi
     chmod "$mode" "$unpacked/$file"
+    # Give changed entry pages current HTTP validators even when the archive is reproducible.
+    case "$file" in www/*.html) touch -m "$unpacked/$file" ;; esac
     printf '%s\n' "$file" >> "$unpacked/CHANGED_FILES"
 done < "$unpacked/UPDATE_FILES"
 

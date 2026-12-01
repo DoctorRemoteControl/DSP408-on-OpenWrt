@@ -55,6 +55,7 @@ trap 'exit 1' HUP INT TERM
     tar -xf -
     chmod 755 www www/cgi-bin www/cgi-bin/dsp init.dsp408
     find www -maxdepth 1 -type f -exec chmod 644 {{}} +
+    find www -maxdepth 1 -type f -name '*.html' -exec touch -m {{}} +
     chmod 600 httpd.auth server.key
     sh -n init.dsp408
     sh -n www/cgi-bin/dsp

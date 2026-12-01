@@ -1,10 +1,16 @@
 const assert = require("node:assert/strict");
+const { execFileSync } = require("node:child_process");
 const { readFile } = require("node:fs/promises");
 const path = require("node:path");
 const test = require("node:test");
 const { chromium } = require("playwright-core");
 
 const web = path.resolve(__dirname, "../web");
+const devicesPage = execFileSync("python3", ["-c", [
+  "import sys",
+  "from run_web_service import console_files",
+  'sys.stdout.buffer.write(console_files(b"browser fixture", 8443)["www/devices.html"][0])',
+].join("\n")], { cwd: __dirname });
 
 test("OpenWrt opens USB preset controls from the multi-device overview and forwards checked writes", async t => {
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
@@ -20,7 +26,8 @@ test("OpenWrt opens USB preset controls from the multi-device overview and forwa
   let active = "U01";
   await page.route("https://openwrt.test/**", async route => {
     const request = route.request();
-    const file = new URL(request.url()).pathname.slice(1);
+    const url = new URL(request.url());
+    const file = url.pathname.slice(1);
     const base = "cgi-bin/dsp/v1/devices";
     if (file.startsWith(base)) {
       const [id, operation] = file.slice(base.length + 1).split("/");
@@ -45,8 +52,8 @@ test("OpenWrt opens USB preset controls from the multi-device overview and forwa
       return json({ ok: true });
     }
     const isPage = file === "devices.html";
-    let body = await readFile(path.join(web, isPage ? "index.html" : file));
-    if (isPage) body = body.toString().replace("<body", '<body data-console-host="true"');
+    if (/\.(?:js|css)$/.test(file)) assert.match(url.searchParams.get("v") ?? "", /^[0-9a-f]{12}$/);
+    const body = isPage ? devicesPage : await readFile(path.join(web, file));
     await route.fulfill({ body, contentType: isPage ? "text/html" : file.endsWith(".css") ? "text/css" :
       file.endsWith(".svg") ? "image/svg+xml" : "text/javascript" });
   });

@@ -2,6 +2,7 @@
 
 from io import BytesIO
 from dataclasses import dataclass
+from hashlib import sha256
 from ipaddress import IPv4Address
 import json
 from pathlib import Path
@@ -90,6 +91,28 @@ def page_with_attributes(path: Path, attributes: bytes) -> bytes:
     return page
 
 
+def version_web_pages(files):
+    urls = {
+        "./" + name.removeprefix("www/"): "./" + name.removeprefix("www/") + "?v=" + sha256(data).hexdigest()[:12]
+        for name, (data, _) in files.items() if name.startswith("www/") and name.endswith((".js", ".css"))
+    }
+    imports = {source: url for source, url in urls.items() if source.endswith(".js")}
+    import_map = (b'<script type="importmap">' +
+                  json.dumps({"imports": imports}, sort_keys=True, separators=(",", ":")).encode() + b"</script>")
+
+    def version_reference(match):
+        source = match[2].decode("ascii")
+        return match[1] + urls.get(source, source).encode() + b'"'
+
+    for name, (page, mode) in files.items():
+        if not name.startswith("www/") or not name.endswith(".html"):
+            continue
+        page = re.sub(rb'\b((?:src|href)=")(\./[a-zA-Z0-9._-]+\.(?:js|css))"', version_reference, page)
+        page = re.sub(rb'(?m)^([ \t]*)<script\b(?=[^>]*\btype="module")',
+                      lambda match: match[1] + import_map + b"\n" + match[0], page, count=1)
+        files[name] = (page, mode)
+
+
 def console_files(binary: bytes | Path, https_port: int, project: Path = PROJECT):
     """Return the versioned program and web assets, without installation data."""
     web = project / "web"
@@ -122,6 +145,7 @@ def console_files(binary: bytes | Path, https_port: int, project: Path = PROJECT
     launcher = project / "dspctl"
     if launcher.is_file():
         files["dspctl"] = (launcher.read_bytes(), 0o700)
+    version_web_pages(files)
     return files
 
 
