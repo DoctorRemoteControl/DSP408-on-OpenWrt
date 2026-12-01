@@ -192,6 +192,7 @@ class AccountApiTest(unittest.TestCase):
         self.assertEqual(self.invoke("users", {"action": "enabled", "username": "sound", "enabled": "0"}, admin)[0], 200)
         rights = {"action": "save", "username": "sound", "role": "read", "area": "foyer"}
         self.assertEqual(self.invoke("users", rights, admin)[0], 200)
+        self.assertEqual(self.invoke("users", rights | {"enabled": ""}, admin)[0], 400)
         users = self.invoke("users", cookie=admin)[2]["users"]
         self.assertEqual([(user["enabled"], user["role"]) for user in users if user["username"] == "sound"], [(False, "read")])
         self.assertEqual(self.invoke("users", rights | {"username": "new", "password": "synthetic initial value"}, admin)[0], 400)

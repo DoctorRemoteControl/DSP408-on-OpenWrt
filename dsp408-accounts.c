@@ -2032,7 +2032,7 @@ static int update_user(struct store *store, const struct form *form)
 
     const char *area_id = field(form, FIELD_AREA), *enabled = field(form, FIELD_ENABLED), *password = field(form, FIELD_PASSWORD);
     struct user user = {0};
-    bool keep_enabled = existing && !*enabled;
+    bool keep_enabled = existing && !form->values[FIELD_ENABLED];
     if (!parse_role(field(form, FIELD_ROLE), &user.role) || (!keep_enabled && strcmp(enabled, "0") && strcmp(enabled, "1")) ||
         (role_uses_area(user.role) ? !identifier(area_id, false) : *area_id != '\0') ||
         !area_allows_role(find_area(store, area_id), user.role) ||
