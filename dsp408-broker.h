@@ -10,6 +10,7 @@ struct dsp_cache;
 struct dsp_loan {
     const struct dsp_cache *reviewed;
     bool require_independent_gain;
+    bool fader_guard;
     int control;
     int fd;
     int priority;

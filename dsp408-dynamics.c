@@ -1,4 +1,4 @@
-#include "dsp408.h"
+#include "dsp408-broker.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -529,6 +529,17 @@ int write_limiter(struct session *session, unsigned channel, const struct dynami
 {
     uint8_t body[2 + LIMITER_RECORD_SIZE] = { WRITE_LIMITER, (uint8_t)channel };
     encode_dynamics(body + 2, target);
+    if (session->loan && session->loan->fader_guard) {
+        struct block_location location = fir_limiter[channel - OUT_1];
+        uint8_t record[LIMITER_RECORD_SIZE];
+        int check = verify_fader_channel(session, channel, location.block * BLOCK_DATA_SIZE + location.offset,
+                                         record, sizeof(record));
+        if (check)
+            return check;
+        // The Fader controls the threshold and must preserve the other four values.
+        if (memcmp(record, body + 2, LIMITER_RECORD_SIZE - 2) != 0)
+            return FADER_CONTEXT_CHANGED;
+    }
     if (!write_ack(session, SET_LIMITER, channel, body))
         return 1;
 

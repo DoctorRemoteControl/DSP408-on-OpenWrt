@@ -85,6 +85,7 @@ enum { COMPACT_DYNAMICS_UNSUPPORTED = 10, COMPACT_TONE_SELECTOR_INVALID = 11, TE
 enum { LINK_READ_UNSUPPORTED = 13, MINI_LINKS_UNSUPPORTED = 14,
        LINK_EDIT_UNSUPPORTED = 15, LINK_EDIT_CONFLICT = 16, LINK_EDIT_TAP_LIMIT = 17, LINK_EDIT_INTERRUPTED = 18 };
 enum { MATRIX_ROW_CHANGED = 19, PEQ_BAND_CHANGED = 20, PEQ_SETTINGS_UNSUPPORTED = 21 };
+enum { FADER_CONTEXT_CHANGED = 22 };
 enum { SHA256_HEX_SIZE = 64 };
 enum { TEST_TONE_SINE_SELECTOR_MAX = 30 };
 enum { MODE_IIR = 0, MODE_FIR = 1 };
@@ -335,6 +336,8 @@ bool parse_input_compressor(char *const args[], unsigned *channel, struct input_
 int read_output_dynamics(struct session *session, const char *name, bool compressor, bool json);
 int read_gates(struct session *session, const char *name, bool json);
 int read_input_compressors(struct session *session, const char *name, bool json);
+int verify_fader_channel(struct session *session, unsigned channel, unsigned address,
+                         uint8_t *record, unsigned size);
 int write_limiter(struct session *session, unsigned channel, const struct dynamics *target);
 int write_gate(struct session *session, unsigned channel, const struct gate *target);
 int write_input_compressor(struct session *session, unsigned channel, const struct input_compressor *target);

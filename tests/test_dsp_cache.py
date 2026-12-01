@@ -789,6 +789,51 @@ class DspCacheTest(unittest.TestCase):
         self.assertNotEqual(updated["settings_version"], current["settings_version"])
         self.assertEqual(self.dsp.connections, 1)
 
+    def test_fader_gain_checks_native_value_and_links_before_writing(self):
+        self.start_worker()
+        snapshot = self.ready()
+        form = {"channel": "Out8", "value": -14.1, "fader_guard": "1"}
+        self.call("gain", "POST", form=form, expected=400)
+        form["settings_version"] = snapshot["settings_version"]
+        result = self.call("gain", "POST", form=form)
+        self.assertEqual(result["readback"], {"id": "Out8", "gain_db": -14.1})
+
+        form["settings_version"] = self.call("cached-status")["settings_version"]
+        self.dsp.write_record(28 * 50 + 24, b"\xc8\x00")  # The device changed gain to -8 dB.
+        before = len(self.dsp.commands)
+        self.call("gain", "POST", form=form, expected=409)
+        self.assertEqual(self.dsp.commands[before:], [*FIR_OUTPUT_LINK_READS, b"\x27\x1c"])
+        current = self.call("cached-status")
+        self.assertEqual(current["status"]["channels"][-1]["gain_db"], -8)
+
+        form["settings_version"] = current["settings_version"]
+        self.dsp.write_record(674 + 108, (0x82).to_bytes(2, "little"))
+        self.dsp.write_record(674 + 108 * 7, b"\0\0")
+        before = len(self.dsp.commands)
+        self.call("gain", "POST", form=form, expected=409)
+        self.assertEqual(self.dsp.commands[before:], FIR_OUTPUT_LINK_READS)
+
+    def test_fader_limiter_changes_only_the_reviewed_split_record_threshold(self):
+        self.start_worker()
+        self.ready()
+        snapshot = self.call("limiters-json")
+        out6 = snapshot["outputs"][5]
+        form = {"channel": "Out6", "value": -9.5, "fader_guard": "1", "arg1": out6["ratio"],
+                "arg2": out6["attack_ms"], "arg3": out6["release_ms"], "arg4": out6["knee_db"],
+                "settings_version": snapshot["settings_version"]}
+        self.call("limiter", "POST", form=form | {"arg1": out6["ratio"] - 1}, expected=409)
+        form["settings_version"] = self.call("limiters-json")["settings_version"]
+        self.call("limiter", "POST", form=form)
+        current = self.call("limiters-json")
+        self.assertEqual(current["outputs"][5], out6 | {"threshold_db": -9.5})
+
+        form["settings_version"] = current["settings_version"]
+        self.dsp.write_record(address(LIMITER_LOCATIONS[5]), b"\x07\0")
+        before = len(self.dsp.commands)
+        self.call("limiter", "POST", form=form, expected=409)
+        self.assertEqual(self.dsp.commands[before:], [*FIR_OUTPUT_LINK_READS, b"\x27\x17", b"\x27\x18"])
+        self.assertEqual(self.call("limiters-json")["outputs"][5]["ratio"], 7)
+
     def test_versioned_fir_mode_and_import_reject_edits_from_before_preset_recall(self):
         self.dsp.presets[2][0x0B][BLOCK_PREFIX + 36] = 1
         self.start_worker()

@@ -336,6 +336,7 @@ function request(url, options, meterIsCurrent, timeoutMs = requestTimeoutMs) {
   }
   const send = () => {
     if (meterIsCurrent && !meterIsCurrent()) return;
+    options?.validateFaderBinding?.();
     // Direct operations confirm their own firmware and settings.
     const directWrite = ["test-tone-source", "test-tone-sine", "link-edit-preview", "link-edit-apply"]
       .some((operation) => url === operationUrl(operation));
@@ -364,7 +365,15 @@ function request(url, options, meterIsCurrent, timeoutMs = requestTimeoutMs) {
 
 async function fetchDsp(url, options, timeoutMs = requestTimeoutMs) {
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), timeoutMs);
+  const callerSignal = options?.signal;
+  const abort = () => controller.abort(callerSignal.reason);
+  if (callerSignal?.aborted) abort();
+  else callerSignal?.addEventListener("abort", abort, { once: true });
+  let timedOut = false;
+  const timeout = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
   try {
     if (host) return await hostModule.hostRequest(host, url, options, controller.signal);
     const response = await fetch(url, { ...options, cache: "no-store", signal: controller.signal });
@@ -385,7 +394,7 @@ async function fetchDsp(url, options, timeoutMs = requestTimeoutMs) {
     }
     return data;
   } catch (error) {
-    if (controller.signal.aborted) {
+    if (timedOut && !callerSignal?.aborted) {
       throw new Error(t("The router took too long to respond"));
     }
     if (!host && error instanceof TypeError) {
@@ -394,6 +403,7 @@ async function fetchDsp(url, options, timeoutMs = requestTimeoutMs) {
     throw error;
   } finally {
     clearTimeout(timeout);
+    callerSignal?.removeEventListener("abort", abort);
   }
 }
 
@@ -1131,10 +1141,12 @@ document.querySelector(".preview").hidden = !previewMode;
 document.addEventListener("visibilitychange", () => scheduleRead(0));
 window.addEventListener("pagehide", () => {
   pageIsAway = true;
+  if (activeView === "faders") syncSettings();
   scheduleRead(0);
 });
 window.addEventListener("pageshow", () => {
   pageIsAway = false;
+  if (activeView === "faders") syncSettings();
   scheduleRead(0);
 });
 if (host && !host.state.connected) {
@@ -1172,6 +1184,10 @@ const consoleDevice = {
   get busy() { return Boolean(settingsTask); },
   get pendingWork() { return [settingsTask, overviewWrite, readInFlight, cachedReadInFlight].filter(Boolean); },
   get presetName() { return preset.textContent; },
+  get targetIdentity() {
+    if (pageIsAway || (host && (host.transitioning || !host.state.connected))) return null;
+    return JSON.stringify([location.origin, host?.state.deviceId, host?.state.identity, host?.state.target]);
+  },
   selectView(view) {
     activeView = view;
   },
@@ -1191,6 +1207,40 @@ const consoleDevice = {
 };
 
 if (!host || host.state.connected) syncSettings = mountSettings(consoleDevice);
+else {
+  const openProfiles = document.querySelector("#open-offline-faders");
+  const profiles = document.querySelector("#offline-faders");
+  if (openProfiles && profiles) {
+    openProfiles.hidden = false;
+    let dispose;
+    openProfiles.addEventListener("click", async () => {
+      if (dispose) {
+        if (profiles.querySelector("[data-fader-draft]") && !window.confirm(t("Discard unapplied changes?"))) return;
+        dispose();
+        dispose = undefined;
+        profiles.hidden = true;
+        openProfiles.setAttribute("aria-expanded", "false");
+        return;
+      }
+      openProfiles.disabled = true;
+      try {
+        const { mountFaders } = await import("./settings-faders.js");
+        dispose = mountFaders(profiles, {
+          describe: () => ({ deviceId: null, label: t("No DSP connected"), channels: [] }),
+          capture: async () => { throw new Error(t("No DSP connected")); },
+          disarm() {},
+        });
+        profiles.hidden = false;
+        openProfiles.setAttribute("aria-expanded", "true");
+      } catch {
+        profiles.textContent = t("Could not load this view.");
+        profiles.hidden = false;
+      } finally {
+        openProfiles.disabled = false;
+      }
+    });
+  }
+}
 
 function showAssistantDevice() {
   const label = document.getElementById("assistant-device");

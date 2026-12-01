@@ -23,12 +23,13 @@
 enum { FORM_LIMIT = 512, RESPONSE_LIMIT = 16 * 1024 };
 enum {
     FIELD_OP, FIELD_CHANNEL, FIELD_VALUE, FIELD_ARG1, FIELD_SETTINGS_VERSION = FIELD_ARG1 + 7,
-    FIELD_READBACK, FIELD_OCCUPIED, FIELD_COUNT
+    FIELD_READBACK, FIELD_OCCUPIED, FIELD_FADER_GUARD, FIELD_COUNT
 };
 enum {
     HAS_OP = 1u << FIELD_OP, HAS_CHANNEL = 1u << FIELD_CHANNEL, HAS_VALUE = 1u << FIELD_VALUE,
     HAS_ARG1 = 1u << FIELD_ARG1, HAS_SETTINGS_VERSION = 1u << FIELD_SETTINGS_VERSION,
-    HAS_READBACK = 1u << FIELD_READBACK, HAS_OCCUPIED = 1u << FIELD_OCCUPIED
+    HAS_READBACK = 1u << FIELD_READBACK, HAS_OCCUPIED = 1u << FIELD_OCCUPIED,
+    HAS_FADER_GUARD = 1u << FIELD_FADER_GUARD
 };
 enum {
     CHANNEL_WRITE_FIELDS = HAS_OP | HAS_CHANNEL | HAS_VALUE,
@@ -39,7 +40,7 @@ enum {
 
 static const char *const form_keys[FIELD_COUNT] = {
     "op", "channel", "value", "arg1", "arg2", "arg3", "arg4", "arg5", "arg6", "arg7",
-    "settings_version", "readback", "occupied"
+    "settings_version", "readback", "occupied", "fader_guard"
 };
 
 static const struct read_operation {
@@ -268,6 +269,11 @@ static bool accepts_settings_version(enum mode mode)
            mode == SET_LIMITER || mode == SET_FIR_MODE || mode == SET_FIR_GENERATOR || setting_readback_option(mode) != NULL;
 }
 
+static bool accepts_fader_guard(enum mode mode)
+{
+    return mode == SET_GAIN || mode == SET_LIMITER;
+}
+
 static enum mode find_write(const char *operation)
 {
     for (enum mode mode = SET_GAIN; mode <= SET_FIR_MODE; mode++)
@@ -382,7 +388,8 @@ static int respond_api_index(bool write_enabled, bool has_meter_socket, bool usb
             printf("%s\"%s\":{\"form\":", mode == SET_GAIN ? "" : ",", write_operation_name(mode));
             print_api_parameters(write_fields(mode));
             unsigned optional = (accepts_settings_version(mode) ? HAS_SETTINGS_VERSION : 0) |
-                                (setting_readback_option(mode) ? HAS_READBACK : 0);
+                                (setting_readback_option(mode) ? HAS_READBACK : 0) |
+                                (has_meter_socket && accepts_fader_guard(mode) ? HAS_FADER_GUARD : 0);
             if (optional) {
                 fputs(",\"optional_form\":", stdout);
                 print_api_parameters(optional);
@@ -1110,6 +1117,7 @@ static int run_service_request(const char *binary, const char *address, const ch
     struct dsp_cache cache;
     const uint8_t *cached_config = NULL;
     const char *settings_version = values[FIELD_SETTINGS_VERSION];
+    bool fader_guard = (fields & HAS_FADER_GUARD) != 0;
     bool recall = write && strcmp(values[FIELD_OP], "preset-recall") == 0;
     bool store = write && strcmp(values[FIELD_OP], "preset-store") == 0;
     bool tone_source = write && strcmp(values[FIELD_OP], "test-tone-source") == 0;
@@ -1179,6 +1187,12 @@ static int run_service_request(const char *binary, const char *address, const ch
         }
         if (accepts_settings_version(mode))
             operands |= fields & HAS_SETTINGS_VERSION;
+        if (fader_guard) {
+            if (!meter_socket || usb || !accepts_fader_guard(mode) || !settings_version ||
+                strcmp(values[FIELD_FADER_GUARD], "1") != 0)
+                return response_error("400 Bad Request", "A Fader write needs a reviewed DSP settings snapshot.");
+            operands |= HAS_FADER_GUARD;
+        }
         if (fields != operands)
             return response_error("400 Bad Request", "Invalid request.");
 
@@ -1189,7 +1203,7 @@ static int run_service_request(const char *binary, const char *address, const ch
             return response_error("400 Bad Request", "Invalid channel or value.");
         const char *requested_readback = broker_only ? NULL : getenv("HTTP_X_DSP408_READBACK");
         readback = readback_option &&
-                   (form_readback || (requested_readback && strcmp(requested_readback, "1") == 0));
+                   (form_readback || fader_guard || (requested_readback && strcmp(requested_readback, "1") == 0));
         args[1] = readback ? readback_option : settings[mode].option;
         args[next_arg++] = channels[channel];
         for (unsigned field = FIELD_VALUE; field < field_end; field++)
@@ -1292,6 +1306,7 @@ static int run_service_request(const char *binary, const char *address, const ch
                 }
                 if (settings_version || scoped_volume)
                     loan.reviewed = &cache;
+                loan.fader_guard = fader_guard;
                 if (crossover_write || scoped_volume) {
                     const char *target = values[FIELD_CHANNEL];
                     if (!cached_output_independent(cache.config, find_channel(target, strlen(target)))) {
@@ -1359,12 +1374,13 @@ static int run_service_request(const char *binary, const char *address, const ch
                                (status == PRESET_SLOT_CHANGED || status == PRESET_OCCUPANCY_CHANGED);
         bool link_conflict = write && (status == CROSSOVER_CHANNEL_LINKED || status == COMPACT_CHANNEL_LINKED);
         bool peq_observed = write && (status == PEQ_BAND_CHANGED || status == PEQ_SETTINGS_UNSUPPORTED);
+        bool fader_observed = fader_guard && status == FADER_CONTEXT_CHANGED;
         bool matrix_observed = write && (status == MATRIX_ROW_CHANGED ||
                                          (status == MATRIX_SETTINGS_UNSUPPORTED && !loan.reviewed));
-        bool healthy = status == 0 || status == 2 || preset_conflict || link_conflict || peq_observed || matrix_observed ||
+        bool healthy = status == 0 || status == 2 || preset_conflict || link_conflict || peq_observed || matrix_observed || fader_observed ||
                        status == MATRIX_SETTINGS_UNSUPPORTED || status == CROSSOVER_SETTINGS_UNSUPPORTED ||
                        (!write && (status == FIR_COEFFICIENTS_UNAVAILABLE || status == DSP_SYSTEM_INFO_UNAVAILABLE));
-        const struct dsp_capture *verified = status == 0 || preset_conflict || link_conflict || peq_observed || matrix_observed ? capture : NULL;
+        const struct dsp_capture *verified = status == 0 || preset_conflict || link_conflict || peq_observed || matrix_observed || fader_observed ? capture : NULL;
         if (finish_dsp_session(&loan, healthy, verified, recall && status == 0) != 0 &&
             (status == 0 || verified))
             status = 1;
@@ -1392,6 +1408,8 @@ static int run_service_request(const char *binary, const char *address, const ch
         return response_error("409 Conflict", "The selected EQ band contains unsupported settings.");
     if (write && status == MATRIX_ROW_CHANGED)
         return response_error("409 Conflict", "The matrix row changed on the DSP. Review the current routing and gains.");
+    if (fader_guard && status == FADER_CONTEXT_CHANGED)
+        return response_error("409 Conflict", "DSP settings changed. Review the current values before applying again.");
     if (write && status == MATRIX_SETTINGS_UNSUPPORTED)
         return response_error("409 Conflict", "The DSP reports matrix settings outside the supported range.");
     if (links && status == LINK_READ_UNSUPPORTED)

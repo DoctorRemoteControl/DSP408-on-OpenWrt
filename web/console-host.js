@@ -190,5 +190,6 @@ export function hostRequest(host, url, options, signal) {
     ? new Blob([payload], { type: "text/plain" })
     : payload instanceof Blob ? payload : Object.fromEntries(new URLSearchParams(payload));
   return host.adapter.request(operation, { method, query: Object.fromEntries(request.searchParams), body, signal,
-    deviceId: host.state.deviceId, identity: host.state.identity });
+    deviceId: host.state.deviceId, identity: host.state.identity,
+    ...(options?.faderBinding === true ? { faderBinding: true } : {}) });
 }

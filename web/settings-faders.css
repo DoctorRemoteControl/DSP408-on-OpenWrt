@@ -1,0 +1,240 @@
+.fader-workspace {
+  display: grid;
+  gap: .85rem;
+  min-width: 0;
+  margin-block: .6rem 1rem;
+}
+
+.fader-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: .65rem 1rem;
+}
+
+.fader-profile-name,
+.fader-hint,
+.fader-empty {
+  color: var(--muted);
+  font-size: .86rem;
+  overflow-wrap: anywhere;
+}
+
+.fader-workspace .control-feedback {
+  margin: 0;
+}
+
+.fader-workspace .control-feedback:empty {
+  display: none;
+}
+
+.fader-controls {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  gap: .6rem;
+}
+
+.fader-control {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: .4rem .8rem;
+  min-width: 0;
+  padding: .65rem .8rem;
+  border: 1px solid var(--line);
+  border-radius: .35rem;
+  background: var(--surface-deep);
+}
+
+.fader-control-name {
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.fader-control-value {
+  color: var(--accent);
+  font: .9rem var(--mono);
+}
+
+.fader-control input[type="range"] {
+  grid-column: 1 / -1;
+  width: 100%;
+  min-height: 2rem;
+  margin: 0;
+}
+
+.fader-control input[type="checkbox"] {
+  grid-column: 2;
+  justify-self: end;
+}
+
+.fader-targets {
+  display: grid;
+  gap: .4rem;
+  min-width: 0;
+}
+
+.fader-preview-scroll {
+  min-width: 0;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: .35rem;
+}
+
+.fader-preview {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: start;
+  font-size: .84rem;
+}
+
+.fader-preview :is(th, td) {
+  padding: .45rem .55rem;
+  text-align: start;
+}
+
+.fader-preview thead {
+  color: var(--muted);
+  background: var(--surface);
+}
+
+.fader-preview tbody tr {
+  border-top: 1px solid var(--line);
+  background: var(--surface-deep);
+}
+
+.fader-preview tbody th {
+  min-width: 8rem;
+  overflow-wrap: anywhere;
+}
+
+.fader-preview tbody td {
+  font: .8rem var(--mono);
+  white-space: nowrap;
+}
+
+.fader-preview small,
+.fader-list-label small {
+  display: block;
+  color: var(--muted);
+  font-size: .78rem;
+  font-weight: 400;
+}
+
+.fader-preview tr[data-state="confirmed"] td:last-child {
+  color: var(--mint);
+}
+
+.fader-preview tr:is([data-state="unverified"], [data-state="not-sent"]) td:last-child {
+  color: var(--amber);
+}
+
+.fader-preview tr[data-state="failed"] td:last-child {
+  color: var(--red);
+}
+
+.fader-panel {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: .35rem;
+  background: var(--surface);
+}
+
+.fader-panel summary {
+  padding: .7rem .8rem;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.fader-panel summary:hover {
+  color: var(--accent);
+}
+
+.fader-panel-content,
+.fader-editor-section,
+.fader-form,
+.fader-node-inputs {
+  display: grid;
+  gap: .65rem;
+  min-width: 0;
+}
+
+.fader-panel-content {
+  padding: .2rem .8rem .8rem;
+}
+
+.fader-editor-section + .fader-editor-section {
+  padding-top: .65rem;
+  border-top: 1px solid var(--line);
+}
+
+.fader-profile-form,
+.fader-node-input {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: .55rem;
+}
+
+.fader-profile-form .field,
+.fader-node-input .field {
+  flex: 1 1 10rem;
+  min-width: 0;
+}
+
+.fader-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9.5rem), 1fr));
+  align-items: end;
+  gap: .55rem;
+}
+
+.fader-fields > .fader-fields,
+.fader-fields > .fader-node-inputs {
+  grid-column: 1 / -1;
+}
+
+.fader-workspace :is(input, select, textarea) {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.fader-node-inputs > button {
+  justify-self: start;
+}
+
+.fader-edit-list {
+  display: grid;
+  gap: .4rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.fader-edit-list:empty {
+  display: none;
+}
+
+.fader-edit-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .4rem .7rem;
+  min-width: 0;
+  padding: .35rem .5rem;
+  border: 1px solid var(--line);
+  background: var(--surface-deep);
+}
+
+.fader-list-label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.fader-json {
+  width: 100%;
+  resize: vertical;
+  font: .86rem/1.45 var(--mono);
+}

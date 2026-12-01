@@ -1366,8 +1366,10 @@
                   "channel": {"$ref": "#/components/schemas/ChannelId"},
                   "value": {"title": "Gain in dB", "type": "number", "minimum": -60, "maximum": 12},
                   "readback": {"$ref": "#/components/schemas/WriteReadback"},
-                  "settings_version": {"$ref": "#/components/schemas/SettingsVersion"}
+                  "settings_version": {"$ref": "#/components/schemas/SettingsVersion"},
+                  "fader_guard": {"$ref": "#/components/schemas/FaderGuard"}
                 },
+                "dependentRequired": {"fader_guard": ["settings_version"]},
                 "additionalProperties": false
               }
             }
@@ -1795,6 +1797,7 @@
                 "required": ["channel", "value", "arg1", "arg2", "arg3", "arg4"],
                 "properties": {
                   "settings_version": {"$ref": "#/components/schemas/SettingsVersion"},
+                  "fader_guard": {"$ref": "#/components/schemas/FaderGuard"},
                   "channel": {
                     "type": "string",
                     "enum": ["Out1", "Out2", "Out3", "Out4", "Out5", "Out6", "Out7", "Out8"]
@@ -1805,6 +1808,7 @@
                   "arg3": {"title": "Release in ms", "type": "integer", "minimum": 10, "maximum": 3000},
                   "arg4": {"title": "Knee setting", "type": "integer", "minimum": 0, "maximum": 12}
                 },
+                "dependentRequired": {"fader_guard": ["settings_version"]},
                 "additionalProperties": false
               }
             }
@@ -2585,6 +2589,11 @@
         "type": "string",
         "const": "1"
       },
+      "FaderGuard": {
+        "description": "Use the FIR408 LAN broker to check the current raw record and channel links against the reviewed snapshot before a Fader write. Limiter writes preserve the other four values.",
+        "type": "string",
+        "const": "1"
+      },
       "ApiIndex": {
         "type": "object",
         "required": ["version", "openapi", "write_enabled", "read", "write"],
@@ -2625,7 +2634,7 @@
                         "enum": ["channel", "value", "arg1", "arg2", "arg3", "arg4", "arg5", "arg6", "arg7"]
                       }
                     },
-                    "optional_form": {"enum": [["settings_version"], ["readback"], ["settings_version", "readback"], ["arg1", "settings_version"]]}
+                    "optional_form": {"enum": [["settings_version"], ["readback"], ["settings_version", "readback"], ["arg1", "settings_version"], ["settings_version", "fader_guard"], ["settings_version", "readback", "fader_guard"]]}
                   },
                   "additionalProperties": false
                 },

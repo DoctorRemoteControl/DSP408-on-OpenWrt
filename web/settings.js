@@ -39,6 +39,7 @@ export function mountSettings(device) {
   const eqControls = document.querySelector("#eq-controls");
   const dynamicsControls = document.querySelector("#dynamics-controls");
   const presetControls = document.querySelector("#preset-controls");
+  const faderControls = document.querySelector("#fader-controls");
   const crossoverSelection = {
     channel: outputIds[0],
     select(channel) {
@@ -220,7 +221,7 @@ export function mountSettings(device) {
   }
 
   const viewRoots = { channel: channelControls, routing: routingControls, eq: eqControls, crossover: crossoverControls,
-    dynamics: dynamicsControls, presets: presetControls, diagnostics: diagnosticControls };
+    dynamics: dynamicsControls, presets: presetControls, diagnostics: diagnosticControls, faders: faderControls };
   const loadViews = {
     async channel() {
       const [{ createChannelView }, forms] = await Promise.all([import("./settings-channel.js"), loadForms()]);
@@ -249,6 +250,18 @@ export function mountSettings(device) {
     async presets() {
       const { createPresetsView } = await import("./settings-diagnostics.js");
       return createPresetsView(device, settings, presetControls);
+    },
+    async faders() {
+      const [{ mountFaders }, { createFaderRuntime }] = await Promise.all([
+        import("./settings-faders.js"), import("./fader-runtime.js"),
+      ]);
+      return () => {
+        const token = beginView();
+        const runtime = createFaderRuntime(device, { ...settings, isCurrent: () => sameView(token) });
+        const dispose = mountFaders(faderControls, runtime);
+        const stop = onStatusUpdate(() => dispose.sync?.());
+        return () => { stop(); dispose(); };
+      };
     },
   };
   for (const kind of ["gate", "compressor", "limiter", "delay"]) {
@@ -305,7 +318,7 @@ export function mountSettings(device) {
   function hasViewDrafts(view) {
     const root = viewRoots[view];
     const presetName = root?.querySelector("[data-preset-draft]");
-    return Boolean(root && (forms?.hasDrafts(root) || root.querySelector(".eq-band-list .draft, .eq-point.draft") ||
+    return Boolean(root && (forms?.hasDrafts(root) || root.querySelector(".eq-band-list .draft, .eq-point.draft, [data-fader-draft]") ||
       (presetName && presetName.value !== presetName.defaultValue)));
   }
 

@@ -1656,9 +1656,33 @@ int write_matrix(struct session *session, const struct compact_dsp_profile *comp
     return 0;
 }
 
+int verify_fader_channel(struct session *session, unsigned channel, unsigned address,
+                         uint8_t *record, unsigned size)
+{
+    unsigned first = channel < OUT_1 ? IN_A : OUT_1;
+    unsigned count = channel < OUT_1 ? OUT_1 : OUTPUT_COUNT;
+    uint16_t links[OUTPUT_COUNT];
+    if (query_link_bank(session, false, first, count, links))
+        return 1;
+    if (!compact_link_bank_valid(links, count) || !compact_channel_independent(links, count, channel - first))
+        return COMPACT_CHANNEL_LINKED;
+    if (query_record(session, address, record, size))
+        return 1;
+    if (memcmp(record, session->loan->reviewed->config + address, size) != 0)
+        return FADER_CONTEXT_CHANGED;
+    return 0;
+}
+
 int write_setting(struct session *session, enum mode mode, unsigned channel, unsigned target, bool json)
 {
-    if (mode == SET_GAIN && session->loan && session->loan->require_independent_gain) {
+    struct block_location location = fir_gain[channel];
+    if (mode == SET_GAIN && session->loan && session->loan->fader_guard) {
+        uint8_t record[2];
+        int check = verify_fader_channel(session, channel, location.block * BLOCK_DATA_SIZE + location.offset,
+                                         record, sizeof(record));
+        if (check)
+            return check;
+    } else if (mode == SET_GAIN && session->loan && session->loan->require_independent_gain) {
         uint16_t links[OUTPUT_COUNT];
         if (query_link_bank(session, false, OUT_1, OUTPUT_COUNT, links))
             return 1;
@@ -1672,7 +1696,6 @@ int write_setting(struct session *session, enum mode mode, unsigned channel, uns
     if (!write_ack(session, mode, channel, body))
         return 1;
 
-    struct block_location location = fir_gain[channel];
     if (mode == SET_MUTE) {
         location.block = MUTE_BLOCK;
     } else if (mode == SET_DELAY) {

@@ -1,9 +1,10 @@
 import { consoleMessages } from "./messages-console.js";
 import { settingsMessages } from "./messages-settings.js";
 import { wlanMessages } from "./messages-wlan.js";
+import faderMessages from "./messages-faders.js";
 
 const messages = {
-  ...consoleMessages, ...settingsMessages, ...wlanMessages,
+  ...consoleMessages, ...settingsMessages, ...wlanMessages, ...faderMessages,
   "DSP408 · Control Panel": "DSP408 · Bedienkonsole",
   "DSP408 · Live Meters": "DSP408 · Live-Pegel",
   "Test mode": "Testbetrieb",

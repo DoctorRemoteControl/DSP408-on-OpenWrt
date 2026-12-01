@@ -68,7 +68,7 @@ export function channelProcessor(device, channel, kind) {
   return config && device.canRead(config.api, channel) ? config : undefined;
 }
 
-function processorLayout(config, device, firmware = device.firmware) {
+export function processorLayout(config, device, firmware = device.firmware) {
   return config === limiter && device.host && !/^FIR408/i.test(firmware) ? fixedLimiter : config;
 }
 

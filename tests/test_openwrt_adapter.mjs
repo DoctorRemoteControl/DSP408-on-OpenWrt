@@ -6,7 +6,7 @@ const ready = body => new Response(JSON.stringify(body));
 const tcpChannels = ["InA", "InB", "Out1", "Out2", "Out3", "Out4"].map(id => ({ id, level_db: -12 }));
 const usbChannels = ["InA", "InB", "InC", "InD", "Out1", "Out2", "Out3", "Out4"].map(id => ({ id, level_db: -27 }));
 
-async function makeHost(t, { readOnly = false, singleDevice = false, offline = false } = {}) {
+async function makeHost(t, { readOnly = false, singleDevice = false, offline = false, faderGuard = false } = {}) {
   const calls = [];
   const devices = [{ id: "amp", label: "Rack amplifier", transport: "tcp" },
     { id: "mini", label: "Stage Mini", transport: "usb" }];
@@ -20,7 +20,8 @@ async function makeHost(t, { readOnly = false, singleDevice = false, offline = f
     }
     if (!op) return ready({ write_enabled: !readOnly,
       read: { "presets-json": {}, "active-preset-slot": {}, "crossovers-json": {}, "peq-json": {} },
-      write: { gain: {}, "preset-recall": {}, "preset-store": {} } });
+      write: { gain: faderGuard ? { optional_form: ["settings_version", "readback", "fader_guard"] } : {},
+        "preset-recall": {}, "preset-store": {} } });
     if (op === "capabilities") return ready({ firmware: "4x4MINI V010", preset_write: !readOnly, preset_slots: ["F00", "U01"],
       write_channels: { "--set-gain": [], "--set-mute": [] } });
     if (op === "presets-json") return ready({ firmware: "4x4MINI V010", active_name: "Stage",
@@ -107,4 +108,24 @@ test("read-only HTTP metadata suppresses device writes", async t => {
   assert.equal((await host.describe()).readOnly, true);
   assert.deepEqual((await host.request("capabilities")).write_channels["--set-gain"], []);
   await assert.rejects(host.request("gain", { method: "POST", body: { channel: "Out1", value: "-2" } }));
+});
+
+test("Fader gain writes use the advertised versioned broker guard", async t => {
+  const { host, calls } = await makeHost(t, { faderGuard: true });
+  await host.describe();
+  const body = { channel: "Out1", value: "-2", settings_version: "31" };
+  await assert.rejects(host.request("gain", { method: "POST", faderBinding: true,
+    body: { channel: "Out1", value: "-2" } }));
+  await host.request("gain", { method: "POST", faderBinding: true, body });
+  const posts = calls.filter(call => call.options.method === "POST");
+  assert.equal(posts.length, 1);
+  assert.deepEqual(Object.fromEntries(posts[0].options.body), { ...body, fader_guard: "1" });
+});
+
+test("Fader gain writes never fall back to an older router endpoint", async t => {
+  const { host, calls } = await makeHost(t);
+  await host.describe();
+  await assert.rejects(host.request("gain", { method: "POST", faderBinding: true,
+    body: { channel: "Out1", value: "-2", settings_version: "31" } }));
+  assert(!calls.some(call => call.options.method === "POST"));
 });

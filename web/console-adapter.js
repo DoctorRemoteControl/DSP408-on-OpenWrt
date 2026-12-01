@@ -286,7 +286,7 @@ export function createHost() {
         return disconnected;
       }
     },
-    async request(operation, { method = "GET", query, body, signal, deviceId, identity } = {}) {
+    async request(operation, { method = "GET", query, body, signal, deviceId, identity, faderBinding = false } = {}) {
       const connection = current;
       if (!connection || !/^[a-z0-9-]+$/.test(operation)) throw new Error(t("No device available"));
       if ((deviceId !== undefined && deviceId !== connection.deviceId) ||
@@ -312,6 +312,12 @@ export function createHost() {
         }
       } else if (method !== "POST" || !connection.writes.includes(operation)) {
         throw new Error(t("Unavailable for this device connection"));
+      } else if (faderBinding) {
+        if ((operation !== "gain" && operation !== "limiter") || !body?.settings_version ||
+            !connection.nativeWrites[operation]?.optional_form?.includes("fader_guard")) {
+          throw new Error(t("Unavailable for this device connection"));
+        }
+        body = { ...body, fader_guard: "1" };
       } else if (presetWrites.includes(operation)) {
         return writePreset(connection, root, operation, body, signal);
       } else if (body && !(body instanceof Blob) && ["gain", "mute", "delay", "phase", "name", "crossover"].includes(operation)) {
