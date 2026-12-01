@@ -292,3 +292,17 @@
   background: var(--surface-deep);
   cursor: default;
 }
+.surface-admin-forms textarea {
+  width: 100%;
+  min-width: 0;
+  min-height: 8rem;
+  box-sizing: border-box;
+  font: inherit;
+  font-family: var(--font-mono, monospace);
+  resize: vertical;
+}
+
+.surface-grant-elements {
+  display: grid;
+  gap: .35rem;
+}

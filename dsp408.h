@@ -331,6 +331,7 @@ int write_fir_import(struct session *session, unsigned channel, const struct fir
 
 // Gates, compressors and limiters
 bool parse_limiter(char *const args[], unsigned *channel, struct dynamics *target);
+bool parse_limiter_threshold(const char *text, unsigned *raw);
 bool parse_gate(char *const args[], unsigned *channel, struct gate *target);
 bool parse_input_compressor(char *const args[], unsigned *channel, struct input_compressor *target);
 int read_output_dynamics(struct session *session, const char *name, bool compressor, bool json);

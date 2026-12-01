@@ -53,6 +53,7 @@ test: $(BUILD_DIR)/dsp408-info $(USB_BUILD_DIR)/dsp408-info $(USB_BUILD_DIR)/tes
 	DSP408_TEST_RUNNER='./$(BUILD_DIR)/dsp408-info' python3 tests/test_dsp_cache.py -v
 	DSP408_TEST_RUNNER='./$(BUILD_DIR)/dsp408-info' python3 tests/test_device_registry.py -v
 	CC="$(CC)" DSP408_TEST_RUNNER='./$(BUILD_DIR)/dsp408-info' python3 tests/test_accounts.py -v
+	CC="$(CC)" python3 tests/test_surface_accounts.py -v
 	node --experimental-default-type=module --test tests/test_openwrt_adapter.mjs
 	node --experimental-default-type=module --test tests/test_crossover_forms.mjs
 	python3 tests/test_ui_contract.py -v

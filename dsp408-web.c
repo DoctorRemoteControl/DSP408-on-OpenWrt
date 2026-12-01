@@ -320,6 +320,21 @@ static bool account_read_operation(const char *operation)
                          !strcmp(operation, "cached-status"));
 }
 
+static bool surface_settings_operation(const char *operation)
+{
+    return operation && (!strcmp(operation, "links-json") || !strcmp(operation, "limiters-json"));
+}
+
+static bool surface_write_operation(const char *operation)
+{
+    return operation && (!strcmp(operation, "gain") || !strcmp(operation, "limiter"));
+}
+
+struct surface_control_scope {
+    const char *base, *runtime, *cookie, *id, *revision, *widget;
+    double requested, normalized;
+};
+
 static unsigned account_channel_mask(const char *list)
 {
     if (!strcmp(list, "*"))
@@ -638,19 +653,15 @@ static void write_json_span(FILE *out, struct json_span value)
     fwrite(value.start, 1, (size_t)(value.end - value.start), out);
 }
 
-static bool write_scoped_status(FILE *out, struct json_span status, unsigned mask)
+static bool write_scoped_bank(FILE *out, struct json_span bank, const char *identity, unsigned mask)
 {
-    struct json_span firmware = json_member(status, "firmware");
-    struct json_span bank = json_member(status, "channels");
-    if (!firmware.start || !bank.start || bank.start == bank.end || *bank.start != '[')
+    if (!bank.start || bank.start == bank.end || *bank.start != '[')
         return false;
-    fputs("{\"firmware\":", out);
-    write_json_span(out, firmware);
-    fputs(",\"channels\":[", out);
+    fputc('[', out);
     const char *separator = "";
     for (const char *p = skip_json_space(bank.start + 1, bank.end); p < bank.end && *p != ']'; p++) {
         struct json_span channel = next_json_value(p, bank.end);
-        struct json_span id = json_member(channel, "id");
+        struct json_span id = json_member(channel, identity);
         if (!id.start)
             return false;
         for (unsigned i = 0; i < CHANNEL_COUNT; i++) {
@@ -667,7 +678,21 @@ static bool write_scoped_status(FILE *out, struct json_span status, unsigned mas
         if (*p == ']')
             break;
     }
-    fputs("]}", out);
+    fputc(']', out);
+    return true;
+}
+
+static bool write_scoped_status(FILE *out, struct json_span status, unsigned mask)
+{
+    struct json_span firmware = json_member(status, "firmware");
+    if (!firmware.start)
+        return false;
+    fputs("{\"firmware\":", out);
+    write_json_span(out, firmware);
+    fputs(",\"channels\":", out);
+    if (!write_scoped_bank(out, json_member(status, "channels"), "id", mask))
+        return false;
+    fputc('}', out);
     return true;
 }
 
@@ -713,6 +738,30 @@ static int respond_status_json(const char *json, size_t length, unsigned mask)
     fputs("\r\n", stdout);
     fwrite(json, 1, length, stdout);
     return 0;
+}
+
+static int respond_surface_settings(const char *json, size_t length, int64_t version, unsigned mask, bool links)
+{
+    char scoped[RESPONSE_LIMIT + 1];
+    const struct json_span source = { json, json + length };
+    struct json_span firmware = json_member(source, "firmware");
+    FILE *out = firmware.start ? fmemopen(scoped, sizeof(scoped), "w") : NULL;
+    if (!out)
+        return response_error("503 Service Unavailable", "The DSP settings snapshot is unavailable.");
+    fprintf(out, "{\"settings_version\":\"%" PRId64 "\",\"firmware\":", version);
+    write_json_span(out, firmware);
+    bool valid = true;
+    if (links) {
+        fputs(",\"inputs\":", out);
+        valid = write_scoped_bank(out, json_member(source, "inputs"), "channel", mask);
+    }
+    fputs(",\"outputs\":", out);
+    valid = valid && write_scoped_bank(out, json_member(source, "outputs"), "channel", mask);
+    fputs("}\n", out);
+    long count = ftell(out);
+    if (fclose(out) == EOF || !valid || count <= 0 || count > RESPONSE_LIMIT)
+        return response_error("503 Service Unavailable", "The DSP settings snapshot is unavailable.");
+    return respond_status_json(scoped, (size_t)count, 0);
 }
 
 static const char *wlan_action(const char *operation)
@@ -892,7 +941,7 @@ static int respond_cached_presets(const struct dsp_cache *cache, bool text)
 static int run_service_request(const char *binary, const char *address, const char *port,
                                const char *lock_path, const char *meter_socket, const char *usb_device,
                                bool write, bool upload, bool usb_preset_writes, bool scoped_volume,
-                               unsigned read_mask, const char *upload_file,
+                               unsigned read_mask, const char *upload_file, const struct surface_control_scope *control,
                                unsigned fields, const char *const values[]);
 
 static int run_link_edit_request(const char *binary, const char *address, const char *port,
@@ -1010,14 +1059,25 @@ int run_web_cgi(const char *binary, const char *address, const char *port,
     char form[FORM_LIMIT + 1];
     bool write = method && strcmp(method, "POST") == 0;
     bool usb_preset_writes = usb && *origin != '\0';
-    bool limited = false, volume = false;
+    bool limited = false, volume = false, surface = false;
     unsigned read_mask = 0;
     struct dsp_account account;
     const char *base = getenv("DSP408_ACCOUNT_BASE");
+    struct surface_control_scope control = { 0 };
     if (base) {
         const char *runtime = getenv("DSP408_ACCOUNT_RUNTIME");
-        if (!runtime || !dsp_account_session(base, runtime, getenv("HTTP_COOKIE"), &account))
+        const char *cookie = getenv("HTTP_COOKIE");
+        if (!runtime || !dsp_account_session(base, runtime, cookie, &account))
             return response_error("401 Unauthorized", "Sign in to continue.");
+        if (account.role == DSP_ROLE_SURFACE) {
+            control = (struct surface_control_scope){ .base = base, .runtime = runtime, .cookie = cookie,
+                .id = getenv("HTTP_X_DSP408_SURFACE"), .revision = getenv("HTTP_X_DSP408_SURFACE_REVISION"),
+                .widget = getenv("HTTP_X_DSP408_SURFACE_WIDGET") };
+            if (!scoped || !control.id || !control.revision ||
+                !dsp_surface_scope(base, runtime, cookie, control.id, control.revision, &account))
+                return response_error("403 Forbidden", "This control surface is outside your account permissions.");
+            surface = true;
+        }
         if (account.role != DSP_ROLE_ADMIN) {
             const char *target = getenv("DSP408_ACCOUNT_DEVICE");
             if (!scoped || !target || strcmp(account.device, target))
@@ -1025,6 +1085,13 @@ int run_web_cgi(const char *binary, const char *address, const char *port,
             if (account.role == DSP_ROLE_TECH) {
                 if (strcmp(account.channels, "*"))
                     return response_error("403 Forbidden", "Technical access requires a whole DSP area.");
+            } else if (surface) {
+                limited = true;
+                read_mask = account_channel_mask(account.channels);
+                bool settings_available = !usb && meter_socket;
+                if (!read_mask || (write ? (!settings_available || !control.widget || !surface_write_operation(path_operation)) :
+                    (!account_read_operation(path_operation) && !(settings_available && surface_settings_operation(path_operation)))))
+                    return response_error("403 Forbidden", "This action is outside the assigned control surface.");
             } else {
                 limited = true;
                 volume = account.role == DSP_ROLE_VOLUME && !usb && meter_socket;
@@ -1071,7 +1138,20 @@ int run_web_cgi(const char *binary, const char *address, const char *port,
     unsigned fields = parse_form(form, path_operation, values);
     if (!fields)
         return response_error("400 Bad Request", "Invalid request.");
-    if (limited && write) {
+    if (surface && write) {
+        const char *name = values[FIELD_CHANNEL];
+        const char *value = values[FIELD_VALUE];
+        unsigned channel = name ? find_channel(name, strlen(name)) : CHANNEL_COUNT;
+        unsigned raw;
+        bool gain = strcmp(path_operation, "gain") == 0;
+        if (!value || channel >= CHANNEL_COUNT || strcmp(name, channels[channel]) ||
+            !(read_mask & (1u << channel)) || (fields & (HAS_FADER_GUARD | HAS_SETTINGS_VERSION)) !=
+            (HAS_FADER_GUARD | HAS_SETTINGS_VERSION) || strcmp(values[FIELD_FADER_GUARD], "1") ||
+            !parse_decimal(value, &control.requested) ||
+            !(gain ? parse_gain_raw(value, &raw) : channel >= OUT_1 && parse_limiter_threshold(value, &raw)))
+            return response_error("403 Forbidden", "This action is outside the assigned control surface.");
+        control.normalized = gain ? gain_db(raw) : raw / 2.0 + DYNAMICS_THRESHOLD_MIN;
+    } else if (limited && write) {
         const char *name = values[FIELD_CHANNEL];
         unsigned channel = name ? find_channel(name, strlen(name)) : CHANNEL_COUNT;
         unsigned target;
@@ -1097,13 +1177,14 @@ int run_web_cgi(const char *binary, const char *address, const char *port,
     }
 
     return run_service_request(binary, address, port, lock_path, meter_socket, usb_device,
-                               write, upload, usb_preset_writes, volume && write, read_mask, NULL, fields, values);
+                               write, upload, usb_preset_writes, volume && write, read_mask, NULL,
+                               surface && write ? &control : NULL, fields, values);
 }
 
 static int run_service_request(const char *binary, const char *address, const char *port,
                                const char *lock_path, const char *meter_socket, const char *usb_device,
                                bool write, bool upload, bool usb_preset_writes, bool scoped_volume,
-                               unsigned read_mask, const char *upload_file,
+                               unsigned read_mask, const char *upload_file, const struct surface_control_scope *control,
                                unsigned fields, const char *const values[])
 {
     bool usb = usb_device != NULL;
@@ -1124,6 +1205,7 @@ static int run_service_request(const char *binary, const char *address, const ch
     bool tone_sine = write && strcmp(values[FIELD_OP], "test-tone-sine") == 0;
     bool tone = tone_source || tone_sine || (!write && strcmp(values[FIELD_OP], "test-tone") == 0);
     bool links = !write && strcmp(values[FIELD_OP], "links-json") == 0;
+    bool scoped_settings = !write && read_mask && surface_settings_operation(values[FIELD_OP]);
     bool direct_session = tone || links;
     if (tone && broker_only)
         return response_error("404 Not Found", "Test tone requires a direct LAN connection.");
@@ -1242,7 +1324,7 @@ static int run_service_request(const char *binary, const char *address, const ch
                     cached_config = cache.config;
                     include_settings_version = (read->response & VERSIONED_CACHED_JSON) == VERSIONED_CACHED_JSON;
                 }
-            } else if (broker_only || errno != ENOENT) {
+            } else if (scoped_settings || broker_only || errno != ENOENT) {
                 return response_error("503 Service Unavailable", "The DSP status is unavailable.");
             }
         }
@@ -1303,6 +1385,14 @@ static int run_service_request(const char *binary, const char *address, const ch
                 if (settings_version && strcmp(settings_version, current) != 0) {
                     finish_dsp_session(&loan, true, NULL, false);
                     return response_error("409 Conflict", "DSP settings changed. Review the current values before applying again.");
+                }
+                if (control && (!dsp_surface_write_allowed(control->base, control->runtime, control->cookie,
+                        control->id, control->revision, control->widget, values[FIELD_OP], values[FIELD_CHANNEL], control->requested) ||
+                    (control->requested != control->normalized && !dsp_surface_write_allowed(control->base, control->runtime,
+                        control->cookie, control->id, control->revision, control->widget, values[FIELD_OP],
+                        values[FIELD_CHANNEL], control->normalized)))) {
+                    finish_dsp_session(&loan, true, NULL, false);
+                    return response_error("403 Forbidden", "This action is outside the assigned control surface.");
                 }
                 if (settings_version || scoped_volume)
                     loan.reviewed = &cache;
@@ -1442,6 +1532,8 @@ static int run_service_request(const char *binary, const char *address, const ch
         return response_error("400 Bad Request", "Invalid channel or value.");
     if (status != 0 || ((!write || readback) && (text ? length == 0 : !json_object_complete(output, length))))
         return response_error("502 Bad Gateway", "The DSP request failed.");
+    if (scoped_settings)
+        return respond_surface_settings(output, length, cache.recorded_at_ms, read_mask, links);
     if (!write && read_mask)
         return respond_status_json(output, length, read_mask);
 
@@ -1554,5 +1646,5 @@ int run_local_control(const char *binary, const char *lock_path, const char *met
     if (!dsp_broker_running(meter_socket))
         return response_error("503 Service Unavailable", "The DSP service is unavailable.");
     return run_service_request(binary, NULL, NULL, lock_path, meter_socket, NULL,
-                               write, upload_file != NULL, false, false, 0, upload_file, fields, values);
+                               write, upload_file != NULL, false, false, 0, upload_file, NULL, fields, values);
 }

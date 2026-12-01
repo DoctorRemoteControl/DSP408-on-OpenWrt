@@ -54,9 +54,15 @@ class UsbTransportTests(unittest.TestCase):
             ) as process:
                 try:
                     if body is not None:
-                        process.stdin.write(body)
-                        process.stdin.close()
-                        process.stdin = None
+                        try:
+                            with process.stdin as request:
+                                request.write(body)
+                        except BrokenPipeError:
+                            if exchanges:
+                                raise
+                            # A rejected request can finish before the fixture sends its body.
+                        finally:
+                            process.stdin = None
                     self.exchange(device, exchanges)
                     out, err = process.communicate(timeout=2)
                     device.setblocking(False)

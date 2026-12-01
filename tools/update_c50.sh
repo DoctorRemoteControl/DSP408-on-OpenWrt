@@ -7,6 +7,7 @@ init=$2
 lock=$3
 archive=$4
 cli_link=${5-}
+expected_cgi=${6-}
 cli_target="$base/dspctl"
 
 [ -d "$base/www" ] && [ ! -L "$base" ] && [ ! -L "$base/www" ] && [ -x "$init" ]
@@ -14,6 +15,14 @@ exec 9>>"$lock.update"
 if ! flock -xn 9; then
     printf '%s\n' 'Another DSP408 update holds the update lock.'
     exit 1
+fi
+if [ -n "$expected_cgi" ]; then
+    cgi="$base/www/cgi-bin/dsp"
+    if ! { [ ! -L "$base/www/cgi-bin" ] && [ -f "$cgi" ] && [ ! -L "$cgi" ] &&
+           actual_cgi="$(sha256sum "$cgi")" && [ "${actual_cgi%% *}" = "$expected_cgi" ]; }; then
+        printf '%s\n' 'The installed CGI wrapper changed while preparing the update. Run the updater again.'
+        exit 1
+    fi
 fi
 stage="$(mktemp -d "$base/.update.XXXXXXXX")"
 unpacked=

@@ -40,6 +40,7 @@ export function mountSettings(device) {
   const dynamicsControls = document.querySelector("#dynamics-controls");
   const presetControls = document.querySelector("#preset-controls");
   const faderControls = document.querySelector("#fader-controls");
+  const surfaceControls = document.querySelector("#surface-controls");
   const crossoverSelection = {
     channel: outputIds[0],
     select(channel) {
@@ -221,7 +222,8 @@ export function mountSettings(device) {
   }
 
   const viewRoots = { channel: channelControls, routing: routingControls, eq: eqControls, crossover: crossoverControls,
-    dynamics: dynamicsControls, presets: presetControls, diagnostics: diagnosticControls, faders: faderControls };
+    dynamics: dynamicsControls, presets: presetControls, diagnostics: diagnosticControls, faders: faderControls,
+    surfaces: surfaceControls };
   const loadViews = {
     async channel() {
       const [{ createChannelView }, forms] = await Promise.all([import("./settings-channel.js"), loadForms()]);
@@ -261,6 +263,62 @@ export function mountSettings(device) {
         const dispose = mountFaders(faderControls, runtime, profiles);
         const stop = onStatusUpdate(() => dispose.sync?.());
         return () => { stop(); dispose(); };
+      };
+    },
+    async surfaces() {
+      const [{ mountSurfaceLibrary }, { createFaderRuntime }, { surfaceDisplay }, profiles] = await Promise.all([
+        import("./surface-panel.js"), import("./fader-runtime.js"), import("./surface-display.js"), device.getFaderProfiles(),
+      ]);
+      return () => {
+        const token = beginView();
+        const isCurrent = () => sameView(token) && device.targetIdentity !== null;
+        const updates = new Set();
+        const notify = () => { for (const listener of updates) listener(); };
+        const reads = new Map();
+        let applicationChannels = device.channels;
+        let gainRows = applicationChannels;
+        let limiterRows = new Map();
+        function refreshValues(operation, channel, periodic) {
+          if (!isCurrent() || device.busy || !device.surfaceOnline || !device.canRead(operation, channel)) return;
+          const revision = device.cachedSettingsVersion ?? device.firmware;
+          const previous = reads.get(operation);
+          const now = performance.now();
+          if (previous?.pending || (previous && (periodic ? now - previous.at < 4000 : revision === previous.revision))) return;
+          const marker = { pending: true, at: now, revision };
+          reads.set(operation, marker);
+          void readStructured(operation).then(data => {
+            if (!isCurrent()) return;
+            if (operation === "limiters-json") limiterRows = new Map(data.outputs?.map(row => [row.channel, row]));
+            else gainRows = new Map(data.channels?.map(row => [row.id, row]));
+          }, () => {
+            if (operation === "limiters-json") limiterRows = new Map();
+          }).finally(() => { marker.pending = false; if (isCurrent()) notify(); });
+        }
+        const runtime = createFaderRuntime(device, {
+          ...settings, isCurrent,
+          onSnapshot(channels, limiters) {
+            applicationChannels = device.channels;
+            gainRows = channels;
+            if (limiters) limiterRows = new Map(limiters.map(row => [row.channel, row]));
+            notify();
+          },
+        });
+        const library = mountSurfaceLibrary(surfaceControls, {
+          runtime, readProfile: () => profiles.read().profile,
+          display(widget) {
+            if (applicationChannels !== device.channels) gainRows = applicationChannels = device.channels;
+            if (widget.type === "value") {
+              const periodic = Boolean(device.host && device.surfaceMeterRevision === undefined);
+              if (widget.parameter === "limiter-threshold") refreshValues("limiters-json", widget.channel, periodic);
+              else if (periodic) refreshValues(device.canRead("channel-status") ? "channel-status" : "status", widget.channel, true);
+            }
+            return surfaceDisplay(widget, { online: device.surfaceOnline, channels: gainRows,
+              meters: device.surfaceMeters, limiters: limiterRows });
+          },
+          subscribe(listener) { updates.add(listener); return () => updates.delete(listener); },
+        });
+        const stop = device.subscribeSurfaceDisplay(notify);
+        return () => { stop(); library.destroy(); };
       };
     },
   };
@@ -319,7 +377,7 @@ export function mountSettings(device) {
     const root = viewRoots[view];
     const presetName = root?.querySelector("[data-preset-draft]");
     return Boolean(root && (forms?.hasDrafts(root) || root.querySelector(".eq-band-list .draft, .eq-point.draft, [data-fader-draft]") ||
-      (presetName && presetName.value !== presetName.defaultValue)));
+      root.querySelector("[data-surface-draft]") || (presetName && presetName.value !== presetName.defaultValue)));
   }
 
   function canLeaveView(view) {

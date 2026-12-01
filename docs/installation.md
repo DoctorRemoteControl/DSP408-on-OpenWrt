@@ -253,7 +253,7 @@ touch /etc/dsp408/accounts-enabled
 Open `https://dsp.lan/` and sign in as `dsp` with the existing administrator
 password. In **Accounts and areas**, select the DSP and its channels, set
 the gain limits, then assign an account to the area. Each staff account takes
-one area. The four roles are:
+one area or receives individual control surface grants.
 
 | Role | Access |
 | --- | --- |
@@ -261,11 +261,20 @@ one area. The four roles are:
 | Technician | The assigned DSP and its supported operations. Assign an area with all channels. |
 | Volume | Status and level meters for the selected outputs. Change their gain within the area's limits. |
 | Read only | Status and level meters for the selected channels. |
+| Control surfaces | Only the published surfaces and elements granted to the account. |
 
 The volume controls step by up to 1 dB and require a synchronized FIR408
 V0113P on Ethernet. The service checks that the output is independent
 before each change. The other roles use the read and write capabilities
 already available to their DSP and transport.
+
+### Publish a control surface for staff
+
+Build an interface under **Common → Control surfaces** in the shared console and download its JSON. In **Accounts and areas**, paste the JSON or open the file in **Published control surfaces**. Choose an area that contains the surface's DSP and channels, then publish it.
+
+Create an account with the **Control surfaces** role. In **Surface grants**, select the account and a published surface, check the elements the account can use and save. Repeat for each surface. The account opens its granted surfaces when it signs in and can switch between them. Selecting a surface leaves device settings untouched. Staff can read the DSP values and enable live operation before using a control.
+
+The account can read the DSP channels in the published surface's area. The element grants control what the surface displays and what it can change. On each write, the router checks the publication revision, area, element grant, operation, channel and absolute value limits. Area gain limits also apply. The verified gain and limiter write path uses the FIR408 V0113P LAN broker. A stale publication, revoked grant or changed device record stops a write. Adjust the published surface or its grants from the administration page.
 
 The C50 stores password hashes and area assignments locally in
 `/etc/dsp408/accounts.tsv` and expires sign-ins after 12 hours. Account mode
@@ -343,6 +352,8 @@ python3 tools/update_c50.py --toolchain "$dsp_toolchain"
 To update the package and configure additional devices together, add
 `--devices /path/to/dsp408-devices.json`. Omit this option to keep the current
 device configuration. Add `--usb` when the service uses USB targets.
+
+For an account-enabled installation, the updater adds control-surface routing to a recognized, generated CGI wrapper while preserving its existing devices. If the installed wrapper is customized, use `--devices` with the complete existing list of additional devices to regenerate it.
 
 The updater applies the release over SSH. It waits up to 12 seconds for
 the settings lock before stopping the service, then up to 12 seconds for

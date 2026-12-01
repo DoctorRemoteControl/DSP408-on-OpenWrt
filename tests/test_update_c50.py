@@ -5,14 +5,16 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+import tarfile
 import tempfile
 from threading import Event, Thread
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 from install_web_service import fetch as fetch_service, service_access, verify_service
 from run_web_preview import PROJECT
-from run_web_service import console_files
+from run_web_service import cgi_wrapper, console_files
 
 sys.path.insert(0, str(PROJECT / "tools"))
 import update_c50
@@ -131,6 +133,105 @@ class UpdateTest(unittest.TestCase):
         self.assertEqual(files["usb-required"][0], b"0\n")
         with self.assertRaisesRegex(ValueError, "primary DSP"):
             update_c50.device_configuration(base, "192.0.2.1", 8080, 8443, {}, devices)
+
+    def account_cgi(self):
+        base = str(self.root / "service")
+        additional = [
+            {"id": "fill", "label": "DJ's Fill", "transport": "tcp", "address": "192.0.2.78", "port": 9780},
+            {"id": "usb", "label": "USB", "transport": "usb", "device": "/dev/dsp408/usb"},
+        ]
+        current = cgi_wrapper(base, "192.0.2.77", 9762, "192.0.2.1", 8080, 8443, devices=additional).encode()
+        return current.replace(b" || [ \"$scope\" = '@surface' ]", b"", 1), current
+
+    def prepare_account_update(self, wrapper, *, accounts=True, surfaces=True):
+        args = SimpleNamespace(credentials=self.root, listen="192.0.2.1", http_port=8080, https_port=8443,
+                               router="fixture", stage_dir=str(self.root / "service"), usb=True)
+        files = {"dsp408-info": (b"binary", 0o700), "www/login.html": (b"login", 0o644)}
+        if surfaces:
+            files["www/surface-operator.js"] = (b"operator", 0o644)
+        release = update_c50.release_with_manifest("test-commit", files)
+        payload = []
+        commands = []
+        installed = Path(args.stage_dir) / "www/cgi-bin/dsp"
+        installed.parent.mkdir(parents=True, exist_ok=True)
+        installed.write_bytes(wrapper)
+        run_local = subprocess.run
+
+        def ssh_run(command, **kwargs):
+            operation = command[-1]
+            if "accounts-enabled" in operation:
+                return SimpleNamespace(returncode=0 if accounts else 1)
+            if operation.startswith("cat > "):
+                payload.append(kwargs["input"])
+            return SimpleNamespace(returncode=0)
+
+        def ssh_output(command, **kwargs):
+            operation = command[-1]
+            if "head -c " in operation:
+                self.assertIn(str(installed), operation)
+                return run_local(["busybox", "sh", "-c", operation], stdout=subprocess.PIPE,
+                                 check=True, timeout=5).stdout
+            self.assertIn("mktemp -d", operation)
+            return "/tmp/dsp408-update.AbCd1234\n"
+
+        with (patch("update_c50.service_access", return_value=(object(), "fixture")),
+              patch("update_c50.fetch", return_value=(200, b"snapshot")),
+              patch("update_c50.subprocess.run", side_effect=ssh_run),
+              patch("update_c50.subprocess.check_output", side_effect=ssh_output),
+              patch("update_c50.run_update", side_effect=lambda command, verify: commands.append(command))):
+            update_c50.apply_release(args, release)
+        with tarfile.open(fileobj=BytesIO(payload[0])) as package:
+            return {name: package.extractfile(name).read() for name in package.getnames()}, commands[0][-1]
+
+    def test_surface_release_upgrades_only_the_legacy_cgi_and_preserves_every_device_route(self):
+        legacy, current = self.account_cgi()
+        files, command = self.prepare_account_update(legacy)
+        path = "www/cgi-bin/dsp"
+        self.assertIn(path, files)
+        self.assertEqual(files[path], current)
+        self.assertNotIn("init.dsp408", files)
+        self.assertNotIn("usb-required", files)
+        self.assertIn(path.encode() + b"\n", files["UPDATE_FILES"])
+        self.assertIn(f"{sha256(current).hexdigest()}  {path}".encode(), files["SHA256SUMS"])
+        self.assertEqual(json.loads(files["www/release.json"])["sha256"][path], sha256(current).hexdigest())
+        self.assertIn(sha256(legacy).hexdigest(), command)
+
+    def test_surface_release_leaves_the_current_cgi_and_older_non_account_installs_alone(self):
+        legacy, current = self.account_cgi()
+        for wrapper, account_mode, surfaces in ((current, True, True), (b"older CGI", False, True),
+                                                (legacy, True, False)):
+            with self.subTest(account_mode=account_mode, surfaces=surfaces):
+                files, _ = self.prepare_account_update(wrapper, accounts=account_mode, surfaces=surfaces)
+                self.assertNotIn("www/cgi-bin/dsp", files)
+
+    def test_surface_release_requires_explicit_devices_for_unknown_or_oversized_account_cgi(self):
+        legacy, current = self.account_cgi()
+        old_scope = b'''[ "$scope" = '*' ] || [ "$scope" = "$target" ] || reject '403 Forbidden'\n'''
+        for wrapper in (b"#!/bin/sh\n" + old_scope,
+                        legacy.replace(b'DSP408_ACCOUNT_DEVICE="$target"', b'DSP408_ACCOUNT_DEVICE=default'),
+                        current + b"#" * (256 * 1024)):
+            with self.subTest(size=len(wrapper)):
+                with self.assertRaisesRegex(ValueError, "--devices"):
+                    self.prepare_account_update(wrapper)
+
+    def test_surface_update_refuses_to_replace_a_cgi_changed_after_the_archive_was_prepared(self):
+        base, init = self.service()
+        cgi = base / "www/cgi-bin/dsp"
+        cgi.parent.mkdir()
+        original, replacement = self.account_cgi()
+        cgi.write_bytes(original + b"# routes changed after read\n")
+        payload = self.root / "surface-update.tar"
+        payload.write_bytes(package_release({"dsp408-info": (b"#!/bin/sh\n", 0o700),
+                                             "www/cgi-bin/dsp": (replacement, 0o755)}))
+        command = ["busybox", "sh", str(PROJECT / "tools/update_c50.sh"), str(base), str(init),
+                   str(self.root / "dsp.lock"), str(payload), "", sha256(original).hexdigest()]
+        with self.assertRaisesRegex(RuntimeError, "installed CGI wrapper changed"):
+            run_update(command, lambda: self.fail("An outdated wrapper reached readiness"))
+        self.assertEqual(cgi.read_bytes(), original + b"# routes changed after read\n")
+        self.assertFalse((self.root / "events").exists())
+        cgi.write_bytes(original)
+        run_update(command, lambda: self.assertEqual(cgi.read_bytes(), replacement))
+        self.assertEqual(cgi.read_bytes(), replacement)
 
     def test_device_update_replaces_and_rolls_back_the_active_init_and_cgi(self):
         base, init = self.service()

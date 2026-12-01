@@ -258,6 +258,94 @@ class DspCacheTest(unittest.TestCase):
                 operator, expected=409)
         self.assertEqual(self.dsp.commands[before:], FIR_OUTPUT_LINK_READS)
 
+    def test_surface_account_writes_only_granted_widget_targets_through_live_broker(self):
+        runner = self.directory / "dsp408-info"
+        runner.write_text("#!/bin/sh\nexec " + shlex.join(RUNNER) + ' "$@"\n')
+        runner.chmod(0o700)
+        for marker in ("standalone-web", "accounts-enabled"):
+            (self.directory / marker).touch()
+        password = "synthetic-surface-test-password"
+        password_hash = subprocess.check_output(["openssl", "passwd", "-6", "-stdin"],
+                                                input=password, text=True).strip()
+        credentials = self.directory / "httpd.auth"
+        credentials.touch(mode=0o600)
+        credentials.write_text(f"/:dsp:{password_hash}\n")
+        self.start_worker()
+        version = self.ready()["settings_version"]
+        wrapper = cgi_wrapper(str(self.directory), HOST, int(self.port), "192.0.2.1", 8080, 8443)
+
+        def request(path, fields=None, cookie="", *, scope=None, widget=None, status=200, login=False):
+            payload = urlencode(fields or {})
+            method = "GET" if fields is None else "POST"
+            env = dict(os.environ, PATH_INFO=f"/v1/{path}", REQUEST_METHOD=method, QUERY_STRING="",
+                       HTTPS="on", HTTP_HOST="dsp.lan", HTTP_ORIGIN="https://dsp.lan", REMOTE_USER="",
+                       HTTP_X_HTTP_METHOD_OVERRIDE=method, HTTP_COOKIE=cookie,
+                       CONTENT_TYPE="application/x-www-form-urlencoded", CONTENT_LENGTH=str(len(payload)))
+            if scope:
+                env.update(HTTP_X_DSP408_SURFACE=scope["id"], HTTP_X_DSP408_SURFACE_REVISION=scope["revision"])
+            if widget:
+                env["HTTP_X_DSP408_SURFACE_WIDGET"] = widget
+            result = subprocess.run(["sh", "-c", wrapper], env=env, input=payload, text=True,
+                                    capture_output=True, timeout=10, check=True)
+            headers, _, body = result.stdout.partition("\n\n")
+            self.assertIn(f"Status: {status} ", headers, result.stdout + result.stderr)
+            if login:
+                return next(line.removeprefix("Set-Cookie: ").split(";", 1)[0] for line in headers.splitlines()
+                            if line.startswith("Set-Cookie: "))
+            return json.loads(body)
+
+        admin = request("account/login", {"username": "dsp", "password": password}, login=True)
+        request("account/users", dict(action="save", username="staff", password=password, role="surface",
+                                      area="", enabled="1"), admin)
+        for id, channel, rules in (("stage", "Out8", "main,gain,Out8,-25,-7\nother,gain,Out8,-25,-7"),
+                                   ("limit", "Out6", "main,limiter,Out6,-40,-10.51")):
+            request("account/areas", dict(action="save", id=id, name=id, device="default", channels=channel,
+                                          min_gain="-30", max_gain="-5"), admin)
+            data = {"version": 1, "id": id, "name": id, "scenes": [],
+                    "profile": {"version": 1, "name": id, "nodes": [{"id": "level", "type": "fader", "min": -12,
+                                                                     "max": 0, "initial": 0}],
+                                "bindings": [{"source": "level", "deviceId": "@selected", "channel": channel,
+                                              "parameter": "gain" if id == "stage" else "limiter-threshold"}]},
+                    "widgets": [{"id": widget, "type": "fader", "label": widget, "control": "level"}
+                                for widget in ("main", "other")]}
+            request("account/surfaces", dict(action="save", id=id, area=id, json=json.dumps(data), policy=rules), admin)
+            request("account/surface-grants", dict(action="save", username="staff", id=id, widgets="main"), admin)
+        staff = request("account/login", {"username": "staff", "password": password}, login=True)
+        panels = {item["id"]: item for item in request("account/surfaces", cookie=staff)["surfaces"]}
+        self.assertEqual(set(panels), {"stage", "limit"})
+        self.assertEqual(panels["stage"]["widgets"], ["main"])
+        base = "devices/default/"
+        stage, limit = panels["stage"], panels["limit"]
+        request(base + "cached-status", cookie=staff, status=403)
+        cached = request(base + "cached-status", cookie=staff, scope=stage)
+        self.assertEqual([row["id"] for row in cached["status"]["channels"]], ["Out8"])
+        linked = request(base + "links-json", cookie=staff, scope=stage)
+        self.assertEqual((linked["settings_version"], [row["channel"] for row in linked["outputs"]]), (version, ["Out8"]))
+        request(base + "peq-json", cookie=staff, scope=stage, status=403)
+        request(base + "cached-status", cookie=staff, scope=stage | {"revision": "obsolete"}, status=403)
+        gain = dict(channel="Out8", value="-14.1", settings_version=version, fader_guard="1")
+        before = len(self.dsp.commands)
+        request(base + "gain", gain, staff, scope=stage, widget="other", status=403)
+        request(base + "gain", gain | {"value": "-6"}, staff, scope=stage, widget="main", status=403)
+        request(base + "gain", gain, staff, scope=limit, widget="main", status=403)
+        request(base + "gain", gain | {"fader_guard": "0"}, staff, scope=stage, widget="main", status=403)
+        self.assertEqual(self.dsp.commands[before:], [])
+        verified = request(base + "gain", gain, staff, scope=stage, widget="main")
+        self.assertEqual(verified["readback"]["gain_db"], -14.1)
+
+        limits = request(base + "limiters-json", cookie=staff, scope=limit)
+        self.assertEqual([row["channel"] for row in limits["outputs"]], ["Out6"])
+        row = limits["outputs"][0]
+        limiter = dict(channel="Out6", value="-10.51", settings_version=limits["settings_version"], fader_guard="1",
+                       arg1=row["ratio"], arg2=row["attack_ms"], arg3=row["release_ms"], arg4=row["knee_db"])
+        request(base + "limiter", limiter, staff, scope=limit, widget="main", status=403)
+        request(base + "limiter", limiter | {"value": "-11"}, staff, scope=limit, widget="main")
+        state = request(base + "limiters-json", cookie=staff, scope=limit)
+        self.assertEqual(state["outputs"][0]["threshold_db"], -11)
+        request("account/surface-grants", dict(action="delete", username="staff", id="stage"), admin)
+        request(base + "cached-status", cookie=staff, scope=stage, status=403)
+        self.assertEqual([item["id"] for item in request("account/surfaces", cookie=staff)["surfaces"]], ["limit"])
+
     def dspctl(self, *args, input=None):
         launcher = Path(__file__).resolve().parents[1] / "dspctl"
         # Run the installed shell entry point with the same binary and paths as CGI.

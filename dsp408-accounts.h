@@ -7,13 +7,14 @@ enum dsp_account_role {
     DSP_ROLE_ADMIN,
     DSP_ROLE_TECH,
     DSP_ROLE_VOLUME,
-    DSP_ROLE_READ
+    DSP_ROLE_READ,
+    DSP_ROLE_SURFACE
 };
 
 struct dsp_account {
     enum dsp_account_role role;
     char username[33];
-    /* Scope fields are empty for administrators. Channels are canonical IDs or "*". */
+    /* Scope fields are empty for administrators and unscoped surface accounts. */
     char area[25];
     char device[25];
     char channels[121];
@@ -22,6 +23,11 @@ struct dsp_account {
 
 /* Resolve a cookie against the current account and area configuration. */
 bool dsp_account_session(const char *base, const char *runtime, const char *cookie, struct dsp_account *account);
+bool dsp_surface_scope(const char *base, const char *runtime, const char *cookie,
+                       const char *surface, const char *revision, struct dsp_account *account);
+bool dsp_surface_write_allowed(const char *base, const char *runtime, const char *cookie,
+                               const char *surface, const char *revision, const char *widget,
+                               const char *operation, const char *channel, double value);
 int run_account_cgi(const char *base, const char *runtime, const char *origin);
 
 #endif

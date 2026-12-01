@@ -629,6 +629,11 @@ static bool parse_threshold(const char *text, int maximum, unsigned *raw)
     return true;
 }
 
+bool parse_limiter_threshold(const char *text, unsigned *raw)
+{
+    return parse_threshold(text, DYNAMICS_THRESHOLD_MAX, raw);
+}
+
 static bool parse_knee(const char *text, unsigned *raw)
 {
     struct db_input db;

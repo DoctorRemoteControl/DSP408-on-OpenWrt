@@ -107,7 +107,8 @@ def console_files(binary: bytes | Path, https_port: int, project: Path = PROJECT
         files["www/devices.html"] = (page_with_attributes(web / "index.html", b'data-console-host="true"'), 0o644)
     account_assets = web / "accounts"
     if account_assets.is_dir():
-        for name in ("login.html", "operator.html", "accounts.html", "accounts.js", "accounts.css"):
+        for name in ("login.html", "operator.html", "accounts.html", "accounts.js", "accounts-surfaces.js",
+                     "surface-operator.js", "accounts.css"):
             files[f"www/{name}"] = ((account_assets / name).read_bytes(), 0o644)
     # Earlier releases had the Wi-Fi form inside Diagnostics.
     wlan = web / "wlan"
@@ -285,7 +286,7 @@ case "${{PATH_INFO-}}" in
     /v1/devices/*)
         route=${{PATH_INFO#/v1/devices/}}
         target=${{route%%/*}}
-        [ "$scope" = '*' ] || [ "$scope" = "$target" ] || reject '403 Forbidden'
+        [ "$scope" = '*' ] || [ "$scope" = '@surface' ] || [ "$scope" = "$target" ] || reject '403 Forbidden'
         case "$route" in
             */wlan-*) reject '404 Not Found' ;;
             */*) PATH_INFO="/v1/${{route#*/}}" ;;

@@ -181,7 +181,7 @@ function checkGraph(nodes, bindings) {
   nodes.forEach((node, index) => {
     const path = `nodes[${index}]`;
     if (entries.has(node.id)) throw new MappingError(`${path}.id`, "duplicate-id", `Duplicate ID ${node.id}.`);
-    entries.set(node.id, { node, path });
+    entries.set(node.id, { node, path, references: new Set() });
   });
 
   const visiting = new Set();
@@ -191,7 +191,10 @@ function checkGraph(nodes, bindings) {
     if (visiting.has(id)) throw new MappingError(path, "cycle", `Dependency cycle through ${id}.`);
     if (!entry.type) {
       visiting.add(id);
-      entry.type = inferType(entry.node, entry.path, resolve);
+      entry.type = inferType(entry.node, entry.path, (reference, referencePath, referenceType) => {
+        entry.references.add(reference);
+        return resolve(reference, referencePath, referenceType);
+      });
       visiting.delete(id);
     }
     if (expected && entry.type !== expected) {
@@ -251,6 +254,20 @@ function evaluateBindings(entries, controls, bindings, overrides) {
   return bindings.map((binding) => ({ ...binding, offset: valueFor(binding.source) }));
 }
 
+function referencedControls(entries, controls, source) {
+  if (!entries.has(source)) throw new MappingError("source", "missing-reference", `Unknown node ${source}.`);
+  const found = [];
+  const visited = new Set();
+  function visit(id) {
+    if (visited.has(id)) return;
+    visited.add(id);
+    if (controls.has(id)) found.push(id);
+    else for (const reference of entries.get(id).references) visit(reference);
+  }
+  visit(source);
+  return found;
+}
+
 export function compileMapping(input) {
   readObject(input, "profile", ["version", "name", "nodes", "bindings"]);
   if (input.version !== 1) throw new MappingError("version", "unsupported-version", "Expected profile version 1.");
@@ -269,6 +286,7 @@ export function compileMapping(input) {
       bindings: bindings.map((binding) => ({ ...binding })),
     },
     controls: Array.from(controls.values(), (control) => ({ ...control })),
+    controlsFor: (source) => referencedControls(entries, controls, source),
     evaluate: (values = {}) => evaluateBindings(entries, controls, bindings, values),
   };
 }

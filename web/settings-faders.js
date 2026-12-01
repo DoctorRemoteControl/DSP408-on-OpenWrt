@@ -547,13 +547,13 @@ function createPreview(parent) {
   };
 }
 
-function rangeControl(node, onInput, onChange) {
+export function rangeControl(node, onInput, onChange, { positions = [] } = {}) {
   const input = element("input");
   Object.assign(input, { type: "range", min: node.min, max: node.max });
   const stepsFromMin = value => (value - node.min) / node.step;
   const onGrid = value => Math.abs(stepsFromMin(value) - Math.round(stepsFromMin(value))) < 1e-8;
   const canSnap = Number.isSafeInteger(Math.floor(stepsFromMin(node.max)));
-  const useNativeStep = canSnap && onGrid(node.initial) && onGrid(node.max);
+  const useNativeStep = canSnap && onGrid(node.initial) && onGrid(node.max) && positions.every(onGrid);
   input.step = useNativeStep ? node.step : "any";
   input.addEventListener("input", () => {
     let value = input.valueAsNumber;

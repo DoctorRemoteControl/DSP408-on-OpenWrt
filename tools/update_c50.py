@@ -30,7 +30,30 @@ from run_web_service import (CONTROL_COMMAND, SERVICE_BASE, STAGE_BASE, cgi_wrap
 UPLOAD_PATH = re.compile(r"/tmp/dsp408-update\.[A-Za-z0-9]{8}")
 PUBLIC_FILE = re.compile(r"www/[a-zA-Z0-9][a-zA-Z0-9._-]*")
 ROOT_FILES = {"dsp408-info", "dsp408-wlan.sh", "dspctl"}
-CONFIG_FILES = {"init.dsp408", "www/cgi-bin/dsp", "usb-required"}
+CGI_PATH = "www/cgi-bin/dsp"
+CONFIG_FILES = {"init.dsp408", CGI_PATH, "usb-required"}
+CGI_SIZE_LIMIT = 128 * 1024
+# The generated route shares the same body in both versions.
+CGI_LEGACY_ROUTE = b'''    /v1/devices/*)
+        route=${PATH_INFO#/v1/devices/}
+        target=${route%%/*}
+        [ "$scope" = '*' ] || [ "$scope" = "$target" ] || reject '403 Forbidden'
+        case "$route" in
+            */wlan-*) reject '404 Not Found' ;;
+            */*) PATH_INFO="/v1/${route#*/}" ;;
+            *)
+                [ "$method" = GET ] || reject '405 Method Not Allowed' GET
+                [ -z "${QUERY_STRING-}" ] || reject '400 Bad Request'
+                PATH_INFO=/v1
+                ;;
+        esac
+        export PATH_INFO
+        export DSP408_DEVICE_SCOPE=1
+        export DSP408_ACCOUNT_DEVICE="$target"
+        case "$target" in
+'''
+CGI_SURFACE_ROUTE = CGI_LEGACY_ROUTE.replace(
+    b''' || [ "$scope" = "$target" ]''', b''' || [ "$scope" = '@surface' ] || [ "$scope" = "$target" ]''', 1)
 
 
 class Release(NamedTuple):
@@ -84,8 +107,33 @@ def device_configuration(base, listen, http_port, https_port, instances, devices
     init = procd_script(base, listen, http_port, https_port, address, port,
                         meters_only=bool(command[6:]), devices=devices)
     usb = any(device["transport"] == "usb" for device in devices)
-    return {"init.dsp408": (init.encode(), 0o755), "www/cgi-bin/dsp": (wrapper.encode(), 0o755),
+    return {"init.dsp408": (init.encode(), 0o755), CGI_PATH: (wrapper.encode(), 0o755),
             "usb-required": (b"1\n" if usb else b"0\n", 0o600)}
+
+
+def surface_cgi_update(setup, base):
+    directory = f"{base}/www/cgi-bin"
+    path = f"{base}/{CGI_PATH}"
+    read_wrapper = " && ".join(shlex.join(command) for command in (
+        ["test", "-d", directory], ["test", "!", "-L", directory],
+        ["test", "-f", path], ["test", "!", "-L", path],
+        ["head", "-c", str(CGI_SIZE_LIMIT + 1), "--", path],
+    ))
+    regenerate = "Use --devices with the complete existing device list to regenerate it."
+    try:
+        installed = subprocess.check_output([*setup, read_wrapper], timeout=8)
+    except subprocess.CalledProcessError as exc:
+        raise ValueError(f"Could not read the installed CGI wrapper. {regenerate}") from exc
+    legacy_count = installed.count(CGI_LEGACY_ROUTE)
+    surface_count = installed.count(CGI_SURFACE_ROUTE)
+    if (len(installed) > CGI_SIZE_LIMIT or not installed.startswith(b"#!/bin/sh\nreject() {\n") or
+            b"    export DSP408_ALLOWED_DEVICES=" not in installed or b" --account-scope " not in installed or
+            b'''\n[ "$scope" = '*' ] || reject '403 Forbidden'\nexec ''' not in installed or
+            legacy_count + surface_count != 1):
+        raise ValueError(f"The installed CGI wrapper is not a recognized account wrapper. {regenerate}")
+    if surface_count:
+        return None
+    return installed.replace(CGI_LEGACY_ROUTE, CGI_SURFACE_ROUTE, 1), sha256(installed).hexdigest()
 
 
 def package_release(files):
@@ -199,11 +247,17 @@ def apply_release(args, release, *, devices=None):
 
     if not args.stage_dir:
         subprocess.run([*setup, shlex.join([INIT, "enabled"])], check=True, timeout=10)
+    expected_cgi = None
     if devices is not None:
         config = device_configuration(base, args.listen, args.http_port, args.https_port, service_instances(), devices)
         if config["usb-required"][0] == b"1\n" and not args.usb:
             raise ValueError("The configured USB devices require --usb")
         release = release_with_manifest(release.revision, release.files | config)
+    elif accounts and "www/surface-operator.js" in release.files:
+        migration = surface_cgi_update(setup, base)
+        if migration is not None:
+            wrapper, expected_cgi = migration
+            release = release_with_manifest(release.revision, release.files | {CGI_PATH: (wrapper, 0o755)})
     package = package_release(release.files)
     upload = subprocess.check_output(
         [*setup, "umask 077; mktemp -d /tmp/dsp408-update.XXXXXXXX"], text=True, timeout=12).strip()
@@ -214,8 +268,11 @@ def apply_release(args, release, *, devices=None):
         subprocess.run([*setup, f"cat > {shlex.quote(archive)}"], input=package, check=True, timeout=20)
         script = (PROJECT / "tools/update_c50.sh").read_text()
         cli_path = f"{base}/dspctl" if args.stage_dir else CONTROL_COMMAND
-        command = [*setup, shlex.join(["sh", "-c", script, "dsp408-update", base, init, lock, archive,
-                                      "" if args.stage_dir else cli_path])]
+        transaction = ["sh", "-c", script, "dsp408-update", base, init, lock, archive,
+                       "" if args.stage_dir else cli_path]
+        if expected_cgi:
+            transaction.append(expected_cgi)
+        command = [*setup, shlex.join(transaction)]
 
         def verify():
             verify_service(snapshot[1], context, authorization, expected_spec=release.files["www/openapi.json"][0],

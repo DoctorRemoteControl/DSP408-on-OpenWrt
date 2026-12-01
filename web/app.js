@@ -87,6 +87,13 @@ let linkEditorOnly = false;
 let syncSettings = () => {};
 let assistantFaders;
 let faderProfiles;
+let surfaceMeters = new Map();
+let surfaceMeterRevision;
+const surfaceDisplayListeners = new Set();
+
+function notifySurfaceDisplays() {
+  for (const listener of surfaceDisplayListeners) listener();
+}
 
 function getFaderProfiles() {
   return faderProfiles ??= import("./assistant-faders.js")
@@ -321,6 +328,7 @@ function setConnection(state, message) {
     connection.textContent = message;
   }
   assistantFaders?.sync();
+  notifySurfaceDisplays();
 }
 
 function setFeedback(card, state, message) {
@@ -480,6 +488,10 @@ function setLiveMeterStatus(state, message, manualSample = false) {
   liveMeterStatus.dataset.state = state;
   liveMeterStatus.hidden = !message;
   if (liveMeterStatus.textContent !== message) liveMeterStatus.textContent = message;
+  if ((state === "error" || state === "stale") && surfaceMeters.size) {
+    surfaceMeters = new Map();
+    notifySurfaceDisplays();
+  }
 }
 
 function clearPreviewMeters(message) {
@@ -597,9 +609,12 @@ function showMeterReading(channels, at = new Date(), remember = true) {
   for (const card of cards.values()) renderMeter(card, channels.get(card.id));
   setLiveReading(liveMeterReading, at.toISOString());
   if (remember) levelLeds.rememberClips(channels, at);
+  surfaceMeters = channels;
+  notifySurfaceDisplays();
 }
 
 function showHostMeters(data, channels) {
+  surfaceMeterRevision = data.settings_version;
   const timestamped = Object.hasOwn(data, "recorded_at");
   const at = timestamped ? Date.parse(data.recorded_at) : Date.now();
   const age = Date.now() - at;
@@ -1118,7 +1133,8 @@ initLanguage({ canSwitch: () => {
     window.alert(t("Wait for the current DSP request to finish before switching language."));
     return false;
   }
-  const hasDrafts = Array.from(cards.values()).some((card) => card.draft !== undefined) || syncSettings.hasDrafts?.();
+  const hasDrafts = Array.from(cards.values()).some((card) => card.draft !== undefined) || syncSettings.hasDrafts?.() ||
+    document.querySelector("#offline-surfaces [data-surface-draft]");
   return !hasDrafts || window.confirm(t("Discard unapplied changes and switch language?"));
 } });
 
@@ -1151,12 +1167,14 @@ window.addEventListener("pagehide", () => {
   pageIsAway = true;
   assistantFaders?.disable();
   if (activeView === "faders") syncSettings();
+  notifySurfaceDisplays();
   scheduleRead(0);
 });
 window.addEventListener("pageshow", () => {
   pageIsAway = false;
   assistantFaders?.sync();
   if (activeView === "faders") syncSettings();
+  notifySurfaceDisplays();
   scheduleRead(0);
 });
 if (host && !host.state.connected) {
@@ -1194,6 +1212,13 @@ const consoleDevice = {
   get busy() { return Boolean(settingsTask); },
   get pendingWork() { return [settingsTask, overviewWrite, readInFlight, cachedReadInFlight].filter(Boolean); },
   get presetName() { return preset.textContent; },
+  get surfaceMeters() { return surfaceMeters; },
+  get surfaceMeterRevision() { return surfaceMeterRevision; },
+  get surfaceOnline() { return !pageIsAway && connection.dataset.state === "online"; },
+  subscribeSurfaceDisplay(listener) {
+    surfaceDisplayListeners.add(listener);
+    return () => surfaceDisplayListeners.delete(listener);
+  },
   get targetIdentity() {
     if (pageIsAway || connection.dataset.state === "error" ||
         (host && (host.transitioning || !host.state.connected))) return null;
@@ -1217,40 +1242,52 @@ const consoleDevice = {
   },
 };
 
+function bindOfflineSettings(name, mount) {
+  const launcher = document.querySelector(`#open-offline-${name}`);
+  const panel = document.querySelector(`#offline-${name}`);
+  if (!launcher || !panel) return;
+  launcher.hidden = false;
+  let dispose;
+  launcher.addEventListener("click", async () => {
+    if (dispose) {
+      if (panel.querySelector("[data-fader-draft], [data-surface-draft]") && !window.confirm(t("Discard unapplied changes?"))) return;
+      dispose();
+      dispose = undefined;
+      panel.hidden = true;
+      launcher.setAttribute("aria-expanded", "false");
+      return;
+    }
+    launcher.disabled = true;
+    try {
+      dispose = await mount(panel);
+      panel.hidden = false;
+      launcher.setAttribute("aria-expanded", "true");
+    } catch {
+      panel.textContent = t("Could not load this view.");
+      panel.hidden = false;
+    } finally {
+      launcher.disabled = false;
+    }
+  });
+}
+
 if (!host || host.state.connected) syncSettings = mountSettings(consoleDevice);
 else {
-  const openProfiles = document.querySelector("#open-offline-faders");
-  const profiles = document.querySelector("#offline-faders");
-  if (openProfiles && profiles) {
-    openProfiles.hidden = false;
-    let dispose;
-    openProfiles.addEventListener("click", async () => {
-      if (dispose) {
-        if (profiles.querySelector("[data-fader-draft]") && !window.confirm(t("Discard unapplied changes?"))) return;
-        dispose();
-        dispose = undefined;
-        profiles.hidden = true;
-        openProfiles.setAttribute("aria-expanded", "false");
-        return;
-      }
-      openProfiles.disabled = true;
-      try {
-        const [{ mountFaders }, profilesStore] = await Promise.all([import("./settings-faders.js"), getFaderProfiles()]);
-        dispose = mountFaders(profiles, {
-          describe: () => ({ deviceId: null, label: t("No DSP connected"), channels: [] }),
-          capture: async () => { throw new Error(t("No DSP connected")); },
-          disarm() {},
-        }, profilesStore);
-        profiles.hidden = false;
-        openProfiles.setAttribute("aria-expanded", "true");
-      } catch {
-        profiles.textContent = t("Could not load this view.");
-        profiles.hidden = false;
-      } finally {
-        openProfiles.disabled = false;
-      }
-    });
-  }
+  const disconnected = {
+    describe: () => ({ deviceId: null, identity: null, label: t("No DSP connected"), channels: [] }),
+    capture: async () => { throw new Error(t("No DSP connected")); },
+    disarm() {},
+  };
+  bindOfflineSettings("faders", async panel => {
+    const [{ mountFaders }, profiles] = await Promise.all([import("./settings-faders.js"), getFaderProfiles()]);
+    return mountFaders(panel, disconnected, profiles);
+  });
+  bindOfflineSettings("surfaces", async panel => {
+    const [{ mountSurfaceLibrary }, profiles] = await Promise.all([import("./surface-panel.js"), getFaderProfiles()]);
+    const library = mountSurfaceLibrary(panel, { runtime: disconnected, readProfile: () => profiles.read().profile,
+      display: widget => ({ available: widget.source === "online", value: false }) });
+    return () => library.destroy();
+  });
 }
 
 function showAssistantDevice() {

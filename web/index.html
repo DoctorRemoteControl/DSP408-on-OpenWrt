@@ -10,6 +10,7 @@
   <link rel="stylesheet" href="./settings-geq.css">
   <link rel="stylesheet" href="./fir-painter.css">
   <link rel="stylesheet" href="./settings-faders.css">
+  <link rel="stylesheet" href="./surface-panel.css">
   <link rel="stylesheet" href="./control-icons.css">
   <script type="module" src="./app.js"></script>
 </head>
@@ -48,6 +49,7 @@
       <div id="common-tabs" class="context-tabs" role="group" aria-labelledby="nav-common">
         <button id="nav-overview" data-icon="gain" type="button" data-view="overview" aria-controls="view-overview" aria-current="page">Gain</button>
         <button id="nav-faders" data-icon="gain" type="button" data-view="faders" aria-controls="view-faders" data-i18n>Faders</button>
+        <button id="nav-surfaces" data-icon="channel" type="button" data-view="surfaces" aria-controls="view-surfaces" data-i18n>Control surfaces</button>
         <button id="nav-gate" data-icon="gate" type="button" data-view="gate" aria-controls="view-gate">Gate</button>
         <button id="nav-compressor" data-icon="dynamics" type="button" data-view="compressor" aria-controls="view-compressor" data-i18n>Compressor</button>
         <button id="nav-limiter" data-icon="limiter" type="button" data-view="limiter" aria-controls="view-limiter">Limiter</button>
@@ -173,6 +175,9 @@
     <div id="view-faders" class="view" role="region" aria-labelledby="nav-faders" hidden>
       <div id="fader-controls"></div>
     </div>
+    <div id="view-surfaces" class="view" role="region" aria-labelledby="nav-surfaces" hidden>
+      <div id="surface-controls"></div>
+    </div>
     <div id="view-presets" class="view" role="region" aria-labelledby="presets-title" hidden>
       <h2 id="presets-title" data-i18n>Presets</h2>
       <div id="preset-controls"></div>
@@ -272,8 +277,10 @@
   <footer class="shell settings-actions">
     <button id="open-offline-fir" type="button" data-icon="eq" aria-haspopup="dialog" data-i18n>Offline FIR Painter</button>
     <button id="open-offline-faders" type="button" data-icon="gain" aria-controls="offline-faders" aria-expanded="false" hidden data-i18n>Fader profiles</button>
+    <button id="open-offline-surfaces" type="button" data-icon="channel" aria-controls="offline-surfaces" aria-expanded="false" hidden data-i18n>Control surfaces</button>
   </footer>
   <section id="offline-faders" class="shell" aria-labelledby="open-offline-faders" hidden></section>
+  <section id="offline-surfaces" class="shell" aria-labelledby="open-offline-surfaces" hidden></section>
 
   <template id="channel-template">
     <article class="channel mixer-strip">

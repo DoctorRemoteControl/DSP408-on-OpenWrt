@@ -12,6 +12,7 @@ const messages = {
   "Account": "Konto",
   "Administration": "Verwaltung",
   "Control panel": "Bedienkonsole",
+  "Control surfaces": "Bedienoberflächen",
   "Accounts and areas": "Konten und Bereiche",
   "Accounts": "Konten",
   "Areas": "Bereiche",
@@ -92,6 +93,7 @@ const messages = {
   "Could not delete the account.": "Das Konto konnte nicht gelöscht werden.",
   "Could not delete the area. The area may still be assigned to an account.": "Der Bereich konnte nicht gelöscht werden. Möglicherweise ist er noch einem Konto zugewiesen.",
   "Remove the area's account assignments first.": "Entferne zuerst die Kontozuweisungen für diesen Bereich.",
+  "Remove the area's published surfaces first.": "Entferne zuerst die veröffentlichten Oberflächen dieses Bereichs.",
   "The channels are incompatible with assigned account roles.": "Die Kanäle sind mit den Rollen der zugewiesenen Konten nicht vereinbar.",
   "The area limit has been reached.": "Die maximale Anzahl an Bereichen ist erreicht.",
   "The account limit has been reached.": "Die maximale Anzahl an Konten ist erreicht.",
@@ -106,7 +108,7 @@ const messages = {
   "Enter a password of at most 256 UTF-8 bytes.": "Gib ein Passwort mit höchstens 256 UTF‑8-Bytes ein.",
 };
 
-const roleNames = { admin: "Administrator", tech: "Technician", volume: "Volume only", read: "Read-only" };
+const roleNames = { admin: "Administrator", tech: "Technician", volume: "Volume only", read: "Read-only", surface: "Control surfaces" };
 const endpoint = "./cgi-bin/dsp/v1";
 const outputId = /^Out[1-8]$/;
 const channelId = /^(?:In[A-D]|Out[1-8])$/;
@@ -137,11 +139,14 @@ function translate(root) {
   for (const template of root.querySelectorAll("template")) translate(template.content);
 }
 
-async function api(path, body) {
+async function api(path, body, { headers, signal, validateFaderBinding } = {}) {
   const method = body === undefined ? "GET" : "POST";
+  signal?.throwIfAborted();
+  validateFaderBinding?.();
   const response = await fetch(endpoint + path, {
     method,
-    headers: { "X-HTTP-Method-Override": method },
+    headers: { ...headers, "X-HTTP-Method-Override": method },
+    signal,
     credentials: "same-origin",
     cache: "no-store",
     redirect: "error",
@@ -156,7 +161,7 @@ async function api(path, body) {
   return result;
 }
 
-const account = (operation, body) => api(`/account/${operation}`, body);
+const account = (operation, body, options) => api(`/account/${operation}`, body, options);
 
 function validSession(data) {
   return typeof data.username === "string" && Object.hasOwn(roleNames, data.role);
@@ -258,6 +263,18 @@ function nextGain(gain, direction, min, max) {
 }
 
 async function operator(current) {
+  if (current.role === "surface") {
+    const root = byId("operator-surfaces");
+    const { mountSurfaceOperator } = await import("./surface-operator.js");
+    byId("operator").hidden = false;
+    byId("operator-title").textContent = tr("Control surfaces");
+    byId("operator-channels").hidden = byId("refresh").hidden = true;
+    root.hidden = false;
+    activeUser(current);
+    show();
+    await mountSurfaceOperator(root, { api, onUnauthorized: () => go("./") });
+    return;
+  }
   if (current.role !== "volume" && current.role !== "read") {
     routeSession(current);
     return;
@@ -521,10 +538,11 @@ async function admin(current) {
   let areas = [];
   let devices = [];
   let busy = false;
+  let surfaceAdmin;
 
   function userAreas(value = userFields.area.value) {
     const { role } = userFields;
-    const visible = role.value !== "admin";
+    const visible = role.value !== "admin" && role.value !== "surface";
     byId("user-area-field").hidden = !visible;
     userFields.area.disabled = !visible;
     userFields.area.required = visible;
@@ -591,6 +609,7 @@ async function admin(current) {
     devices = registry.devices;
     userAreas();
     areaDevices();
+    surfaceAdmin?.setAccountData({ users, areas });
     userList.replaceChildren();
     for (const user of users) {
       const area = areas.find(item => item.id === user.area);
@@ -685,7 +704,7 @@ async function admin(current) {
     }
     if (encoder.encode(password.value).length > 256) return invalid(password, "Enter a password of at most 256 UTF-8 bytes.");
     mutate("users", {
-      action: "save", username, role: role.value, area: role.value === "admin" ? "" : area.value,
+      action: "save", username, role: role.value, area: area.disabled ? "" : area.value,
       enabled: enabled.checked ? "1" : "0", password: password.value,
     }, "Account saved.", "Could not save the account.");
   });
@@ -722,6 +741,9 @@ async function admin(current) {
   byId("accounts-nav").hidden = false;
   activeUser(current);
   await refresh();
+  const { mountSurfaceAdmin } = await import("./accounts-surfaces.js");
+  surfaceAdmin = mountSurfaceAdmin(byId("surface-admin"), { account, openLogin: () => go("./") });
+  surfaceAdmin.setAccountData({ users, areas });
 }
 
 async function start() {

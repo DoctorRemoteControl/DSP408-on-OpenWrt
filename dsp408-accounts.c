@@ -32,7 +32,7 @@ static const char account_file[] = "accounts.tsv";
 static const char session_file[] = "sessions.tsv";
 static const char attempts_file[] = "login-attempts.tsv";
 static const char hash_alphabet[] = "./0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
-static const char *const role_names[] = { "admin", "tech", "volume", "read" };
+static const char *const role_names[] = { "admin", "tech", "volume", "read", "surface" };
 
 struct user {
     char username[33], area[25], revision[SHA256_HEX_SIZE + 1], hash[HASH_LIMIT + 1];
@@ -181,17 +181,22 @@ static bool parse_channels(const char *value, unsigned *mask)
     return true;
 }
 
-static bool parse_gain(const char *value, double *gain)
+static bool parse_db_bound(const char *value, double minimum, double maximum, double *result)
 {
     char *end;
     if (!*value || strnlen(value, 32) == 32 || value[strspn(value, "0123456789+-.eE")])
         return false;
     errno = 0;
     double number = strtod(value, &end);
-    if (errno || *end || !isfinite(number) || number < -60 || number > 12)
+    if (errno || *end || !isfinite(number) || number < minimum || number > maximum)
         return false;
-    *gain = number;
+    *result = number;
     return true;
+}
+
+static bool parse_gain(const char *value, double *gain)
+{
+    return parse_db_bound(value, -60, 12, gain);
 }
 
 static bool parse_area(struct area *area, const char *id, const char *name, const char *device,
@@ -209,9 +214,14 @@ static bool parse_area(struct area *area, const char *id, const char *name, cons
     return true;
 }
 
+static bool role_uses_area(enum dsp_account_role role)
+{
+    return role != DSP_ROLE_ADMIN && role != DSP_ROLE_SURFACE;
+}
+
 static bool area_allows_role(const struct area *area, enum dsp_account_role role)
 {
-    if (role == DSP_ROLE_ADMIN)
+    if (!role_uses_area(role))
         return area == NULL;
     if (!area || !configured_device(area->device))
         return false;
@@ -472,7 +482,7 @@ static bool load_account_line(struct store *store, char *line)
         return false;
     struct user *user = &store->users[store->user_count];
     if (!parse_role(fields[2], &user->role) ||
-        (user->role == DSP_ROLE_ADMIN ? *fields[3] != '\0' : !identifier(fields[3], false)) ||
+        (role_uses_area(user->role) ? !identifier(fields[3], false) : *fields[3] != '\0') ||
         (strcmp(fields[4], "0") && strcmp(fields[4], "1")) || !valid_digest(fields[5]) || !valid_password_hash(fields[6]))
         return false;
     strcpy(user->username, fields[1]);
@@ -787,6 +797,19 @@ static struct principal find_principal(struct store *store, const char *digest, 
     return (struct principal){0};
 }
 
+static void fill_account(struct dsp_account *account, const struct user *user, const struct area *area)
+{
+    *account = (struct dsp_account){.role = user->role};
+    strcpy(account->username, user->username);
+    if (area) {
+        strcpy(account->area, area->id);
+        strcpy(account->device, area->device);
+        strcpy(account->channels, area->channels);
+        account->min_gain = area->min_gain;
+        account->max_gain = area->max_gain;
+    }
+}
+
 bool dsp_account_session(const char *base, const char *runtime, const char *cookie, struct dsp_account *account)
 {
     char digest[SHA256_HEX_SIZE + 1];
@@ -796,27 +819,18 @@ bool dsp_account_session(const char *base, const char *runtime, const char *cook
     struct principal principal = {0};
     if (lock_store(&store, base, runtime, false) && load_accounts(&store) && load_sessions(&store))
         principal = find_principal(&store, digest, session_time());
-    if (principal.user) {
-        *account = (struct dsp_account){.role = principal.user->role};
-        strcpy(account->username, principal.user->username);
-        if (principal.area) {
-            strcpy(account->area, principal.area->id);
-            strcpy(account->device, principal.area->device);
-            strcpy(account->channels, principal.area->channels);
-            account->min_gain = principal.area->min_gain;
-            account->max_gain = principal.area->max_gain;
-        }
-    }
+    if (principal.user)
+        fill_account(account, principal.user, principal.area);
     close_store(&store);
     return principal.user != NULL;
 }
 
 enum field {
-    FIELD_ACTION, FIELD_USERNAME, FIELD_PASSWORD, FIELD_ROLE, FIELD_AREA, FIELD_ENABLED, FIELD_ID, FIELD_NAME, FIELD_DEVICE, FIELD_CHANNELS, FIELD_MIN_GAIN, FIELD_MAX_GAIN, FIELD_COUNT
+    FIELD_ACTION, FIELD_USERNAME, FIELD_PASSWORD, FIELD_ROLE, FIELD_AREA, FIELD_ENABLED, FIELD_ID, FIELD_NAME,
+    FIELD_DEVICE, FIELD_CHANNELS, FIELD_MIN_GAIN, FIELD_MAX_GAIN, FIELD_JSON, FIELD_POLICY, FIELD_WIDGETS, FIELD_COUNT
 };
 
 struct form {
-    char body[FORM_LIMIT + 1];
     const char *values[FIELD_COUNT];
 };
 
@@ -865,22 +879,28 @@ static bool form_content_type(const char *type)
     return !strcasecmp(type, "charset=UTF-8") || !strcasecmp(type, "charset=\"UTF-8\"");
 }
 
-static bool read_form(struct form *form)
+static bool read_form(struct form *form, char *body, size_t limit, size_t first_field_limit, char **allocation)
 {
     static const char *const fields[FIELD_COUNT] = {
-        "action", "username", "password", "role", "area", "enabled", "id", "name", "device", "channels", "min_gain", "max_gain"
+        "action", "username", "password", "role", "area", "enabled", "id", "name", "device", "channels",
+        "min_gain", "max_gain", "json", "policy", "widgets"
     };
     const char *length_text = getenv("CONTENT_LENGTH");
     if (!length_text || !strcmp(length_text, "0"))
         return true;
-    if (!form_content_type(getenv("CONTENT_TYPE")) || !*length_text || strnlen(length_text, 5) == 5 ||
-        length_text[strspn(length_text, "0123456789")])
+    size_t width = limit == FORM_LIMIT ? 5 : 8;
+    if (!form_content_type(getenv("CONTENT_TYPE")) || !*length_text ||
+        strnlen(length_text, width) == width || length_text[strspn(length_text, "0123456789")])
         return false;
     size_t length = strtoul(length_text, NULL, 10);
-    if (length > FORM_LIMIT || fread(form->body, 1, length, stdin) != length || memchr(form->body, '\0', length))
+    if (length > limit)
         return false;
-    form->body[length] = '\0';
-    char *entry = form->body;
+    if (!body)
+        body = *allocation = malloc(length + 1);
+    if (!body || fread(body, 1, length, stdin) != length || memchr(body, '\0', length))
+        return false;
+    body[length] = '\0';
+    char *entry = body;
     while (*entry) {
         char *next = strchr(entry, '&');
         if (next)
@@ -894,7 +914,7 @@ static bool read_form(struct form *form)
         size_t field = 0;
         while (field < FIELD_COUNT && strcmp(fields[field], entry))
             field++;
-        if (field == FIELD_COUNT || form->values[field])
+        if (field >= first_field_limit || form->values[field])
             return false;
         form->values[field] = value;
         if (!next)
@@ -1127,6 +1147,834 @@ static int logout(struct store *store, const char *digest)
     return mutation_response(true, true);
 }
 
+enum {
+    SURFACE_LIMIT = 16, WIDGET_LIMIT = 64, SURFACE_JSON_LIMIT = 64 * 1024, SURFACE_POLICY_LIMIT = 128 * 1024,
+    WIDGET_LIST_LIMIT = WIDGET_LIMIT * 25, GRANT_LIMIT = USER_LIMIT * SURFACE_LIMIT,
+    SURFACE_FORM_LIMIT = 3 * (SURFACE_JSON_LIMIT + SURFACE_POLICY_LIMIT) + 256,
+    GRANT_FORM_LIMIT = 3 * WIDGET_LIST_LIMIT + 256,
+    SURFACE_STORE_LINE_LIMIT = WIDGET_LIST_LIMIT + 96,
+    SURFACE_STORE_LIMIT = SURFACE_LIMIT * (SURFACE_JSON_LIMIT + SURFACE_POLICY_LIMIT + 150) +
+                          GRANT_LIMIT * SURFACE_STORE_LINE_LIMIT
+};
+
+static const char surface_store_path[] = "surfaces.db";
+
+struct surface_widget {
+    char id[25];
+    bool writable;
+};
+
+struct published_surface {
+    char id[25], area[25], nonce[SHA256_HEX_SIZE + 1];
+    char required_device[25];
+    char *json, *policy;
+    struct surface_widget widgets[WIDGET_LIMIT];
+    size_t widget_count;
+};
+
+struct surface_grant {
+    char username[33], surface[25];
+    char *widgets;
+};
+
+struct surface_store {
+    struct published_surface surfaces[SURFACE_LIMIT];
+    struct surface_grant grants[GRANT_LIMIT];
+    size_t surface_count, grant_count;
+};
+
+static int widget_index(const struct published_surface *surface, const char *id)
+{
+    for (size_t i = 0; i < surface->widget_count; i++) {
+        if (!strcmp(surface->widgets[i].id, id))
+            return (int)i;
+    }
+    return -1;
+}
+
+static void json_whitespace(const char **json)
+{
+    *json += strspn(*json, " \t\r\n");
+}
+
+static bool json_take(const char **json, char byte)
+{
+    json_whitespace(json);
+    if (**json != byte)
+        return false;
+    (*json)++;
+    return true;
+}
+
+static bool json_hex(const char **json, unsigned *code)
+{
+    *code = 0;
+    for (unsigned i = 0; i < 4; i++) {
+        unsigned digit = hex_digit(**json);
+        if (digit > 15)
+            return false;
+        (*json)++;
+        *code = *code * 16 + digit;
+    }
+    return true;
+}
+
+static bool json_utf8(const char **json, unsigned start)
+{
+    unsigned next;
+    if (start >= 0xc2 && start <= 0xdf)
+        next = 1;
+    else if (start >= 0xe0 && start <= 0xef)
+        next = 2;
+    else if (start >= 0xf0 && start <= 0xf4)
+        next = 3;
+    else
+        return false;
+    unsigned first = (unsigned char)**json;
+    if ((start == 0xe0 && first < 0xa0) || (start == 0xed && first > 0x9f) ||
+        (start == 0xf0 && first < 0x90) || (start == 0xf4 && first > 0x8f))
+        return false;
+    for (unsigned i = 0; i < next; i++) {
+        if (((unsigned char)**json & 0xc0) != 0x80)
+            return false;
+        (*json)++;
+    }
+    return true;
+}
+
+/* Return ASCII token text for structural names, marking all other strings as non-tokens. */
+static bool json_string(const char **json, char *token, size_t capacity)
+{
+    if (!json_take(json, '"'))
+        return false;
+    size_t length = 0;
+    while (**json != '"') {
+        unsigned code = (unsigned char)**json;
+        if (code < 0x20)
+            return false;
+        (*json)++;
+        if (code >= 0x80) {
+            if (!json_utf8(json, code))
+                return false;
+        } else if (code == '\\') {
+            char escape = **json;
+            if (!escape || !strchr("\"\\/bfnrtu", escape))
+                return false;
+            (*json)++;
+            if (escape == 'u') {
+                if (!json_hex(json, &code) || (code >= 0xdc00 && code <= 0xdfff))
+                    return false;
+                if (code >= 0xd800 && code <= 0xdbff) {
+                    unsigned low;
+                    if (strncmp(*json, "\\u", 2))
+                        return false;
+                    *json += 2;
+                    if (!json_hex(json, &low) || low < 0xdc00 || low > 0xdfff)
+                        return false;
+                }
+            } else {
+                code = escape == '"' || escape == '\\' || escape == '/' ? (unsigned)escape : 0;
+            }
+        }
+        if (token && length + 1 < capacity)
+            token[length] = code >= 0x20 && code < 0x7f ? (char)code : '\x7f';
+        length++;
+    }
+    (*json)++;
+    if (token)
+        token[length < capacity ? length : 0] = '\0';
+    return true;
+}
+
+static bool json_number(const char **json)
+{
+    const char *end = *json;
+    if (*end == '-')
+        end++;
+    if (!ascii_digit(*end))
+        return false;
+    if (*end++ != '0')
+        end += strspn(end, "0123456789");
+    if (*end == '.') {
+        end++;
+        if (!ascii_digit(*end))
+            return false;
+        end += strspn(end, "0123456789");
+    }
+    if (*end == 'e' || *end == 'E') {
+        end++;
+        if (*end == '-' || *end == '+')
+            end++;
+        if (!ascii_digit(*end))
+            return false;
+        end += strspn(end, "0123456789");
+    }
+    *json = end;
+    return true;
+}
+
+static bool json_value(const char **json, unsigned depth)
+{
+    json_whitespace(json);
+    if (depth > 32)
+        return false;
+    char start = **json;
+    if (start == '"')
+        return json_string(json, NULL, 0);
+    if (start == '{' || start == '[') {
+        (*json)++;
+        char close = start == '{' ? '}' : ']';
+        if (json_take(json, close))
+            return true;
+        do {
+            if ((start == '{' && (!json_string(json, NULL, 0) || !json_take(json, ':'))) ||
+                !json_value(json, depth + 1))
+                return false;
+        } while (json_take(json, ','));
+        return json_take(json, close);
+    }
+    const char *literal = start == 't' ? "true" : start == 'f' ? "false" : start == 'n' ? "null" : NULL;
+    if (!literal)
+        return json_number(json);
+    size_t length = strlen(literal);
+    if (strncmp(*json, literal, length))
+        return false;
+    *json += length;
+    return true;
+}
+
+static bool json_widget(const char **json, struct published_surface *surface)
+{
+    if (surface->widget_count == WIDGET_LIMIT || !json_take(json, '{'))
+        return false;
+    struct surface_widget widget = {0};
+    char type[10] = {0};
+    do {
+        char key[5];
+        if (!json_string(json, key, sizeof(key)) || !json_take(json, ':'))
+            return false;
+        if (!strcmp(key, "id")) {
+            if (widget.id[0] || !json_string(json, widget.id, sizeof(widget.id)) || !identifier(widget.id, false))
+                return false;
+        } else if (!strcmp(key, "type")) {
+            if (type[0] || !json_string(json, type, sizeof(type)) || !type[0])
+                return false;
+        } else if (!json_value(json, 1)) {
+            return false;
+        }
+    } while (json_take(json, ','));
+    widget.writable = !strcmp(type, "fader") || !strcmp(type, "button");
+    if (!json_take(json, '}') || !widget.id[0] || widget_index(surface, widget.id) >= 0 ||
+        (!widget.writable && strcmp(type, "meter") && strcmp(type, "indicator") && strcmp(type, "value")))
+        return false;
+    surface->widgets[surface->widget_count++] = widget;
+    return true;
+}
+
+static bool json_binding(const char **json, char required_device[25])
+{
+    if (!json_take(json, '{'))
+        return false;
+    char device[25] = {0};
+    do {
+        char key[9];
+        if (!json_string(json, key, sizeof(key)) || !json_take(json, ':'))
+            return false;
+        if (!strcmp(key, "deviceId")) {
+            if (device[0] || !json_string(json, device, sizeof(device)) ||
+                (strcmp(device, "@selected") && !identifier(device, false)))
+                return false;
+        } else if (!json_value(json, 4)) {
+            return false;
+        }
+    } while (json_take(json, ','));
+    if (!json_take(json, '}') || !device[0])
+        return false;
+    if (strcmp(device, "@selected")) {
+        if (required_device[0] && strcmp(required_device, device))
+            return false;
+        strcpy(required_device, device);
+    }
+    return true;
+}
+
+static bool json_profile(const char **json, char required_device[25])
+{
+    if (!json_take(json, '{'))
+        return false;
+    bool bindings = false;
+    do {
+        char key[9];
+        if (!json_string(json, key, sizeof(key)) || !json_take(json, ':'))
+            return false;
+        if (!strcmp(key, "bindings")) {
+            if (bindings || !json_take(json, '['))
+                return false;
+            if (!json_take(json, ']')) {
+                do {
+                    if (!json_binding(json, required_device))
+                        return false;
+                } while (json_take(json, ','));
+                if (!json_take(json, ']'))
+                    return false;
+            }
+            bindings = true;
+        } else if (!json_value(json, 2)) {
+            return false;
+        }
+    } while (json_take(json, ','));
+    return bindings && json_take(json, '}');
+}
+
+static bool surface_json(const char *json, struct published_surface *surface)
+{
+    bool widgets = false, version = false, id = false, profile = false, scenes = false;
+    if (!json_take(&json, '{'))
+        return false;
+    do {
+        char key[8];
+        if (!json_string(&json, key, sizeof(key)) || !json_take(&json, ':'))
+            return false;
+        json_whitespace(&json);
+        if (!strcmp(key, "version")) {
+            const char *start = json;
+            if (version || !json_number(&json) || json - start != 1 || *start != '1')
+                return false;
+            version = true;
+        } else if (!strcmp(key, "id")) {
+            char document_id[25];
+            if (id || !json_string(&json, document_id, sizeof(document_id)) || !identifier(document_id, false))
+                return false;
+            id = true;
+        } else if (!strcmp(key, "widgets")) {
+            if (widgets || !json_take(&json, '['))
+                return false;
+            if (!json_take(&json, ']')) {
+                do {
+                    if (!json_widget(&json, surface))
+                        return false;
+                } while (json_take(&json, ','));
+                if (!json_take(&json, ']'))
+                    return false;
+            }
+            widgets = true;
+        } else if (!strcmp(key, "profile")) {
+            if (profile || !json_profile(&json, surface->required_device))
+                return false;
+            profile = true;
+        } else if (!strcmp(key, "scenes")) {
+            if (scenes || *json != '[' || !json_value(&json, 1))
+                return false;
+            scenes = true;
+        } else if (!json_value(&json, 1)) {
+            return false;
+        }
+    } while (json_take(&json, ','));
+    if (!json_take(&json, '}'))
+        return false;
+    json_whitespace(&json);
+    return !*json && widgets && version && id && profile && scenes;
+}
+
+static bool surface_matches_area(const struct published_surface *surface, const struct area *area)
+{
+    return area && configured_device(area->device) &&
+        (!surface->required_device[0] || !strcmp(surface->required_device, area->device));
+}
+
+static bool parse_policy_bound(const char *text, double *value, bool limiter)
+{
+    return limiter ? parse_db_bound(text, DYNAMICS_THRESHOLD_MIN, DYNAMICS_THRESHOLD_MAX, value) : parse_gain(text, value);
+}
+
+struct policy_request {
+    const char *widget, *operation, *channel;
+    double value;
+    bool allowed;
+};
+
+static bool surface_policy(const struct published_surface *surface, const struct area *area, struct policy_request *request)
+{
+    unsigned seen[WIDGET_LIMIT][2] = {{0}};
+    if (!surface->policy)
+        return false;
+    for (const char *entry = surface->policy; *entry;) {
+        char row[105], *fields[5];
+        size_t length = strcspn(entry, "\n");
+        if (!length || length >= sizeof(row))
+            return false;
+        memcpy(row, entry, length);
+        row[length] = '\0';
+        entry += length + (entry[length] == '\n');
+        fields[0] = row;
+        for (size_t i = 1; i < sizeof(fields) / sizeof(*fields); i++) {
+            char *comma = strchr(fields[i - 1], ',');
+            if (!comma)
+                return false;
+            *comma = '\0';
+            fields[i] = comma + 1;
+        }
+        int widget = widget_index(surface, fields[0]);
+        bool limiter = !strcmp(fields[1], "limiter");
+        unsigned channel = 0;
+        while (channel < CHANNEL_COUNT && strcmp(channels[channel], fields[2]))
+            channel++;
+        double minimum, maximum;
+        if (widget < 0 || !surface->widgets[widget].writable || (!limiter && strcmp(fields[1], "gain")) ||
+            channel == CHANNEL_COUNT || (limiter && channel < OUT_1) ||
+            (area && !(area->channel_mask & (1u << channel))) || (seen[widget][limiter] & (1u << channel)) ||
+            !parse_policy_bound(fields[3], &minimum, limiter) || !parse_policy_bound(fields[4], &maximum, limiter) ||
+            minimum > maximum)
+            return false;
+        seen[widget][limiter] |= 1u << channel;
+        if (request && !strcmp(request->widget, fields[0]) && !strcmp(request->operation, fields[1]) &&
+            !strcmp(request->channel, fields[2]) && request->value >= minimum && request->value <= maximum)
+            request->allowed = true;
+    }
+    return true;
+}
+
+static struct published_surface *find_surface(struct surface_store *store, const char *id)
+{
+    for (size_t i = 0; i < store->surface_count; i++) {
+        if (!strcmp(store->surfaces[i].id, id))
+            return &store->surfaces[i];
+    }
+    return NULL;
+}
+
+static struct surface_grant *find_grant(struct surface_store *store, const char *username, const char *surface)
+{
+    for (size_t i = 0; i < store->grant_count; i++) {
+        struct surface_grant *grant = &store->grants[i];
+        if (!strcmp(grant->username, username) && !strcmp(grant->surface, surface))
+            return grant;
+    }
+    return NULL;
+}
+
+static void clear_surface(struct published_surface *surface)
+{
+    free(surface->json);
+    free(surface->policy);
+}
+
+static void free_surface_store(struct surface_store *store)
+{
+    if (!store)
+        return;
+    for (size_t i = 0; i < store->surface_count; i++)
+        clear_surface(&store->surfaces[i]);
+    for (size_t i = 0; i < store->grant_count; i++)
+        free(store->grants[i].widgets);
+    free(store);
+}
+
+static bool widget_list(const struct published_surface *surface, const char *csv)
+{
+    if (strnlen(csv, WIDGET_LIST_LIMIT + 1) > WIDGET_LIST_LIMIT)
+        return false;
+    uint64_t seen = 0;
+    size_t count = 0;
+    for (const char *entry = csv; ; ) {
+        size_t length = strcspn(entry, ",");
+        char id[25];
+        if (!length || length >= sizeof(id) || ++count > WIDGET_LIMIT)
+            return false;
+        memcpy(id, entry, length);
+        id[length] = '\0';
+        if (!identifier(id, false))
+            return false;
+        if (surface->json) {
+            int widget = widget_index(surface, id);
+            if (widget < 0 || (seen & (UINT64_C(1) << widget)))
+                return false;
+            seen |= UINT64_C(1) << widget;
+        }
+        if (!entry[length])
+            return true;
+        entry += length + 1;
+    }
+}
+
+static bool read_surface_part(FILE *file, const char *size, size_t limit, char **part, bool skip)
+{
+    if (!*size || strnlen(size, 8) == 8 || size[strspn(size, "0123456789")])
+        return false;
+    size_t length = strtoul(size, NULL, 10);
+    if (length > limit)
+        return false;
+    if (skip)
+        return fseek(file, (long)length, SEEK_CUR) == 0;
+    *part = malloc(length + 1);
+    if (!*part || fread(*part, 1, length, file) != length || memchr(*part, '\0', length))
+        return false;
+    (*part)[length] = '\0';
+    return true;
+}
+
+static bool read_surface_entry(struct surface_store *store, FILE *file, char *line, const char *only)
+{
+    char *fields[5];
+    if (store->surface_count == SURFACE_LIMIT || !fields_in_line(line, fields, 5) ||
+        !identifier(fields[0], false) || !identifier(fields[1], false) || !valid_digest(fields[2]) ||
+        find_surface(store, fields[0]))
+        return false;
+    struct published_surface *surface = &store->surfaces[store->surface_count++];
+    strcpy(surface->id, fields[0]);
+    strcpy(surface->area, fields[1]);
+    strcpy(surface->nonce, fields[2]);
+    bool skip = only && strcmp(only, surface->id);
+    return read_surface_part(file, fields[3], SURFACE_JSON_LIMIT, &surface->json, skip) &&
+        read_surface_part(file, fields[4], SURFACE_POLICY_LIMIT, &surface->policy, skip) && fgetc(file) == '\n' &&
+        (skip || (surface_json(surface->json, surface) && surface_policy(surface, NULL, NULL)));
+}
+
+static bool read_grant_entry(struct surface_store *store, char *line)
+{
+    char *fields[3];
+    if (store->grant_count == GRANT_LIMIT || !fields_in_line(line, fields, 3) ||
+        !identifier(fields[0], true) || !identifier(fields[1], false) || find_grant(store, fields[0], fields[1]))
+        return false;
+    struct published_surface *surface = find_surface(store, fields[1]);
+    if (!surface || !widget_list(surface, fields[2]))
+        return false;
+    struct surface_grant *grant = &store->grants[store->grant_count++];
+    strcpy(grant->username, fields[0]);
+    strcpy(grant->surface, fields[1]);
+    grant->widgets = strdup(fields[2]);
+    return grant->widgets != NULL;
+}
+
+/* The registry stores length-framed UTF-8 JSON and policy text followed by grant rows. */
+static struct surface_store *load_surface_store(int directory, const char *only)
+{
+    FILE *file;
+    if (!open_read(directory, surface_store_path, SURFACE_STORE_LIMIT, true, &file))
+        return NULL;
+    struct surface_store *store = calloc(1, sizeof(*store));
+    if (!file)
+        return store;
+    bool ok = store != NULL;
+    char line[SURFACE_STORE_LINE_LIMIT];
+    while (ok && fgets(line, sizeof(line), file)) {
+        char *end = strchr(line, '\n');
+        if (!end) {
+            ok = false;
+            break;
+        }
+        *end = '\0';
+        if (!strncmp(line, "surface\t", 8))
+            ok = read_surface_entry(store, file, line + 8, only);
+        else if (!strncmp(line, "grant\t", 6))
+            ok = read_grant_entry(store, line + 6);
+        else
+            ok = false;
+    }
+    ok = ok && !ferror(file);
+    fclose(file);
+    if (!ok) {
+        free_surface_store(store);
+        return NULL;
+    }
+    return store;
+}
+
+static bool save_surface_store(int directory, const struct surface_store *store)
+{
+    const char temporary[] = ".surfaces.tmp";
+    FILE *file = open_update(directory, temporary);
+    if (!file)
+        return false;
+    for (size_t i = 0; i < store->surface_count; i++) {
+        const struct published_surface *surface = &store->surfaces[i];
+        fprintf(file, "surface\t%s\t%s\t%s\t%zu\t%zu\n%s%s\n", surface->id, surface->area, surface->nonce,
+                strlen(surface->json), strlen(surface->policy), surface->json, surface->policy);
+    }
+    for (size_t i = 0; i < store->grant_count; i++) {
+        const struct surface_grant *grant = &store->grants[i];
+        fprintf(file, "grant\t%s\t%s\t%s\n", grant->username, grant->surface, grant->widgets);
+    }
+    return finish_update(directory, file, temporary, surface_store_path);
+}
+
+static void remove_grant(struct surface_store *store, struct surface_grant *grant)
+{
+    size_t index = (size_t)(grant - store->grants);
+    free(grant->widgets);
+    store->grant_count--;
+    memmove(grant, grant + 1, (store->grant_count - index) * sizeof(*grant));
+}
+
+static bool remove_user_grants(int directory, const char *username)
+{
+    struct surface_store *store = load_surface_store(directory, NULL);
+    if (!store)
+        return false;
+    size_t previous = store->grant_count;
+    for (size_t i = store->grant_count; i > 0; i--) {
+        if (!strcmp(store->grants[i - 1].username, username))
+            remove_grant(store, &store->grants[i - 1]);
+    }
+    bool ok = previous == store->grant_count || save_surface_store(directory, store);
+    free_surface_store(store);
+    return ok;
+}
+
+static void prune_surface_grants(struct surface_store *store, const struct published_surface *surface, bool deleted)
+{
+    for (size_t i = store->grant_count; i > 0; i--) {
+        struct surface_grant *grant = &store->grants[i - 1];
+        if (strcmp(grant->surface, surface->id))
+            continue;
+        char *out = grant->widgets;
+        char *entry = grant->widgets;
+        while (!deleted && *entry) {
+            size_t length = strcspn(entry, ",");
+            char next = entry[length];
+            entry[length] = '\0';
+            if (widget_index(surface, entry) >= 0) {
+                if (out != grant->widgets)
+                    *out++ = ',';
+                memmove(out, entry, length);
+                out += length;
+            }
+            if (!next)
+                break;
+            entry += length + 1;
+        }
+        *out = '\0';
+        if (out == grant->widgets)
+            remove_grant(store, grant);
+    }
+}
+
+static void surface_revision(const struct published_surface *surface, const struct area *area,
+                             char revision[SHA256_HEX_SIZE + 1])
+{
+    char json[SHA256_HEX_SIZE + 1], policy[SHA256_HEX_SIZE + 1], scope[512];
+    sha256_hex((const uint8_t *)surface->json, strlen(surface->json), json);
+    sha256_hex((const uint8_t *)surface->policy, strlen(surface->policy), policy);
+    snprintf(scope, sizeof(scope), "%s\t%s\t%s\t%s\t%s\t%s\t%.17g\t%.17g", surface->nonce, json, policy,
+             area->id, area->device, area->channels, area->min_gain, area->max_gain);
+    sha256_hex((const uint8_t *)scope, strlen(scope), revision);
+}
+
+static bool resolve_surface(const char *base, const char *runtime, const char *cookie, const char *id,
+                            const char *revision, struct dsp_account *account, struct policy_request *request)
+{
+    char digest[SHA256_HEX_SIZE + 1];
+    if (!id || !identifier(id, false) || !revision || strnlen(revision, SHA256_HEX_SIZE + 1) != SHA256_HEX_SIZE ||
+        !valid_digest(revision) || !cookie_digest(cookie, digest))
+        return false;
+    struct store accounts = {.base = -1, .runtime = -1, .lock = -1};
+    struct principal principal = {0};
+    if (lock_store(&accounts, base, runtime, false) && load_accounts(&accounts) && load_sessions(&accounts))
+        principal = find_principal(&accounts, digest, session_time());
+    struct surface_store *store = principal.user && principal.user->role == DSP_ROLE_SURFACE ?
+        load_surface_store(accounts.base, id) : NULL;
+    const struct published_surface *surface = store ? find_surface(store, id) : NULL;
+    const struct area *area = surface ? find_area(&accounts, surface->area) : NULL;
+    const struct surface_grant *grant = surface ? find_grant(store, principal.user->username, id) : NULL;
+    bool allowed = false;
+    if (grant && surface_matches_area(surface, area)) {
+        char current[SHA256_HEX_SIZE + 1];
+        surface_revision(surface, area, current);
+        allowed = constant_equal(current, revision, SHA256_HEX_SIZE);
+        if (allowed && request) {
+            bool gain = !strcmp(request->operation, "gain");
+            allowed = csv_contains(grant->widgets, request->widget) &&
+                (!strcmp(area->channels, "*") || csv_contains(area->channels, request->channel)) &&
+                (!gain || (request->value >= area->min_gain && request->value <= area->max_gain)) &&
+                surface_policy(surface, NULL, request) && request->allowed;
+        }
+        if (allowed && account)
+            fill_account(account, principal.user, area);
+    }
+    free_surface_store(store);
+    close_store(&accounts);
+    return allowed;
+}
+
+bool dsp_surface_scope(const char *base, const char *runtime, const char *cookie,
+                       const char *surface, const char *revision, struct dsp_account *account)
+{
+    return resolve_surface(base, runtime, cookie, surface, revision, account, NULL);
+}
+
+bool dsp_surface_write_allowed(const char *base, const char *runtime, const char *cookie,
+                               const char *surface, const char *revision, const char *widget,
+                               const char *operation, const char *channel, double value)
+{
+    if (!widget || !identifier(widget, false) || !operation || !channel || !isfinite(value))
+        return false;
+    struct policy_request request = {widget, operation, channel, value, false};
+    return resolve_surface(base, runtime, cookie, surface, revision, NULL, &request);
+}
+
+static void print_widgets(const struct published_surface *surface, const char *allowed)
+{
+    bool comma = false;
+    fputc('[', stdout);
+    for (size_t i = 0; i < surface->widget_count; i++) {
+        const char *id = surface->widgets[i].id;
+        if (allowed && !csv_contains(allowed, id))
+            continue;
+        if (comma)
+            fputc(',', stdout);
+        print_json_string(id);
+        comma = true;
+    }
+    fputc(']', stdout);
+}
+
+static void print_surface_json(const char *json)
+{
+    /* In parsed JSON these characters only occur inside strings. */
+    for (; *json; json++) {
+        switch (*json) {
+        case '<': fputs("\\u003c", stdout); break;
+        case '>': fputs("\\u003e", stdout); break;
+        case '&': fputs("\\u0026", stdout); break;
+        default: fputc(*json, stdout); break;
+        }
+    }
+}
+
+static int list_surfaces(struct store *accounts, struct surface_store *store, const struct user *user)
+{
+    response_headers("200 OK");
+    fputs("\r\n{\"surfaces\":[", stdout);
+    bool comma = false;
+    for (size_t i = 0; i < store->surface_count; i++) {
+        const struct published_surface *surface = &store->surfaces[i];
+        const struct area *area = find_area(accounts, surface->area);
+        const struct surface_grant *grant = find_grant(store, user->username, surface->id);
+        if (!area || (user->role != DSP_ROLE_ADMIN && (!grant || !surface_matches_area(surface, area))))
+            continue;
+        char revision[SHA256_HEX_SIZE + 1];
+        surface_revision(surface, area, revision);
+        printf("%s{\"id\":\"%s\",\"area\":\"%s\",\"device\":\"%s\",\"revision\":\"%s\",\"channels\":\"%s\","
+               "\"min_gain\":%.17g,\"max_gain\":%.17g,\"widgets\":", comma ? "," : "", surface->id, area->id,
+               area->device, revision, area->channels, area->min_gain, area->max_gain);
+        print_widgets(surface, grant ? grant->widgets : NULL);
+        fputs(",\"surface\":", stdout);
+        print_surface_json(surface->json);
+        fputc('}', stdout);
+        comma = true;
+    }
+    puts("]}");
+    return 0;
+}
+
+static int list_grants(struct store *accounts, struct surface_store *store)
+{
+    response_headers("200 OK");
+    fputs("\r\n{\"grants\":[", stdout);
+    bool comma = false;
+    for (size_t i = 0; i < store->grant_count; i++) {
+        const struct surface_grant *grant = &store->grants[i];
+        const struct published_surface *surface = find_surface(store, grant->surface);
+        const struct user *user = find_user(accounts, grant->username);
+        if (!surface || !user || user->role != DSP_ROLE_SURFACE)
+            continue;
+        printf("%s{\"username\":\"%s\",\"surface\":\"%s\",\"widgets\":", comma ? "," : "", grant->username,
+               grant->surface);
+        print_widgets(surface, grant->widgets);
+        fputc('}', stdout);
+        comma = true;
+    }
+    puts("]}");
+    return 0;
+}
+
+static int update_surface(struct store *accounts, struct surface_store *store, const struct form *form)
+{
+    const char *id = field(form, FIELD_ID), *action = field(form, FIELD_ACTION);
+    if (!identifier(id, false))
+        return error_response("400 Bad Request", "Invalid surface ID.");
+    struct published_surface *existing = find_surface(store, id);
+    if (!strcmp(action, "delete")) {
+        if (!existing)
+            return error_response("404 Not Found", "Unknown surface.");
+        prune_surface_grants(store, existing, true);
+        clear_surface(existing);
+        size_t index = (size_t)(existing - store->surfaces);
+        store->surface_count--;
+        memmove(existing, existing + 1, (store->surface_count - index) * sizeof(*existing));
+        return mutation_response(save_surface_store(accounts->base, store), false);
+    }
+    if (strcmp(action, "save"))
+        return error_response("400 Bad Request", "Invalid surface action.");
+    const struct area *area = find_area(accounts, field(form, FIELD_AREA));
+    if (!area || !configured_device(area->device))
+        return error_response("400 Bad Request", "Select a configured area.");
+    const char *json = field(form, FIELD_JSON), *policy = field(form, FIELD_POLICY);
+    if (strnlen(json, SURFACE_JSON_LIMIT + 1) > SURFACE_JSON_LIMIT ||
+        strnlen(policy, SURFACE_POLICY_LIMIT + 1) > SURFACE_POLICY_LIMIT)
+        return error_response("400 Bad Request", "The surface or widget policy exceeds its size limit.");
+    if (!existing && store->surface_count == SURFACE_LIMIT)
+        return error_response("409 Conflict", "The published surface limit has been reached.");
+    struct published_surface surface = {.json = strdup(json), .policy = strdup(policy)};
+    strcpy(surface.id, id);
+    strcpy(surface.area, area->id);
+    if (!surface.json || !surface.policy || !random_digest(surface.nonce)) {
+        clear_surface(&surface);
+        return storage_error();
+    }
+    const char *invalid = NULL;
+    if (!surface_json(surface.json, &surface) || !surface_policy(&surface, area, NULL))
+        invalid = "Invalid surface JSON, widget policy or area channels.";
+    else if (!surface_matches_area(&surface, area))
+        invalid = "The surface is bound to another DSP.";
+    if (invalid) {
+        clear_surface(&surface);
+        return error_response("400 Bad Request", invalid);
+    }
+    if (existing) {
+        prune_surface_grants(store, &surface, false);
+        clear_surface(existing);
+    } else {
+        existing = &store->surfaces[store->surface_count++];
+    }
+    *existing = surface;
+    return mutation_response(save_surface_store(accounts->base, store), false);
+}
+
+static int update_grant(struct store *accounts, struct surface_store *store, const struct form *form)
+{
+    const char *id = field(form, FIELD_ID), *username = field(form, FIELD_USERNAME), *action = field(form, FIELD_ACTION);
+    if (!identifier(id, false) || !identifier(username, true))
+        return error_response("400 Bad Request", "Invalid surface ID or username.");
+    struct surface_grant *grant = find_grant(store, username, id);
+    if (!strcmp(action, "delete")) {
+        if (!grant)
+            return error_response("404 Not Found", "Unknown surface grant.");
+        remove_grant(store, grant);
+        return mutation_response(save_surface_store(accounts->base, store), false);
+    }
+    if (strcmp(action, "save"))
+        return error_response("400 Bad Request", "Invalid grant action.");
+    const struct user *user = find_user(accounts, username);
+    const struct published_surface *surface = find_surface(store, id);
+    const char *widgets = field(form, FIELD_WIDGETS);
+    if (!user || user->role != DSP_ROLE_SURFACE || !surface || !widget_list(surface, widgets))
+        return error_response("400 Bad Request", "Select a surface account and valid widget IDs.");
+    if (!grant && store->grant_count == GRANT_LIMIT)
+        return error_response("409 Conflict", "The surface grant limit has been reached.");
+    char *saved_widgets = strdup(widgets);
+    if (!saved_widgets)
+        return storage_error();
+    if (grant)
+        free(grant->widgets);
+    else
+        grant = &store->grants[store->grant_count++];
+    strcpy(grant->username, username);
+    strcpy(grant->surface, id);
+    grant->widgets = saved_widgets;
+    return mutation_response(save_surface_store(accounts->base, store), false);
+}
+
 static int update_user(struct store *store, const struct form *form)
 {
     const char *username = field(form, FIELD_USERNAME), *action = field(form, FIELD_ACTION);
@@ -1138,6 +1986,8 @@ static int update_user(struct store *store, const struct form *form)
     if (!strcmp(action, "delete")) {
         if (!existing)
             return error_response("404 Not Found", "Unknown user.");
+        if (existing->role == DSP_ROLE_SURFACE && !remove_user_grants(store->base, username))
+            return storage_error();
         size_t index = (size_t)(existing - store->users);
         store->user_count--;
         memmove(existing, existing + 1, (store->user_count - index) * sizeof(*existing));
@@ -1149,7 +1999,7 @@ static int update_user(struct store *store, const struct form *form)
     const char *area_id = field(form, FIELD_AREA), *enabled = field(form, FIELD_ENABLED), *password = field(form, FIELD_PASSWORD);
     struct user user = {0};
     if (!parse_role(field(form, FIELD_ROLE), &user.role) || (strcmp(enabled, "0") && strcmp(enabled, "1")) ||
-        (user.role == DSP_ROLE_ADMIN ? *area_id != '\0' : !identifier(area_id, false)) ||
+        (role_uses_area(user.role) ? !identifier(area_id, false) : *area_id != '\0') ||
         !area_allows_role(find_area(store, area_id), user.role) ||
         (!existing && !*password) || strnlen(password, PASSWORD_LIMIT + 1) > PASSWORD_LIMIT)
         return error_response("400 Bad Request", "Invalid role, area, account status or password.");
@@ -1172,6 +2022,9 @@ static int update_user(struct store *store, const struct form *form)
     } else {
         strcpy(user.revision, existing->revision);
     }
+    if (existing && existing->role == DSP_ROLE_SURFACE && user.role != DSP_ROLE_SURFACE &&
+        !remove_user_grants(store->base, username))
+        return storage_error();
     if (!existing)
         existing = &store->users[store->user_count++];
     *existing = user;
@@ -1199,6 +2052,15 @@ static int update_area(struct store *store, const struct form *form)
             return error_response("404 Not Found", "Unknown area.");
         if (area_used_by_incompatible_role(store, id, NULL))
             return error_response("409 Conflict", "Remove the area's account assignments first.");
+        struct surface_store *surfaces = load_surface_store(store->base, "");
+        if (!surfaces)
+            return storage_error();
+        bool published = false;
+        for (size_t i = 0; i < surfaces->surface_count; i++)
+            published |= !strcmp(surfaces->surfaces[i].area, id);
+        free_surface_store(surfaces);
+        if (published)
+            return error_response("409 Conflict", "Remove the area's published surfaces first.");
         size_t index = (size_t)(existing - store->areas);
         store->area_count--;
         memmove(existing, existing + 1, (store->area_count - index) * sizeof(*existing));
@@ -1220,12 +2082,13 @@ static int update_area(struct store *store, const struct form *form)
     return mutation_response(save_accounts(store), false);
 }
 
-enum endpoint { LOGIN, LOGOUT, SESSION, USERS, AREAS, UNKNOWN_ENDPOINT };
+enum endpoint { LOGIN, LOGOUT, SESSION, USERS, AREAS, SURFACES, SURFACE_GRANTS, UNKNOWN_ENDPOINT };
 
 static enum endpoint account_endpoint(const char *path)
 {
     static const char *const paths[] = {
-        "/v1/account/login", "/v1/account/logout", "/v1/account/session", "/v1/account/users", "/v1/account/areas"
+        "/v1/account/login", "/v1/account/logout", "/v1/account/session", "/v1/account/users", "/v1/account/areas",
+        "/v1/account/surfaces", "/v1/account/surface-grants"
     };
     if (path) {
         for (size_t i = 0; i < sizeof(paths) / sizeof(*paths); i++) {
@@ -1249,13 +2112,29 @@ static int respond_account(struct store *store, enum endpoint endpoint, bool pos
         return unauthorized();
     if (endpoint == SESSION)
         return session_response(principal, NULL);
-    if (principal.user->role != DSP_ROLE_ADMIN)
+    if (principal.user->role != DSP_ROLE_ADMIN && !(endpoint == SURFACES && !post && principal.user->role == DSP_ROLE_SURFACE))
         return error_response("403 Forbidden", "Administrator access is required.");
     if (!valid_form)
         return error_response("400 Bad Request", "Invalid account form.");
     if (endpoint == USERS)
         return post ? update_user(store, form) : list_users(store);
-    return post ? update_area(store, form) : list_areas(store);
+    if (endpoint == AREAS)
+        return post ? update_area(store, form) : list_areas(store);
+    struct surface_store *surfaces = load_surface_store(store->base, NULL);
+    if (!surfaces)
+        return storage_error();
+    if (!post) {
+        /* Large JSON responses stream from the loaded snapshot. */
+        close(store->lock);
+        store->lock = -1;
+    }
+    int result;
+    if (endpoint == SURFACES)
+        result = post ? update_surface(store, surfaces, form) : list_surfaces(store, surfaces, principal.user);
+    else
+        result = post ? update_grant(store, surfaces, form) : list_grants(store, surfaces);
+    free_surface_store(surfaces);
+    return result;
 }
 
 int run_account_cgi(const char *base, const char *runtime, const char *origin)
@@ -1278,20 +2157,24 @@ int run_account_cgi(const char *base, const char *runtime, const char *origin)
     const char *query = getenv("QUERY_STRING");
     if (query && *query)
         return error_response("400 Bad Request", "The account API does not accept query parameters.");
-    struct form form = {0};
-    bool valid_form = !post || read_form(&form);
     char digest[SHA256_HEX_SIZE + 1];
     const char *session = cookie_digest(getenv("HTTP_COOKIE"), digest) ? digest : NULL;
+    if (!session && endpoint != LOGIN && endpoint != LOGOUT)
+        return unauthorized();
+    struct form form = {0};
+    char body[FORM_LIMIT + 1], *allocation = NULL;
+    size_t limit = endpoint == SURFACES ? SURFACE_FORM_LIMIT : endpoint == SURFACE_GRANTS ? GRANT_FORM_LIMIT : FORM_LIMIT;
+    bool valid_form = !post || read_form(&form, limit == FORM_LIMIT ? body : NULL, limit,
+                                         limit == FORM_LIMIT ? FIELD_JSON : FIELD_COUNT, &allocation);
     if (endpoint == LOGIN) {
         if (!valid_form)
             return error_response("400 Bad Request", "Invalid account form.");
         return sign_in(base, runtime, &form, session);
     }
-    if (!session && endpoint != LOGOUT)
-        return unauthorized();
     struct store store = {.base = -1, .runtime = -1, .lock = -1};
     int result = lock_store(&store, base, runtime, post) && load_accounts(&store) && load_sessions(&store) ?
         respond_account(&store, endpoint, post, &form, valid_form, session, session_time()) : storage_error();
     close_store(&store);
+    free(allocation);
     return result;
 }

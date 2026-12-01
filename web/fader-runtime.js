@@ -42,7 +42,7 @@ function limiterValues(layout, row) {
   return values;
 }
 
-export function createFaderRuntime(device, { settingSupported, readStructured, isCurrent, readDeviceStatus }) {
+export function createFaderRuntime(device, { settingSupported, readStructured, isCurrent, readDeviceStatus, onSnapshot }) {
   const ids = [...device.inputIds, ...device.outputIds];
   const deviceId = () => device.host?.connected === false || device.previewMode ? null :
     device.host?.deviceId ?? device.host?.target?.id ?? device.deviceId ?? selected;
@@ -184,6 +184,7 @@ export function createFaderRuntime(device, { settingSupported, readStructured, i
     const limiterBank = limiterRows?.outputs.map(row => [row.channel,
       [row.threshold_db, row.ratio, row.attack_ms, row.release_ms, row.knee_db, row.writable]])
       .sort(([left], [right]) => left.localeCompare(right));
+    onSnapshot?.(statusRows, limiterRows?.outputs);
     return { statusVersion, limiterVersion, linkVersion, current, sharedVersion, scalar, linkRows, limiterBank,
       preset: [status.active_slot, status.preset_name] };
   }
@@ -262,7 +263,7 @@ export function createFaderRuntime(device, { settingSupported, readStructured, i
     });
   }
 
-  async function write(entry, snapshot, scope) {
+  async function write(entry, snapshot, scope, widgetId) {
     const scalar = entry.parameter === gain;
     const body = new URLSearchParams({ channel: entry.channel, value: entry.requested,
       settings_version: scalar ? snapshot.statusVersion : snapshot.limiterVersion });
@@ -271,13 +272,13 @@ export function createFaderRuntime(device, { settingSupported, readStructured, i
     else snapshot.current.get(targetKey(entry)).args.forEach((value, index) => body.set(`arg${index + 1}`, value));
     const reply = await device.request(device.operationUrl(scalar ? gain : "limiter"), {
       method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body, faderBinding: true,
-      signal: scope.controller.signal, validateFaderBinding: () => assertCurrent(scope),
+      signal: scope.controller.signal, validateFaderBinding: () => assertCurrent(scope), widgetId,
     });
     if (reply?.ok !== true) throw new Error(t("The response did not confirm the change"));
     return reply.settings_version;
   }
 
-  async function apply(outputs) {
+  async function apply(outputs, { widgetId, targetLimits } = {}) {
     const scope = captureScope;
     const entries = preview(outputs).map(entry => ({ ...entry, state: "not-sent" }));
     return device.queueTask(async () => {
@@ -294,6 +295,15 @@ export function createFaderRuntime(device, { settingSupported, readStructured, i
         const changes = entries.filter(entry => entry.state === "not-sent").sort((left, right) =>
           Number(left.requested > left.current) - Number(right.requested > right.current) ||
           targetKey(left).localeCompare(targetKey(right)));
+        if (targetLimits) {
+          const outside = changes.find(entry => {
+            const operation = entry.parameter === gain ? gain : "limiter";
+            const limits = targetLimits.find(rule => rule.channel === entry.channel && rule.operation === operation);
+            return !limits || !dbInRange(entry.baseline + entry.offset, limits.min, limits.max) ||
+              !dbInRange(entry.requested, limits.min, limits.max);
+          });
+          if (outside) return { entries, error: t("This control cannot set {0} to that value.", outside.channel), suspended: false };
+        }
         for (const entry of changes) {
           assertCurrent(scope);
           checkWritable();
@@ -301,7 +311,7 @@ export function createFaderRuntime(device, { settingSupported, readStructured, i
           let writeError;
           let reportedVersion;
           try {
-            reportedVersion = await write(entry, snapshot, scope);
+            reportedVersion = await write(entry, snapshot, scope, widgetId);
           } catch (error) {
             if (error.code === "fader-stale") throw error;
             writeError = error;
