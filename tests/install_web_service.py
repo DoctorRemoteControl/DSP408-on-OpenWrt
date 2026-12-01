@@ -4,6 +4,7 @@ import argparse
 from base64 import b64encode
 from functools import partial
 from http.client import HTTPConnection, HTTPException, HTTPSConnection
+from http.cookies import SimpleCookie
 import json
 from pathlib import Path
 import re
@@ -12,11 +13,12 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import time
+from urllib.parse import urlencode
 
 from run_c50 import remote, ssh
 from run_web_live import install as install_ram_console, live_instance_marker
 from run_web_preview import API_PATH, PROJECT, cleanup
-from run_web_service import CONTROL_COMMAND, EMPTY_STATUS_SAMPLE, SERVICE_BASE, service_archive
+from run_web_service import CONTROL_COMMAND, EMPTY_STATUS_SAMPLE, FIRST_ADMIN, SERVICE_BASE, service_archive
 
 
 LISTEN = "192.168.0.2"
@@ -176,10 +178,32 @@ def verify_control_state(response):
         raise ValueError("The SSH DSP control command did not report a valid connection state.")
 
 
-def install(router, binary, sample, credentials, *, devices=()):
+def verify_first_admin(context):
+    connection = HTTPSConnection(LISTEN, 443, context=context, timeout=8)
+    headers = {"Host": LISTEN, "Origin": f"https://{LISTEN}", "X-HTTP-Method-Override": "POST",
+               "Content-Type": "application/x-www-form-urlencoded"}
+    try:
+        body = urlencode({"username": FIRST_ADMIN, "password": FIRST_ADMIN})
+        connection.request("POST", f"{API_PATH}/account/login", body, headers)
+        response = connection.getresponse()
+        cookie = SimpleCookie(response.getheader("Set-Cookie", "")).get("dsp408_session")
+        payload = response.read(128 * 1024)
+        if response.status != 200 or not cookie or json.loads(payload).get("role") != "admin":
+            raise ValueError("The initial administrator login failed.")
+        connection.request("POST", f"{API_PATH}/account/logout", "",
+                           headers | {"Cookie": f"{cookie.key}={cookie.value}"})
+        response = connection.getresponse()
+        response.read()
+        if response.status != 200:
+            raise ValueError("The initial administrator session could not be signed out.")
+    finally:
+        connection.close()
+
+
+def install(router, binary, sample, credentials, *, devices=(), accounts=False):
     context, authorization = service_access(credentials)
     archive = service_archive(binary, sample, credentials / "server.crt", credentials / "server.key",
-                              (credentials / "password.hash").read_text().strip(), devices=devices)
+                              (credentials / "password.hash").read_text().strip(), devices=devices, accounts=accounts)
     old = running_ram_console()
     moved_console = False
     try:
@@ -199,7 +223,10 @@ def install(router, binary, sample, credentials, *, devices=()):
                     subprocess.run(ssh(control) + ["-M", "-N", "-f", "-o", "ControlPersist=no", "--", router],
                                    stdin=subprocess.DEVNULL, check=True, timeout=15, start_new_session=True)
                 remote(control, router, f"{INIT} start", timeout=12)
-                verify_service(EMPTY_STATUS_SAMPLE if sample is None else sample, context, authorization, devices=devices)
+                verify_service(EMPTY_STATUS_SAMPLE if sample is None else sample, context, authorization,
+                               devices=devices, accounts=accounts)
+                if accounts:
+                    verify_first_admin(context)
                 state = remote(control, router, f"{CONTROL_COMMAND} connection", stdout=subprocess.PIPE, timeout=8)
                 verify_control_state(state.stdout)
                 remote(control, router, f"{INIT} enable && {INIT} enabled", timeout=10)
@@ -231,11 +258,13 @@ def main():
     mode.add_argument("--link-editor", action="store_true", help="install checked LAN link editing without a settings cache")
     parser.add_argument("--credentials", type=Path, required=True)
     parser.add_argument("--devices", type=Path, help="JSON file with additional configured DSPs")
+    parser.add_argument("--accounts", action="store_true", help="install standalone HTTPS with the initial admin account")
     args = parser.parse_args()
     try:
         sample = args.sample.read_bytes() if args.sample else None
         devices = json.loads(args.devices.read_text(encoding="utf-8")) if args.devices else ()
-        install(args.router, args.binary.read_bytes(), sample, args.credentials, devices=devices)
+        install(args.router, args.binary.read_bytes(), sample, args.credentials,
+                devices=devices, accounts=args.accounts)
     except (OSError, ValueError, RuntimeError, HTTPException, subprocess.SubprocessError) as exc:
         print(f"Installation failed: {exc}", file=sys.stderr)
         return 1

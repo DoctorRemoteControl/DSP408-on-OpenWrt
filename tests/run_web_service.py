@@ -6,7 +6,9 @@ from ipaddress import IPv4Address
 import json
 from pathlib import Path
 import re
+import secrets
 import shlex
+import subprocess
 import tarfile
 
 from run_web_live import CONSOLE_MARKER, LIVE_LOCK, STATUS_SAMPLE, check_sample
@@ -15,6 +17,7 @@ from run_web_preview import PROJECT, UHTTPD, web_assets
 
 SERVICE_BASE = "/etc/dsp408"
 CONTROL_COMMAND = "/usr/bin/dspctl"
+FIRST_ADMIN = "admin"
 METER_RUNTIME = "/tmp/dsp408-meter"
 EMPTY_STATUS_SAMPLE = b'{"status":null}\n'
 STAGE_BASE = re.compile(r"/tmp/dsp408-stage\.[A-Za-z0-9]{8}")
@@ -125,7 +128,7 @@ def console_files(binary: bytes | Path, https_port: int, project: Path = PROJECT
 def service_archive(binary: bytes | Path, sample: bytes | Path | None, cert_der: bytes | Path,
                     key_der: bytes | Path, password_hash: str, *, address: str = "192.168.0.166",
                     dsp_port: int = 9761, listen: str = "192.168.0.2", http_port: int = 8080,
-                    https_port: int = 8443, base: str = SERVICE_BASE, devices=()) -> bytes:
+                    https_port: int = 8443, base: str = SERVICE_BASE, devices=(), accounts=False) -> bytes:
     """Return an uncompressed tar archive relative to the service directory."""
     if base != SERVICE_BASE and not STAGE_BASE.fullmatch(base):
         raise ValueError("Expected the installed service directory or an OpenWrt staging directory.")
@@ -146,6 +149,19 @@ def service_archive(binary: bytes | Path, sample: bytes | Path | None, cert_der:
                         meters_only=sample_data is None, devices=devices)
     assets = console_files(binary, https_port)
     requirements = (("usb-required", b"1\n", 0o600),) if any(device["transport"] == "usb" for device in devices) else ()
+    if accounts:
+        if not password_hash.startswith("$6$"):
+            raise ValueError("Account mode requires a SHA-512 crypt maintenance password hash.")
+        if {http_port, https_port} & {80, 443} or "www/login.html" not in assets:
+            raise ValueError("Account mode needs the login page and separate standalone listen ports.")
+        admin_hash = subprocess.check_output(
+            ["openssl", "passwd", "-6", "-stdin"], input=f"{FIRST_ADMIN}\n", text=True).strip()
+        admin = f"user\t{FIRST_ADMIN}\tadmin\t\t1\t{secrets.token_hex(32)}\t{admin_hash}\n"
+        requirements += (
+            ("standalone-web", b"1\n", 0o600),
+            ("accounts-enabled", b"1\n", 0o600),
+            ("accounts.tsv", admin.encode("ascii"), 0o600),
+        )
     payload = BytesIO()
     with tarfile.open(fileobj=payload, mode="w", format=tarfile.USTAR_FORMAT) as bundle:
         for name in ("www", "www/cgi-bin"):

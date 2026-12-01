@@ -2,14 +2,18 @@
 
 import concurrent.futures
 import hashlib
+from io import BytesIO
 import json
 import os
 from pathlib import Path
 import shlex
 import subprocess
+import tarfile
 import tempfile
 import unittest
 import urllib.parse
+
+from run_web_service import service_archive
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -150,6 +154,26 @@ class AccountApiTest(unittest.TestCase):
         self.assertEqual(self.invoke("login", {"username": "admin", "password": "admin"})[0], 401)
         self.assertEqual(self.save_user(cookie, username="admin", role="admin", area="")[0], 403)
         self.assertEqual(self.invoke("users", {"action": "delete", "username": "admin"}, cookie)[0], 403)
+
+    def test_fresh_c50_account_install_has_an_editable_admin_login(self):
+        auth = (self.base / "httpd.auth").read_text()
+        archive = service_archive(b"binary", None, b"certificate", b"key",
+                                  auth.strip().removeprefix("/:dsp:"), accounts=True)
+        with tarfile.open(fileobj=BytesIO(archive)) as bundle:
+            for name in ("standalone-web", "accounts-enabled", "accounts.tsv"):
+                self.assertEqual(bundle.getmember(name).mode, 0o600)
+            self.assertEqual(bundle.extractfile("httpd.auth").read(), auth.encode())
+            accounts = self.base / "accounts.tsv"
+            accounts.touch(mode=0o600)
+            accounts.write_bytes(bundle.extractfile("accounts.tsv").read())
+        cookie, session = self.login("admin", "admin")
+        self.assertEqual(session, {"username": "admin", "role": "admin", "area": None})
+        self.assertEqual(self.login()[1]["role"], "admin")
+        self.assertEqual(self.invoke("users", dict(action="password", username="admin",
+                                                  password=ADMIN_PASSWORD), cookie)[0], 200)
+        self.assertEqual(self.invoke("session", cookie=cookie)[0], 401)
+        self.assertEqual(self.invoke("login", {"username": "admin", "password": "admin"})[0], 401)
+        self.assertEqual(self.login("admin", ADMIN_PASSWORD)[1], session)
 
     def test_a_legacy_user_named_admin_keeps_their_login_and_role(self):
         router_admin, _ = self.login()

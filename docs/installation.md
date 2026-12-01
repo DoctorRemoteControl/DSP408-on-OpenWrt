@@ -115,6 +115,8 @@ for DER. Keep the credential directory, including its private keys, outside Git.
 
 ## Install and verify
 
+For a fresh C50 standalone installation, free LAN ports 80 and 443 as
+described in the [standalone setup](#use-the-c50-as-a-standalone-dsp-access-point).
 Save an initial status snapshot from the connected FIR408. The console
 can show this snapshot while the service completes its first live sync.
 
@@ -138,11 +140,20 @@ PY
 
 python3 tests/install_web_service.py \
   --router archer-c50 --binary build/openwrt/dsp408-info \
-  --sample "$credentials/initial-status.json" --credentials "$credentials"
+  --sample "$credentials/initial-status.json" --credentials "$credentials" --accounts
 ```
 
 The installer puts the application in `/etc/dsp408`, makes `dspctl`
 available on the SSH command path, and enables `/etc/init.d/dsp408`.
+Open [the login page](https://dsp.lan/) and sign in with username `admin`
+and password `admin`. Change this initial password under
+**Accounts and areas → admin → Set password**. The device-specific
+`dsp` password from the credential directory is used for maintenance on
+port 8443.
+
+On an OpenWrt host where another service needs ports 80 or 443, omit
+`--accounts` to use the HTTPS console on port 8443 and read-only HTTP on
+port 8080.
 
 ### Install the LAN channel link editor
 
@@ -250,11 +261,11 @@ touch /etc/dsp408/accounts-enabled
 /etc/init.d/dsp408 restart
 ```
 
-Open `https://dsp.lan/` and sign in as `admin` with the router's existing
-administrator password. For a fresh installation, use the device-specific
-password generated above. If an existing staff account already uses `admin`,
-that account owns the name and the built-in administrator signs in as `dsp`.
-Use the existing `dsp` credentials on the maintenance listener at port 8443.
+When enabling accounts on an existing installation, sign in at
+`https://dsp.lan/` as `admin` with the existing DSP408 web password.
+An existing account named `admin` keeps its own password. In that case,
+the built-in administrator signs in as `dsp`. The maintenance listener
+at port 8443 continues to use the device-specific `dsp` credentials.
 
 In **Accounts and areas**, select **New account** and enter a username,
 password and role. Choose a saved area for read-only, volume or technician
