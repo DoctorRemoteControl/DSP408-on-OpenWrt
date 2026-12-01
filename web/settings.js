@@ -252,13 +252,13 @@ export function mountSettings(device) {
       return createPresetsView(device, settings, presetControls);
     },
     async faders() {
-      const [{ mountFaders }, { createFaderRuntime }] = await Promise.all([
-        import("./settings-faders.js"), import("./fader-runtime.js"),
+      const [{ mountFaders }, { createFaderRuntime }, profiles] = await Promise.all([
+        import("./settings-faders.js"), import("./fader-runtime.js"), device.getFaderProfiles(),
       ]);
       return () => {
         const token = beginView();
         const runtime = createFaderRuntime(device, { ...settings, isCurrent: () => sameView(token) });
-        const dispose = mountFaders(faderControls, runtime);
+        const dispose = mountFaders(faderControls, runtime, profiles);
         const stop = onStatusUpdate(() => dispose.sync?.());
         return () => { stop(); dispose(); };
       };
@@ -427,5 +427,6 @@ export function mountSettings(device) {
   };
   sync.hasDrafts = () => Boolean(document.querySelector("dialog[open] .eq-band-list .draft, dialog[open] .eq-point.draft") ||
     hasViewDrafts(device.activeView));
+  sync.faderOptions = { settingSupported, readStructured, readDeviceStatus };
   return sync;
 }

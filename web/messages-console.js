@@ -71,6 +71,7 @@ export const consoleMessages = {
   "Companion unavailable. Check its address, certificate and allowed console origin.": "Companion nicht erreichbar. Prüfe Adresse, Zertifikat und die freigegebene Herkunft der Konsole.",
   "Invalid companion response.": "Ungültige Antwort des Companions.",
   "Invalid assistant tool or arguments.": "Ungültiges Assistentenwerkzeug oder ungültige Argumente.",
+  "The console rejected the DSP tool arguments.": "Die Konsole hat die Argumente des DSP-Werkzeugs abgelehnt.",
   "Crossover changes require an independent channel with the IIR path active.": "Für Änderungen an der Frequenzweiche muss der Kanal unabhängig und der IIR-Signalweg aktiv sein.",
   "This crossover proposal has expired. Request a new proposal.": "Der Vorschlag für die Frequenzweiche ist abgelaufen. Fordere einen neuen an.",
   "DSP readback · {0} · {1}": "Vom DSP gelesen · {0} · {1}",

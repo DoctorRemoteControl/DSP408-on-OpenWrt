@@ -184,6 +184,13 @@
         <button id="assistant-setup" class="icon-only" type="button" data-icon="settings" aria-controls="view-diagnostics" title="Assistant settings" data-i18n-title data-i18n>Assistant settings</button>
       </header>
       <p id="assistant-chat-hint" class="control-feedback" role="status"></p>
+      <div id="assistant-fader-access" hidden>
+        <p id="assistant-fader-permission" class="control-feedback" role="status"></p>
+        <div class="settings-actions">
+          <button id="assistant-fader-enable" type="button" aria-describedby="assistant-fader-permission" data-i18n>Enable assistant fader commands</button>
+          <button id="assistant-fader-disable" type="button" aria-describedby="assistant-fader-permission" hidden data-i18n>Revoke fader permission</button>
+        </div>
+      </div>
       <form id="assistant-direct-form" autocomplete="off" hidden>
         <label class="field"><span data-i18n>OpenAI API key</span><input id="assistant-direct-key" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="1024" required></label>
         <button id="assistant-direct-save" type="submit" data-i18n>Start chat</button>
@@ -192,12 +199,15 @@
       <div id="assistant-messages" role="log" aria-labelledby="assistant-heading"></div>
       <section id="assistant-review" class="assistant-review" aria-labelledby="assistant-review-heading" hidden>
         <h3 id="assistant-review-heading" data-i18n>Review change</h3>
-        <p id="assistant-target"></p>
-        <dl>
-          <div><dt data-i18n>Current · solid line</dt><dd id="assistant-original"></dd></div>
-          <div><dt data-i18n>Proposed · dashed line</dt><dd id="assistant-desired"></dd></div>
-        </dl>
-        <div id="assistant-curve" class="crossover-layout"></div>
+        <div id="assistant-crossover-review">
+          <p id="assistant-target"></p>
+          <dl>
+            <div><dt data-i18n>Current · solid line</dt><dd id="assistant-original"></dd></div>
+            <div><dt data-i18n>Proposed · dashed line</dt><dd id="assistant-desired"></dd></div>
+          </dl>
+          <div id="assistant-curve" class="crossover-layout"></div>
+        </div>
+        <div id="assistant-fader-review" class="assistant-fader-review" hidden></div>
         <div class="settings-actions">
           <button id="assistant-apply" type="button" data-i18n>Apply</button>
           <button id="assistant-discard" type="button" data-i18n>Discard</button>

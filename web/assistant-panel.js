@@ -11,7 +11,14 @@ const keySourceMessages = {
 
 const publicToolErrors = new Set([
   "unavailable", "read_only", "linked_or_fir", "stale", "invalid_arguments", "proposal_pending", "device_error",
+  "fader_permission_required", "fader_profile_changed",
 ]);
+const faderTools = new Set(["dsp_read_fader_profile", "dsp_propose_fader_profile", "dsp_set_fader"]);
+const proposalTools = new Set(["dsp_propose_crossover", "dsp_propose_fader_profile"]);
+const faderStates = { confirmed: "Confirmed", unchanged: "Unchanged", failed: "Failed",
+  unverified: "Unverified", "not-sent": "Not sent" };
+const invalidArguments = "The console rejected the DSP tool arguments.";
+const changedProfile = "The fader profile changed. Read the current profile and try again.";
 
 function secureOrigin(url) {
   return url.protocol === "https:" || (url.protocol === "http:" &&
@@ -71,7 +78,20 @@ function filterText(filter, measured = true) {
   return displayDecimal(hz) + " Hz · " + filter.mode.toUpperCase();
 }
 
-export function mountAssistant({ device }) {
+function faderTarget({ deviceId, channel, parameter }) {
+  const dsp = deviceId === "@selected" ? t("Selected DSP") : deviceId;
+  return [dsp, channel, t(parameter === "gain" ? "Gain" : "Limiter threshold")].join(" · ");
+}
+
+function decibels(value) {
+  return Number.isFinite(value) ? displayDecimal(value) + " dB" : "—";
+}
+
+function virtualValue(value) {
+  return typeof value === "boolean" ? t(value ? "On" : "Off") : displayDecimal(value);
+}
+
+export function mountAssistant({ device, faders }) {
   const get = id => document.getElementById("assistant-" + id);
   const tab = document.getElementById("nav-assistant");
   if (!document.getElementById("view-assistant") || !get("settings")) return;
@@ -83,14 +103,65 @@ export function mountAssistant({ device }) {
   const model = get("model"), directForm = get("direct-form"), directKey = get("direct-key");
   const keyForm = get("key-form"), keyStatus = get("key-status"), keySave = get("key-save"), refresh = get("key-refresh");
   const remember = get("remember"), replace = get("key-replace"), remove = get("key-remove"), cancel = get("key-cancel");
+  const faderPermission = get("fader-permission"), enableFaders = get("fader-enable"), disableFaders = get("fader-disable");
+  const faderReview = get("fader-review"), crossoverReview = get("crossover-review");
   const allowed = (globalThis.origin !== "null" && secureOrigin(location)) ||
     (location.protocol === "file:" && Boolean(globalThis.dsp408));
   let current, direct, pending, proposalInFlight, readbackOwner, pollTimer;
+  let enableAttempt, faderEnableError = "";
   let localKeyError = "";
 
   function showKeyRefresh() {
     refresh.hidden = Boolean(direct) || !current?.session || Boolean(key.value);
   }
+
+  function renderFaderPermission() {
+    if (!faders || !allowed) return;
+    const scope = faders.status();
+    const ready = Boolean(direct || current?.session);
+    enableFaders.hidden = Boolean(scope.enabled || enableAttempt);
+    enableFaders.disabled = !ready || !scope.canEnable;
+    disableFaders.hidden = !scope.enabled && !enableAttempt;
+    if (scope.enabled) {
+      const dsp = scope.device_id === "@selected" ? t("Selected DSP") : t("DSP {0}", scope.device_id);
+      faderPermission.textContent = redactCredentials(t("Fader commands enabled for {0} · {1}.", scope.profile_name, dsp));
+    } else if (enableAttempt) {
+      faderPermission.textContent = t("Reading the current DSP values …");
+    } else if (!ready) {
+      faderPermission.textContent = t("Start chat or pair a companion to enable fader commands.");
+    } else {
+      faderPermission.textContent = faderEnableError || (scope.canEnable ? t("Fader commands are disabled for this console session.") :
+        t("Select a writable DSP and a fader profile with bindings."));
+    }
+  }
+
+  function revokeFaders() {
+    enableAttempt = undefined;
+    faderEnableError = "";
+    faders?.disable();
+    renderFaderPermission();
+  }
+
+  enableFaders.addEventListener("click", async () => {
+    if (enableFaders.disabled || enableFaders.hidden || !faders) return;
+    const attempt = enableAttempt = Symbol();
+    faderEnableError = "";
+    renderFaderPermission();
+    try { await faders.enable(); }
+    catch (error) {
+      if (enableAttempt === attempt)
+        faderEnableError = t("Fader permission could not be enabled. {0}", redactCredentials(error.message));
+    } finally {
+      if (enableAttempt === attempt) {
+        enableAttempt = undefined;
+        renderFaderPermission();
+      }
+    }
+  });
+  disableFaders.addEventListener("click", () => {
+    revokeFaders();
+    enableFaders.focus();
+  });
 
   function renderConnection() {
     address.disabled = token.disabled = pair.disabled = !allowed || Boolean(current);
@@ -138,11 +209,16 @@ export function mountAssistant({ device }) {
       tab.removeAttribute("aria-description");
       tab.removeAttribute("title");
     }
+    renderFaderPermission();
   }
 
   async function updateKey(connection, command) {
     if (!connection?.session || connection.updatingKey || connection.sending) return;
     connection.updatingKey = command.action;
+    if (command.action === "set") {
+      connection.submittedKey = command.key;
+      protectCredential(command.key);
+    }
     connection.keyError = "";
     renderConnection();
     try {
@@ -160,6 +236,7 @@ export function mountAssistant({ device }) {
     } catch (error) {
       if (current === connection) connection.keyError = error.message;
     } finally {
+      connection.submittedKey = undefined;
       if (current === connection) {
         connection.updatingKey = undefined;
         renderConnection();
@@ -168,6 +245,11 @@ export function mountAssistant({ device }) {
   }
 
   function protectCredential(secret) {
+    proposalInFlight?.credentials?.add(secret);
+    if (pending?.fader && hasFaderCredential(pending.result.profile, secret)) {
+      clearReview();
+      readback.textContent = t(invalidArguments);
+    }
     if (!direct) return;
     // A pairing can start or change while a direct turn is waiting for the DSP or for OpenAI.
     direct.turnSecrets?.add(secret);
@@ -175,6 +257,23 @@ export function mountAssistant({ device }) {
     for (const line of log.querySelectorAll("p")) {
       if (line.textContent.includes(secret)) line.textContent = line.textContent.replaceAll(secret, "[redacted]");
     }
+  }
+
+  function redactCredentials(text) {
+    for (const secret of [direct?.key, current?.token, current?.session, current?.submittedKey])
+      if (secret) text = text.replaceAll(secret, "[redacted]");
+    return text;
+  }
+
+  function hasFaderCredential(value, additionalSecret) {
+    const transient = [...(proposalInFlight?.credentials ?? []), additionalSecret].filter(Boolean);
+    let found = false;
+    JSON.stringify(value, (_, field) => {
+      if (typeof field === "string" && (redactCredentials(field) !== field || transient.some(secret => field.includes(secret))))
+        found = true;
+      return field;
+    });
+    return found;
   }
 
   function useDirectKey(input) {
@@ -187,6 +286,7 @@ export function mountAssistant({ device }) {
     }
     if (!direct) {
       direct = { history: [], controller: new AbortController() };
+      revokeFaders();
       clearChat();
     }
     protectCredential(value);
@@ -253,6 +353,7 @@ export function mountAssistant({ device }) {
     pending = undefined;
     review.hidden = true;
     get("curve").replaceChildren();
+    faderReview.replaceChildren();
     get("apply").disabled = true;
     renderConnection();
   }
@@ -279,6 +380,7 @@ export function mountAssistant({ device }) {
       direct.history.length = 0;
       retireReviews(direct);
       direct = undefined;
+      revokeFaders();
     }
     localKeyError = "";
     directKey.value = key.value = "";
@@ -291,10 +393,11 @@ export function mountAssistant({ device }) {
     clearTimeout(pollTimer);
     previous?.controller.abort();
     if (previous?.session) {
+      revokeFaders();
       // Detach also on pagehide. The companion's lease handles a tab that is killed.
       void post(previous, "detach", { session: previous.session }, { keepalive: true }).catch(() => {});
     }
-    if (previous) previous.token = "";
+    if (previous) previous.token = previous.submittedKey = "";
     token.value = "";
     if (!direct) {
       key.value = "";
@@ -306,13 +409,56 @@ export function mountAssistant({ device }) {
     renderConnection();
   }
 
-  function showProposal(owner, result) {
+  function showCrossoverProposal(result) {
     get("target").textContent = [result.channel, result.pass === "hp" ? t("High-pass") : t("Low-pass"), result.firmware].join(" · ");
     get("original").textContent = filterText(result.original);
     get("desired").textContent = filterText(result.desired, false);
     const draw = createCrossoverPlot(get("curve"));
     draw({ pair: result.filters, draft: { ...result.filters, [result.pass]: result.desired } });
-    pending = { owner, result };
+  }
+
+  function faderBindingText(binding) {
+    if (!binding) return t("No binding");
+    const { source, default_value, offset, example } = binding;
+    const description = t("{0} · Default {1} dB · Relative offset {2} dB",
+      source, displayDecimal(default_value), displayDecimal(offset));
+    return redactCredentials(example ? description + " · " +
+      t("Example for {0} at {1} · {2} dB offset", example.control_id, virtualValue(example.value), displayDecimal(example.offset)) : description);
+  }
+
+  function showFaderProposal({ previous_name, profile, targets }) {
+    const previous = previous_name ?? "—";
+    faderReview.append(element("p", "", redactCredentials(t("Fader profile · {0} → {1}", previous, profile.name))));
+    const json = element("details");
+    json.append(element("summary", "", t("Profile JSON")), element("pre", "", JSON.stringify(profile, null, 2)));
+    faderReview.append(json);
+    if (targets.length === 0) {
+      faderReview.append(element("p", "", t("No target bindings in either profile.")));
+      return;
+    }
+    const list = element("ul");
+    for (const target of targets) {
+      const item = element("li");
+      item.append(element("h4", "", redactCredentials(faderTarget(target))));
+      const summary = element("dl");
+      for (const [label, binding] of [["Current", target.current], ["Proposed", target.proposed]]) {
+        const side = element("div");
+        side.append(element("dt", "", t(label)), element("dd", "", faderBindingText(binding)));
+        summary.append(side);
+      }
+      item.append(summary);
+      list.append(item);
+    }
+    faderReview.append(list);
+  }
+
+  function showProposal(owner, name, result) {
+    const fader = name === "dsp_propose_fader_profile";
+    crossoverReview.hidden = fader;
+    faderReview.hidden = !fader;
+    if (fader) showFaderProposal(result);
+    else showCrossoverProposal(result);
+    pending = { owner, result, fader };
     readbackOwner = owner;
     readback.textContent = "";
     get("apply").disabled = false;
@@ -321,43 +467,109 @@ export function mountAssistant({ device }) {
     renderConnection();
   }
 
+  function showFaderResult(result) {
+    const lines = [t("Fader command · {0} = {1}", result.control_id, virtualValue(result.value))];
+    for (const entry of result.entries) {
+      const values = entry.state === "unverified" || entry.state === "not-sent" ?
+        "Target {0} · Last known {1} · {2}" : "Target {0} · Readback {1} · {2}";
+      lines.push(faderTarget(entry) + " · " + t(values, decibels(entry.requested), decibels(entry.current), t(faderStates[entry.state])));
+    }
+    if (result.suspended) lines.push(t("Fader command interrupted."));
+    log.append(element("p", "assistant-fader-result", redactCredentials(lines.join("\n"))));
+    log.scrollTop = log.scrollHeight;
+  }
+
+  function checkFaderProposal(result) {
+    if (hasFaderCredential(result.profile)) throw Object.assign(new Error(t(invalidArguments)), { code: "invalid_arguments" });
+    if (result.profile_revision !== faders.status().profile_revision) {
+      throw Object.assign(new Error(t(changedProfile)), { code: "fader_profile_changed" });
+    }
+  }
+
   // Hold the single review slot until the companion accepts the result or the local chat receives it.
-  async function callTool(owner, name, args, signal, report) {
+  async function callTool(owner, name, args, { signal, report, expiresAt }) {
     signal.throwIfAborted();
-    const proposes = name === "dsp_propose_crossover";
+    const proposes = proposalTools.has(name);
+    const fader = faderTools.has(name);
     if (proposes && (pending || proposalInFlight)) {
       if (report) return report({ error: "proposal_pending" });
       throw Object.assign(new Error("proposal_pending"), { code: "proposal_pending" });
     }
-    if (proposes) proposalInFlight = owner;
+    if (proposes) proposalInFlight = { credentials: fader ? new Set([current?.submittedKey].filter(Boolean)) : null };
     try {
       let result;
-      try { result = await device.call(name, args); }
-      catch (error) {
+      try {
+        if (fader) {
+          if (!faders) throw Object.assign(new Error("unavailable"), { code: "unavailable" });
+          if (hasFaderCredential(args)) throw Object.assign(new Error(t(invalidArguments)), { code: "invalid_arguments" });
+          result = await faders.call(name, args, { signal, expiresAt });
+          if (proposes) checkFaderProposal(result);
+        } else {
+          result = await device.call(name, args);
+        }
+      } catch (error) {
         signal.throwIfAborted();
         if (!report) throw error;
         return await report({ error: publicToolErrors.has(error?.code) ? error.code : "device_error" });
       }
+      // A timed-out chat turn cannot publish to its caller, but the live console can show completed DSP writes.
+      if (name === "dsp_set_fader" && !owner.controller.signal.aborted) showFaderResult(result);
       signal.throwIfAborted();
-      if (report && !await report({ result })) return;
+      const payload = fader ? JSON.parse(JSON.stringify(result, (_, value) =>
+        typeof value === "string" ? redactCredentials(value) : value)) : result;
+      if (report && !await report({ result: payload })) return;
       signal.throwIfAborted();
-      if (proposes) showProposal(owner, result);
-      return result;
+      if (report && fader && proposes) {
+        try { checkFaderProposal(result); }
+        catch (error) {
+          readbackOwner = owner;
+          readback.textContent = error.message;
+          return;
+        }
+      }
+      if (proposes) showProposal(owner, name, result);
+      return payload;
     } finally {
       if (proposes) proposalInFlight = undefined;
+    }
+  }
+
+  async function runCompanionJob(connection, job, pollStarted) {
+    const report = outcome => request(connection, "result", { session: connection.session, id: job.id, ...outcome });
+    if (job.name !== "dsp_set_fader") {
+      return callTool(connection, job.name, job.arguments, { signal: connection.signal, report });
+    }
+
+    // The full poll turnaround bounds how much of the companion's remaining time we may have lost in transit.
+    if (!Number.isSafeInteger(job.expires_in_ms)) return report({ error: "stale" });
+    const remaining = Math.floor(job.expires_in_ms - (performance.now() - pollStarted));
+    if (remaining <= 0) return report({ error: "stale" });
+    const expiresAt = Date.now() + remaining;
+    const controller = new AbortController();
+    const cancel = () => controller.abort();
+    connection.signal.throwIfAborted();
+    connection.signal.addEventListener("abort", cancel, { once: true });
+    const timer = setTimeout(cancel, remaining);
+    try {
+      await callTool(connection, job.name, job.arguments, { signal: controller.signal, report, expiresAt });
+    } catch (error) {
+      if (error !== controller.signal.reason) throw error;
+    } finally {
+      clearTimeout(timer);
+      connection.signal.removeEventListener("abort", cancel);
     }
   }
 
   async function poll(connection) {
     if (current !== connection) return;
     try {
+      const pollStarted = performance.now();
       const job = await request(connection, "poll", { session: connection.session });
       if (current !== connection) return;
       if (!job || typeof job !== "object" || Array.isArray(job)) throw new Error(t("Invalid companion response."));
       if (Object.keys(job).length) {
         if (!job.id || typeof job.name !== "string") throw new Error(t("Invalid companion response."));
-        await callTool(connection, job.name, job.arguments, connection.signal, outcome =>
-          request(connection, "result", { session: connection.session, id: job.id, ...outcome }));
+        await runCompanionJob(connection, job, pollStarted);
       }
       if (connection === current) pollTimer = setTimeout(() => poll(connection), 200);
     } catch (error) {
@@ -387,6 +599,7 @@ export function mountAssistant({ device }) {
       if (current !== connection) return;
       if (typeof response?.session !== "string" || !response.session) throw new Error(t("Invalid companion response."));
       connection.session = response.session;
+      revokeFaders();
       protectCredential(connection.session);
       connectionStatus.textContent = t("Paired with {0}", origin);
       void updateKey(connection, { action: "status" });
@@ -398,6 +611,7 @@ export function mountAssistant({ device }) {
   function leaveDevice() {
     endDirect();
     endCompanion();
+    revokeFaders();
   }
   window.addEventListener("pagehide", leaveDevice);
   document.getElementById("host-connection")?.addEventListener("disconnecting", event => {
@@ -408,9 +622,17 @@ export function mountAssistant({ device }) {
   get("apply").addEventListener("click", async () => {
     if (!pending || get("apply").disabled) return;
     const review = pending;
+    review.applying = true;
     get("apply").disabled = get("discard").disabled = true;
-    readback.textContent = t("Sending change …");
+    readback.textContent = t(review.fader ? "Saving fader profile …" : "Sending change …");
     try {
+      if (review.fader) {
+        checkFaderProposal(review.result);
+        await faders.apply(review.result);
+        if (pending === review)
+          readback.textContent = t("Fader profile saved · {0}", redactCredentials(review.result.profile.name));
+        return;
+      }
       const result = await device.apply(review.result);
       if (pending !== review) return;
       readback.textContent = result?.actual
@@ -418,7 +640,7 @@ export function mountAssistant({ device }) {
         : t("Command accepted · Readback pending");
     } catch (error) {
       if (pending !== review) return;
-      readback.textContent = error.actual
+      readback.textContent = review.fader ? redactCredentials(error.message) : error.actual
         ? error.message + " · " + t("DSP readback · {0} · {1}", get("target").textContent, filterText(error.actual))
         : error.message;
     } finally {
@@ -459,7 +681,7 @@ export function mountAssistant({ device }) {
         const { runDirectChat } = await import("./assistant-chat.js");
         signal.throwIfAborted();
         const text = await runDirectChat({ key: owner.key, model: modelName, message: question, history: owner.history,
-          signal, redact, callTool: (name, args, turnSignal) => callTool(owner, name, args, turnSignal) });
+          signal, redact, callTool: (name, args, turnSignal) => callTool(owner, name, args, { signal: turnSignal }) });
         signal.throwIfAborted();
         answer = redact(text);
         owner.history.push({ role: "user", content: redact(question) }, { role: "assistant", content: answer });
@@ -486,6 +708,16 @@ export function mountAssistant({ device }) {
     }
   });
 
+  if (faders && allowed) {
+    get("fader-access").hidden = false;
+    faders.subscribe(() => {
+      renderFaderPermission();
+      if (pending?.fader && !pending.applying && pending.result.profile_revision !== faders.status().profile_revision) {
+        clearReview();
+        readback.textContent = t(changedProfile);
+      }
+    });
+  }
   renderConnection();
   if (!allowed) connectionStatus.textContent = t("Open this console over HTTPS or on loopback to pair a companion.");
 }

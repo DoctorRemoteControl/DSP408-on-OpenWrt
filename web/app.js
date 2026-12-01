@@ -85,6 +85,13 @@ let replacedAfter;
 let pageIsAway = false;
 let linkEditorOnly = false;
 let syncSettings = () => {};
+let assistantFaders;
+let faderProfiles;
+
+function getFaderProfiles() {
+  return faderProfiles ??= import("./assistant-faders.js")
+    .then(({ createFaderProfileStore }) => createFaderProfileStore());
+}
 
 function formatDb(value) {
   return Number.isFinite(value) ? `${meterFormat.format(value)} dB` : "— dB";
@@ -313,6 +320,7 @@ function setConnection(state, message) {
   if (connection.textContent !== message) {
     connection.textContent = message;
   }
+  assistantFaders?.sync();
 }
 
 function setFeedback(card, state, message) {
@@ -1141,11 +1149,13 @@ document.querySelector(".preview").hidden = !previewMode;
 document.addEventListener("visibilitychange", () => scheduleRead(0));
 window.addEventListener("pagehide", () => {
   pageIsAway = true;
+  assistantFaders?.disable();
   if (activeView === "faders") syncSettings();
   scheduleRead(0);
 });
 window.addEventListener("pageshow", () => {
   pageIsAway = false;
+  assistantFaders?.sync();
   if (activeView === "faders") syncSettings();
   scheduleRead(0);
 });
@@ -1169,7 +1179,7 @@ const consoleDevice = {
   },
   canWriteOp(op) { return !host || (!host.state.readOnly && host.state.writes?.includes(op)); },
   inputIds, outputIds, liveConsole, liveWrites, previewMode, cachedSettings: liveMetering,
-  operationUrl, request, queueTask, getCapabilities, refreshStatus,
+  operationUrl, request, queueTask, getCapabilities, refreshStatus, getFaderProfiles,
   writableStatus, postSetting, invalidateStatus, handleWriteError, showReadError,
   get activeView() { return activeView; },
   get capabilities() { return capabilities; },
@@ -1185,7 +1195,8 @@ const consoleDevice = {
   get pendingWork() { return [settingsTask, overviewWrite, readInFlight, cachedReadInFlight].filter(Boolean); },
   get presetName() { return preset.textContent; },
   get targetIdentity() {
-    if (pageIsAway || (host && (host.transitioning || !host.state.connected))) return null;
+    if (pageIsAway || connection.dataset.state === "error" ||
+        (host && (host.transitioning || !host.state.connected))) return null;
     return JSON.stringify([location.origin, host?.state.deviceId, host?.state.identity, host?.state.target]);
   },
   selectView(view) {
@@ -1224,12 +1235,12 @@ else {
       }
       openProfiles.disabled = true;
       try {
-        const { mountFaders } = await import("./settings-faders.js");
+        const [{ mountFaders }, profilesStore] = await Promise.all([import("./settings-faders.js"), getFaderProfiles()]);
         dispose = mountFaders(profiles, {
           describe: () => ({ deviceId: null, label: t("No DSP connected"), channels: [] }),
           capture: async () => { throw new Error(t("No DSP connected")); },
           disarm() {},
-        });
+        }, profilesStore);
         profiles.hidden = false;
         openProfiles.setAttribute("aria-expanded", "true");
       } catch {
@@ -1251,9 +1262,15 @@ async function openAssistant() {
   await liveStatusReady;
   if (linkEditorOnly) return;
   showAssistantDevice();
-  const [{ createAssistantDevice }, { mountAssistant }] = await Promise.all([
-    import("./assistant-device.js"), import("./assistant-panel.js"),
+  const [{ createAssistantDevice }, { mountAssistant }, { createAssistantFaders }, { createFaderRuntime }, profiles] = await Promise.all([
+    import("./assistant-device.js"), import("./assistant-panel.js"), import("./assistant-faders.js"),
+    import("./fader-runtime.js"), getFaderProfiles(),
   ]);
+  if (syncSettings.faderOptions) {
+    const runtime = createFaderRuntime(consoleDevice, { ...syncSettings.faderOptions,
+      isCurrent: () => consoleDevice.targetIdentity !== null && !linkEditorOnly });
+    assistantFaders = createAssistantFaders({ profiles, runtime, translate: t });
+  }
   const device = createAssistantDevice({
     async status() {
       const channels = await refreshStatus();
@@ -1275,7 +1292,7 @@ async function openAssistant() {
     },
     translate: t,
   });
-  mountAssistant({ device });
+  mountAssistant({ device, faders: assistantFaders });
 }
 
 if ((!host || host.state.connected) && document.querySelector("#view-assistant")) void openAssistant();

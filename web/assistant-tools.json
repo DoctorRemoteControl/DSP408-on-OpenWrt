@@ -23,5 +23,42 @@
       },
       "required": ["channel", "pass", "frequency_hz", "mode"]
     }
+  },
+  {
+    "name": "dsp_read_fader_profile",
+    "description": "Read the console's working fader profile, profile revision, control values and the grant ID when local write permission is enabled for the selected DSP.",
+    "inputSchema": {"type": "object", "properties": {}, "required": [], "additionalProperties": false}
+  },
+  {
+    "name": "dsp_propose_fader_profile",
+    "description": "Prepare a complete version 1 fader profile for local review. Read the working profile before editing and preserve unrelated nodes and bindings. The operator must apply it in the console to save it.",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "profile_json": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 65536,
+          "description": "A JSON object with version (integer 1), name, nodes and bindings. Each node has a unique ASCII id, a type, and an optional label. Type fields are fader(min, max, initial, optional step), switch(initial boolean), constant(value), add/and/or(inputs), scale(input, factor), clamp(input, min, max), compare(left, right, op: lt/lte/eq/gte/gt), not(input), and if(condition, then, else). Inputs and branches reference node IDs. The graph must be acyclic. Each binding has source (numeric node ID), deviceId (use @selected for the current DSP), channel (InA to InD or Out1 to Out8), and parameter (gain or limiter-threshold, the latter for outputs). Bind each target once. The console applies the change in each source result relative to the profile's initial positions."
+        }
+      },
+      "required": ["profile_json"]
+    }
+  },
+  {
+    "name": "dsp_set_fader",
+    "description": "Set one existing fader or switch on the selected DSP. The operator must first enable fader control in the console for this profile revision and DSP. Check the returned readback and suspension state.",
+    "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "control_id": {"type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}$", "maxLength": 64},
+        "value": {"anyOf": [{"type": "number", "minimum": -1000000, "maximum": 1000000}, {"type": "boolean"}], "description": "Use a number for a fader or a boolean for a switch."},
+        "profile_revision": {"type": "string", "minLength": 1, "maxLength": 128, "description": "The current revision returned by dsp_read_fader_profile."},
+        "grant_id": {"type": "string", "minLength": 1, "maxLength": 128, "description": "The current grant ID returned by dsp_read_fader_profile while fader control is enabled."}
+      },
+      "required": ["control_id", "value", "profile_revision", "grant_id"]
+    }
   }
 ]

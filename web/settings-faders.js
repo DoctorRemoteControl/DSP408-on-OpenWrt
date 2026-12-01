@@ -1,8 +1,8 @@
+import { createFaderProfileStore } from "./assistant-faders.js";
 import { compileMapping, MappingError } from "./fader-mapping.js";
 import { locale, t } from "./i18n.js";
 import { appendButton, button, element, feedback, makeField, numberField, option, status } from "./settings-fields.js";
 
-const storageKey = "dsp408.ui.faderProfile.v1";
 const selected = "@selected";
 const gain = "gain";
 const threshold = "limiter-threshold";
@@ -414,7 +414,7 @@ function createProfileEditor(parent, { getProfile, getEnvironment, accept, repla
   return { render, updateBindingEnvironment, result };
 }
 
-function createJsonEditor(parent, { getProfile, accept }) {
+function createJsonEditor(parent, { getProfile, getRevision, accept }) {
   const { panel, content } = details(parent, "Profile JSON");
   panel.dataset.faderJson = "";
   const textarea = element("textarea", "fader-json");
@@ -431,6 +431,7 @@ function createJsonEditor(parent, { getProfile, accept }) {
       invalid(t("Invalid JSON. Check the syntax and try again."));
       return;
     }
+    if (draftRevision !== getRevision() && !window.confirm(t("The working profile changed. Replace it with this JSON draft?"))) return;
     if (!accept(profile, result, true)) textarea.setAttribute("aria-invalid", "true");
   });
   load.dataset.faderLoadJson = "";
@@ -475,6 +476,7 @@ function createJsonEditor(parent, { getProfile, accept }) {
   content.append(textarea, controls, file);
   const result = status(content);
   let reference;
+  let draftRevision;
 
   function invalid(message) {
     textarea.setAttribute("aria-invalid", "true");
@@ -484,6 +486,8 @@ function createJsonEditor(parent, { getProfile, accept }) {
   function changed() {
     fileRevision++;
     const dirty = textarea.value !== reference;
+    if (dirty && !textarea.hasAttribute("data-fader-draft")) draftRevision = getRevision();
+    if (!dirty) draftRevision = undefined;
     textarea.toggleAttribute("data-fader-draft", dirty);
     load.disabled = revert.disabled = !dirty;
     textarea.removeAttribute("aria-invalid");
@@ -621,7 +625,7 @@ function createControl(node, values, onInput, onChange) {
   return { element: label, input, reset };
 }
 
-export function mountFaders(root, runtime) {
+export function mountFaders(root, runtime, profiles = createFaderProfileStore()) {
   const workspace = element("section", "fader-workspace");
   const header = element("header", "fader-header");
   const titleGroup = element("div");
@@ -658,7 +662,7 @@ export function mountFaders(root, runtime) {
       }
     },
   });
-  const jsonEditor = createJsonEditor(workspace, { getProfile: () => compiled.profile, accept });
+  const jsonEditor = createJsonEditor(workspace, { getProfile: () => compiled.profile, getRevision: () => profileRevision, accept });
   let environment = runtime.describe();
   let compiled = compileMapping(blankProfile());
   let initialOffsets = [];
@@ -671,11 +675,14 @@ export function mountFaders(root, runtime) {
   let captured = [];
   let closed = false;
   let needsCapture = false;
+  let profileRevision;
+  let savingProfile = false;
 
   try {
-    const saved = localStorage.getItem(storageKey);
-    if (saved) {
-      const candidate = compileMapping(JSON.parse(saved));
+    const saved = profiles.read();
+    profileRevision = saved.revision;
+    if (saved.profile) {
+      const candidate = compileMapping(saved.profile);
       initialOffsets = candidate.evaluate();
       compiled = candidate;
     }
@@ -717,7 +724,7 @@ export function mountFaders(root, runtime) {
 
   function accept(profile, result = editor.result, replaceJson = false) {
     if (busy || closed) return false;
-    let candidate, nextInitial;
+    let candidate, nextInitial, saveFailed;
     try {
       candidate = compileMapping(profile);
       nextInitial = candidate.evaluate();
@@ -725,17 +732,28 @@ export function mountFaders(root, runtime) {
       feedback(result, "error", errorText(error));
       return false;
     }
+    savingProfile = true;
+    try {
+      profileRevision = profiles.save(candidate.profile, profileRevision).revision;
+    } catch (error) {
+      if (error.code === "fader_profile_changed") {
+        feedback(result, "error", error.message);
+        return false;
+      }
+      saveFailed = true;
+    } finally {
+      savingProfile = false;
+    }
     disarm();
     compiled = candidate;
     initialOffsets = nextInitial;
     needsCapture = false;
     renderProfile(replaceJson);
     initialStatus();
-    try {
-      localStorage.setItem(storageKey, pretty(compiled.profile));
-      feedback(result, "success", t("Profile saved in this browser."));
-    } catch {
+    if (saveFailed) {
       feedback(result, "error", t("Could not save this profile in the browser. Download the JSON to keep it."));
+    } else {
+      feedback(result, "success", t("Profile saved in this browser."));
     }
     return true;
   }
@@ -888,10 +906,29 @@ export function mountFaders(root, runtime) {
   renderProfile(true);
   initialStatus();
   const unsubscribe = runtime.subscribe?.(sync);
+  const unsubscribeProfiles = profiles.subscribe(() => {
+    if (closed || savingProfile) return;
+    try {
+      const saved = profiles.read();
+      if (saved.revision === profileRevision) return;
+      const candidate = compileMapping(saved.profile ?? blankProfile());
+      const offsets = candidate.evaluate();
+      disarm();
+      profileRevision = saved.revision;
+      compiled = candidate;
+      initialOffsets = offsets;
+      renderProfile();
+      initialStatus();
+    } catch {
+      disarm();
+      feedback(editor.result, "error", t("Could not load the saved fader profile."));
+    }
+  });
   const dispose = () => {
     closed = true;
     generation++;
     unsubscribe?.();
+    unsubscribeProfiles();
     runtime.disarm();
     workspace.remove();
   };

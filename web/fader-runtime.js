@@ -60,6 +60,7 @@ export function createFaderRuntime(device, { settingSupported, readStructured, i
     const id = deviceId();
     const binding = id && identity();
     return { deviceId: id, identity: binding == null ? null : JSON.stringify([binding, device.firmware]),
+      connectionIdentity: binding,
       label: device.host?.label ?? (id !== selected ? id : undefined) ?? t("Selected DSP"),
       channels: id ? ids.map(channel => ({ id: channel, label: channelLabel(device.channels, channel),
         parameters: [gain, threshold].filter(parameter => available(channel, parameter)) }))
@@ -81,7 +82,8 @@ export function createFaderRuntime(device, { settingSupported, readStructured, i
   function assertCurrent(scope) {
     if (!isCurrent() || scope !== captureScope || !scope.deviceId || scope.identity == null ||
         scope.deviceId !== deviceId() || scope.identity !== identity() ||
-        (scope.firmware !== undefined && scope.firmware !== device.firmware)) throw staleError();
+        (scope.firmware !== undefined && scope.firmware !== device.firmware) ||
+        (scope.isCurrent && !scope.isCurrent())) throw staleError();
   }
 
   function targets(items, scope) {
@@ -210,10 +212,10 @@ export function createFaderRuntime(device, { settingSupported, readStructured, i
     return { ...target, baseline: scope.baselines.get(key), current: scope.snapshot.current.get(key).value };
   }
 
-  async function capture(bindings) {
+  async function capture(bindings, { isCurrent: isCaptureCurrent } = {}) {
     disarm();
     const scope = { controller: new AbortController(), deviceId: deviceId(), identity: identity(),
-      firmware: device.firmware };
+      firmware: device.firmware, isCurrent: isCaptureCurrent };
     captureScope = scope;
     try {
       assertCurrent(scope);
