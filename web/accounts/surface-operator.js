@@ -1,9 +1,10 @@
 import { createFaderRuntime } from "./fader-runtime.js";
-import { language } from "./i18n.js";
-import { element, feedback, status } from "./settings-fields.js";
+import { language, t } from "./i18n.js";
+import { button, element, feedback, status } from "./settings-fields.js";
 import { surfaceDisplay } from "./surface-display.js";
 import { compileSurface } from "./surface-layout.js";
 import { mountSurfacePlayer } from "./surface-panel.js";
+import { showWorkspaceDialog } from "./workspace-fullscreen.js";
 
 const idPattern = /^[a-z0-9][a-z0-9-]{0,23}$/;
 const channelPattern = /^(?:In[A-D]|Out[1-8])$/;
@@ -63,7 +64,7 @@ function channelRows(data, allowsChannel) {
   return rows;
 }
 
-function connectSurface(root, notice, record, api, onUnauthorized) {
+function connectSurface(root, notice, record, api, onUnauthorized, workspace) {
   const { compiled, allowedWidgets, allowsChannel } = record;
   const controller = new AbortController();
   const isCurrent = () => !controller.signal.aborted;
@@ -164,7 +165,9 @@ function connectSurface(root, notice, record, api, onUnauthorized) {
     state.online = true;
     state.firmware = snapshot.firmware;
     updateRuntime(snapshot.firmware, cached);
-    feedback(notice, "", compiled.policy.length && !cached ? tr("Live control requires synchronized settings from a FIR408 V0113P over LAN.") : "");
+    const unavailable = compiled.policy.length && !cached;
+    feedback(notice, unavailable ? "error" : "",
+      unavailable ? tr("Live control requires synchronized settings from a FIR408 V0113P over LAN.") : "");
     if (wantsLimiters && cached && limiterVersion !== cache.settings_version) {
       try {
         const limiters = await request("limiters-json");
@@ -219,7 +222,7 @@ function connectSurface(root, notice, record, api, onUnauthorized) {
     });
   }
 
-  player = mountSurfacePlayer(root, { compiled, allowedWidgets, display: widget => surfaceDisplay(widget, state), runtime: {
+  player = mountSurfacePlayer(root, { ...workspace, compiled, allowedWidgets, display: widget => surfaceDisplay(widget, state), runtime: {
     describe: () => runtime?.describe() ?? { deviceId: null, identity: null, label: record.device },
     capture: (...args) => runtime.capture(...args), preview: (...args) => runtime.preview(...args),
     apply: (...args) => runtime.apply(...args), disarm: () => runtime?.disarm(),
@@ -233,37 +236,90 @@ function connectSurface(root, notice, record, api, onUnauthorized) {
   };
 }
 
-export async function mountSurfaceOperator(root, { api, onUnauthorized } = {}) {
+export async function mountSurfaceOperator(root, { api, onUnauthorized, sessionTools, sessionStatus } = {}) {
   const controller = new AbortController();
-  let disconnect;
-  function destroy() {
-    controller.abort();
-    disconnect?.();
-    disconnect = undefined;
-  }
-  function unauthorized() {
-    destroy();
-    onUnauthorized?.();
-  }
-  window.addEventListener("pagehide", destroy, { once: true, signal: controller.signal });
+  const records = new Map();
+  const toolsHome = sessionTools?.parentElement;
+  const statusHome = sessionStatus?.parentElement;
+  const dialog = element("dialog", "workspace-dialog surface-workspace");
+  dialog.dataset.surfaceWorkspace = "";
+  const content = element("div", "surface-workspace-content");
+  dialog.append(content);
+  const notices = element("div", "account-surface-notices");
+  const deviceNotice = status(notices, "control-feedback surface-operation-status");
+  const tools = element("div", "account-actions");
   const picker = element("div", "account-surface-picker");
-  picker.hidden = true;
   const select = element("select");
   select.id = "operator-surface-select";
   const label = element("label", "", tr("Surface"));
   label.htmlFor = select.id;
   picker.append(label, select);
-  const content = element("div");
-  root.replaceChildren(picker);
+  const launcher = button(t("Open control window"));
+  // The dialog keeps its fullscreen listener while staff switch surfaces.
+  const fullscreenToggle = button(t("Full screen"));
+  launcher.hidden = true;
+  root.replaceChildren();
   const catalogNotice = status(root);
-  const deviceNotice = status(root);
-  root.append(content);
+  root.append(launcher, dialog);
+
+  let disconnect;
+  function stopSurface() {
+    disconnect?.();
+    disconnect = undefined;
+    root.prepend(catalogNotice);
+    toolsHome?.append(sessionTools);
+    statusHome?.append(sessionStatus);
+  }
+
+  function destroy() {
+    controller.abort();
+    stopSurface();
+    if (dialog.open) dialog.close();
+  }
+
+  function closeWorkspace() {
+    stopSurface();
+    dialog.close();
+    launcher.focus();
+  }
+
+  function unauthorized() {
+    destroy();
+    onUnauthorized?.();
+  }
+
+  function openSelected() {
+    const record = records.get(select.value);
+    if (!record) return;
+    const opening = !dialog.open;
+    if (opening) {
+      notices.prepend(catalogNotice);
+      if (sessionTools) tools.append(sessionTools);
+      if (sessionStatus) tools.append(sessionStatus);
+    }
+    disconnect?.();
+    dialog.setAttribute("aria-label", record.compiled.surface.name);
+    disconnect = connectSurface(content, deviceNotice, record, api, unauthorized, {
+      tools, externalStatus: notices, fullscreenToggle, onClose: closeWorkspace,
+    });
+    if (opening) showWorkspaceDialog(dialog, { toggle: fullscreenToggle });
+    dialog.scrollTop = 0;
+    content.querySelector("[data-surface-tools-toggle]").focus({ preventScroll: true });
+  }
+
+  window.addEventListener("pagehide", destroy, { once: true, signal: controller.signal });
+  dialog.addEventListener("cancel", event => {
+    event.preventDefault();
+    closeWorkspace();
+  }, { signal: controller.signal });
+  launcher.addEventListener("click", openSelected, { signal: controller.signal });
+  select.addEventListener("change", openSelected, { signal: controller.signal });
+
   feedback(catalogNotice, "pending", tr("Loading your surfaces…"));
   try {
     const catalog = await api("/account/surfaces", undefined, { signal: controller.signal });
     if (controller.signal.aborted) return { destroy };
     if (!Array.isArray(catalog.surfaces)) throw new Error("Invalid surface catalog.");
-    const records = new Map();
     for (const entry of catalog.surfaces) {
       try {
         const record = readAssignedSurface(entry);
@@ -281,13 +337,9 @@ export async function mountSurfaceOperator(root, { api, onUnauthorized } = {}) {
         option.value = id;
         select.append(option);
       }
-      const switchSurface = () => {
-        disconnect?.();
-        disconnect = connectSurface(content, deviceNotice, records.get(select.value), api, unauthorized);
-      };
-      select.addEventListener("change", switchSurface, { signal: controller.signal });
-      picker.hidden = records.size < 2;
-      switchSurface();
+      if (records.size > 1) tools.append(picker);
+      launcher.hidden = false;
+      openSelected();
     }
   } catch (error) {
     if (!controller.signal.aborted) {

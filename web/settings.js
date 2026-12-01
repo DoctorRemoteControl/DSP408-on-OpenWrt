@@ -267,7 +267,7 @@ export function mountSettings(device) {
     },
     async surfaces() {
       const [{ mountSurfaceLibrary }, { createFaderRuntime }, { surfaceDisplay }, profiles] = await Promise.all([
-        import("./surface-panel.js"), import("./fader-runtime.js"), import("./surface-display.js"), device.getFaderProfiles(),
+        import("./surface-library.js"), import("./fader-runtime.js"), import("./surface-display.js"), device.getFaderProfiles(),
       ]);
       return () => {
         const token = beginView();

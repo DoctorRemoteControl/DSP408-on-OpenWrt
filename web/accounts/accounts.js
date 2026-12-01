@@ -4,6 +4,7 @@ import { storedDbStep } from "./db-steps.js";
 const messages = {
   "DSP408 · Sign in": "DSP408 · Anmelden",
   "DSP408 · Accounts and areas": "DSP408 · Konten und Bereiche",
+  "DSP408 · Control surfaces": "DSP408 · Bedienoberflächen",
   "DSP408 · Volume": "DSP408 · Lautstärke",
   "Sign in": "Anmelden",
   "Sign out": "Abmelden",
@@ -266,13 +267,15 @@ async function operator(current) {
   if (current.role === "surface") {
     const root = byId("operator-surfaces");
     const { mountSurfaceOperator } = await import("./surface-operator.js");
+    document.title = tr("DSP408 · Control surfaces");
     byId("operator").hidden = false;
     byId("operator-title").textContent = tr("Control surfaces");
     byId("operator-channels").hidden = byId("refresh").hidden = true;
     root.hidden = false;
     activeUser(current);
     show();
-    await mountSurfaceOperator(root, { api, onUnauthorized: () => go("./") });
+    await mountSurfaceOperator(root, { api, onUnauthorized: () => go("./"),
+      sessionTools: byId("sign-out"), sessionStatus: feedback });
     return;
   }
   if (current.role !== "volume" && current.role !== "read") {

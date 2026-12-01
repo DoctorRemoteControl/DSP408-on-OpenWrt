@@ -292,6 +292,17 @@
   background: var(--surface-deep);
   cursor: default;
 }
+
+.account-surface-picker {
+  display: grid;
+  gap: .25rem;
+  min-width: 0;
+}
+
+.account-surface-notices:not(:has(> p:not(:empty))) {
+  display: none;
+}
+
 .surface-admin-forms textarea {
   width: 100%;
   min-width: 0;

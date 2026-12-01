@@ -1283,7 +1283,7 @@ else {
     return mountFaders(panel, disconnected, profiles);
   });
   bindOfflineSettings("surfaces", async panel => {
-    const [{ mountSurfaceLibrary }, profiles] = await Promise.all([import("./surface-panel.js"), getFaderProfiles()]);
+    const [{ mountSurfaceLibrary }, profiles] = await Promise.all([import("./surface-library.js"), getFaderProfiles()]);
     const library = mountSurfaceLibrary(panel, { runtime: disconnected, readProfile: () => profiles.read().profile,
       display: widget => ({ available: widget.source === "online", value: false }) });
     return () => library.destroy();

@@ -1,12 +1,10 @@
 import { locale, t } from "./i18n.js";
 import { rangeControl } from "./settings-faders.js";
-import { appendButton, button, displayDecimal, element, feedback, makeField, numberField, option, status } from "./settings-fields.js";
-import { compileSurface } from "./surface-layout.js";
+import { appendButton, displayDecimal, element, feedback, status } from "./settings-fields.js";
 
 const parameterLabels = { gain: "Gain", "limiter-threshold": "Limiter threshold" };
 const resultLabels = { unchanged: "Unchanged", confirmed: "Confirmed", failed: "Failed",
   "not-sent": "Not sent", unverified: "Unverified" };
-const widgetLabels = { fader: "Fader", button: "Button", meter: "Meter", indicator: "Indicator", value: "Value" };
 const positionFormat = new Intl.NumberFormat(locale, { maximumFractionDigits: 8 });
 const targetKey = (channel, parameter) => `${channel}/${parameter === "limiter-threshold" ? "limiter" : parameter}`;
 const db = number => Number.isFinite(number) ? `${displayDecimal(number)} dB` : "—";
@@ -35,8 +33,11 @@ function paintReading(view, widget, reading) {
   }
 }
 
-export function mountSurfacePlayer(root, { compiled, runtime, allowedWidgets, display, subscribe }) {
+export function mountSurfacePlayer(root, { compiled, runtime, allowedWidgets, display, subscribe,
+  tools, externalStatus, fullscreenToggle, onClose, onSelectWidget, selectedWidget }) {
   const { surface, mapping, widgets, scenes, policy, requiredDevice } = compiled;
+  const preview = !runtime;
+  if (preview) runtime = { describe: () => ({}), disarm() {} };
   const shown = widgets.filter(widget => !allowedWidgets || allowedWidgets.has(widget.id));
   const rules = new Map(shown.map(widget => [widget.id, policy.filter(rule => rule.widget === widget.id)]));
   const allTargets = new Set(Array.from(rules.values()).flat().map(({ channel, operation }) => targetKey(channel, operation)));
@@ -53,7 +54,18 @@ export function mountSurfacePlayer(root, { compiled, runtime, allowedWidgets, di
   let device = runtime.describe();
 
   const panel = element("section", "surface-panel");
-  const header = element("header", "surface-header");
+  const toolbar = element("div", "surface-toolbar");
+  const menu = element("details", "surface-tools");
+  const menuToggle = element("summary", "surface-tools-toggle");
+  menuToggle.dataset.surfaceToolsToggle = "";
+  menuToggle.title = t("Surface tools");
+  menuToggle.setAttribute("aria-label", menuToggle.title);
+  const gear = element("span");
+  gear.dataset.icon = "settings";
+  gear.setAttribute("aria-hidden", "true");
+  menuToggle.append(gear);
+  const menuBody = element("div", "surface-tools-body");
+  menu.append(menuToggle, menuBody);
   const headline = element("div", "surface-title");
   const name = element("h2", "", surface.name);
   const deviceLabel = element("p", "surface-device");
@@ -61,32 +73,66 @@ export function mountSurfacePlayer(root, { compiled, runtime, allowedWidgets, di
   const actions = element("div", "settings-actions surface-actions");
   const read = appendButton(actions, t("Read DSP values"), capture);
   const enable = appendButton(actions, t("Enable live"), start);
-  const disable = appendButton(actions, t("Disable live"), () => {
+  toolbar.append(menu);
+  const disable = appendButton(toolbar, t("Disable live"), () => {
+    const restoreFocus = document.activeElement === disable;
     reset();
     feedback(result, "", "");
     results.replaceChildren();
+    if (restoreFocus) menuToggle.focus();
   });
+  disable.classList.add("surface-live-stop");
   read.dataset.surfaceCapture = "";
   enable.dataset.surfaceEnable = "";
   disable.dataset.surfaceDisable = "";
-  header.append(headline, actions);
-  panel.append(header);
-  const result = status(panel);
+  menuBody.append(headline, actions);
+  if (tools) menuBody.append(tools);
+  if (fullscreenToggle) {
+    fullscreenToggle.dataset.surfaceFullscreen = "";
+    menuBody.append(fullscreenToggle);
+  }
+  if (onClose) {
+    const close = appendButton(toolbar, t("Close control window"), onClose, "close");
+    close.classList.add("icon-only");
+    close.title = close.textContent;
+    close.setAttribute("aria-label", close.title);
+    close.dataset.surfaceCloseWorkspace = "";
+  }
+  panel.setAttribute("aria-label", surface.name);
+  if (preview) panel.dataset.surfaceMode = "preview";
+  else panel.append(toolbar);
+  const result = status(panel, "control-feedback surface-operation-status");
   result.dataset.surfaceStatus = "";
+  if (externalStatus) {
+    if (externalStatus.matches('[role="status"]')) externalStatus.classList.add("surface-operation-status");
+    panel.append(externalStatus);
+  }
   const grid = element("div", "surface-grid");
   grid.style.setProperty("--surface-columns", surface.columns);
   const results = element("ul", "surface-results");
   results.setAttribute("aria-label", t("DSP write results"));
-  panel.append(grid, results);
+  menuBody.append(results);
+  panel.append(grid);
 
   const renderControls = [];
   const renderReadings = [];
+  const selections = new Map();
   for (const widget of shown) {
     const card = element("div", "surface-widget");
     card.dataset.surfaceWidget = widget.id;
     card.dataset.type = widget.type;
     card.style.setProperty("--surface-span", widget.span);
     grid.append(card);
+    if (onSelectWidget) {
+      const edit = appendButton(card, t("Edit {0}", widget.label), () => onSelectWidget(widget.id), "settings");
+      edit.classList.add("surface-widget-edit", "icon-only");
+      edit.title = edit.textContent;
+      edit.setAttribute("aria-label", edit.title);
+      selections.set(widget.id, { card, edit });
+      card.addEventListener("click", event => {
+        if (!event.target.closest("button, input")) onSelectWidget(widget.id);
+      });
+    }
     if (widget.type === "button") {
       const scene = sceneMap.get(widget.scene);
       const control = appendButton(card, widget.label, () => change(widget, scene?.values ??
@@ -136,6 +182,14 @@ export function mountSurfacePlayer(root, { compiled, runtime, allowedWidgets, di
   grid.hidden = !shown.length;
   actions.hidden = !bindings.length;
   root.replaceChildren(panel);
+  selectWidget(selectedWidget);
+
+  function selectWidget(id) {
+    for (const [widgetId, { card, edit }] of selections) {
+      card.toggleAttribute("data-selected", widgetId === id);
+      edit.setAttribute("aria-pressed", String(widgetId === id));
+    }
+  }
 
   function renderState() {
     const ready = Boolean(device.deviceId) && (!requiredDevice || requiredDevice === device.deviceId);
@@ -196,8 +250,9 @@ export function mountSurfacePlayer(root, { compiled, runtime, allowedWidgets, di
     positions = { ...initial };
     phase = "live";
     feedback(result, "", t("Live control enabled"));
-    const keepFocus = document.activeElement === enable;
+    const keepFocus = menu.contains(document.activeElement);
     renderState();
+    menu.open = false;
     if (keepFocus) disable.focus();
   }
 
@@ -282,6 +337,8 @@ export function mountSurfacePlayer(root, { compiled, runtime, allowedWidgets, di
   const unsubscribeRuntime = runtime.subscribe && runtime.subscribe !== subscribe ? runtime.subscribe(sync) : undefined;
   return {
     sync,
+    selectWidget,
+    fullscreenToggle,
     destroy() {
       if (destroyed) return;
       destroyed = true;
@@ -289,493 +346,6 @@ export function mountSurfacePlayer(root, { compiled, runtime, allowedWidgets, di
       unsubscribeRuntime?.();
       reset();
       panel.remove();
-    },
-  };
-}
-
-const libraryKey = "dsp408.ui.surfaceLibrary.v1";
-const channels = ["InA", "InB", "InC", "InD", "Out1", "Out2", "Out3", "Out4", "Out5", "Out6", "Out7", "Out8"];
-const jsonText = surface => JSON.stringify(surface, null, 2) + "\n";
-
-function nextId(prefix, current) {
-  const ids = new Set(current.map(({ id }) => id));
-  let id;
-  do {
-    const bytes = crypto.getRandomValues(new Uint8Array(8));
-    const suffix = Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join("");
-    id = `${prefix}-${suffix}`;
-  } while (ids.has(id));
-  return id;
-}
-
-function blankSurface(id, name) {
-  return { version: 1, id, name, columns: 2, profile: { version: 1, name, nodes: [], bindings: [] }, widgets: [], scenes: [] };
-}
-
-function exampleSurface(id, channel) {
-  const surface = blankSurface(id, t("Soundcheck surface"));
-  surface.profile.nodes = [{ id: "trim", type: "fader", min: -12, max: 0, step: 0.5, initial: 0 }];
-  surface.profile.bindings = [{ source: "trim", deviceId: "@selected", channel, parameter: "gain" }];
-  surface.widgets = [
-    { id: "trim", type: "fader", label: t("Master trim"), span: 2, control: "trim" },
-    { id: "cue", type: "button", label: t("Soundcheck"), scene: "soundcheck" },
-    { id: "level", type: "meter", label: t("Output level"), channel },
-    { id: "clip", type: "indicator", label: t("Output clip"), source: "clip", channel },
-    { id: "gain", type: "value", label: t("Current gain"), channel, parameter: "gain" },
-  ];
-  surface.scenes = [{ id: "soundcheck", name: t("Soundcheck"), values: { trim: -6 } }];
-  return surface;
-}
-
-function textField(label, maxLength = 128) {
-  return makeField({ label: t(label), type: "text", maxLength });
-}
-
-function choiceField(label, choices) {
-  return makeField({ label: t(label), choices });
-}
-
-function setChoices(field, choices) {
-  field.replaceChildren(...choices.map(([value, name]) => option(value, name)));
-}
-
-function details(parent, caption) {
-  const section = element("details", "surface-editor");
-  const content = element("div", "surface-editor-content");
-  section.append(element("summary", "", t(caption)), content);
-  parent.append(section);
-  return { section, content };
-}
-
-function makeForm(parent, caption) {
-  const form = element("form", "surface-editor-fields");
-  form.setAttribute("aria-label", t(caption));
-  parent.append(form);
-  return form;
-}
-
-function submitForm(form, save, submit) {
-  form.addEventListener("submit", event => {
-    event.preventDefault();
-    save();
-  });
-  form.append(submit);
-}
-
-function createSurfaceEditor(parent, { compiled, accept, readProfile }) {
-  const { section, content } = details(parent, "Edit surface");
-  const layoutForm = makeForm(content, "Surface layout");
-  const name = textField("Surface name");
-  const columns = makeField(numberField(t("Columns"), 1, 6, 1));
-  layoutForm.append(name.label, columns.label);
-  submitForm(layoutForm, () => {
-    const { surface } = compiled();
-    const width = columns.field.valueAsNumber;
-    const widgets = surface.widgets.map(widget => ({ ...widget, span: Math.min(widget.span, width) }));
-    accept({ ...surface, name: name.field.value, columns: width, widgets });
-  }, button(t("Save layout"), "submit"));
-  if (readProfile) {
-    const actions = element("div", "settings-actions");
-    content.append(actions);
-    appendButton(actions, t("Use Fader profile"), () => {
-      try {
-        const profile = readProfile();
-        if (!profile) throw new Error(t("No saved Fader profile is available."));
-        accept({ ...compiled().surface, profile });
-      } catch (error) {
-        accept(undefined, error);
-      }
-    });
-  }
-  const widgetSection = element("section", "surface-editor-section");
-  widgetSection.append(element("h3", "", t("Elements")));
-  content.append(widgetSection);
-  const widgetList = element("ul", "surface-editor-list");
-  widgetSection.append(widgetList);
-  const widgetForm = makeForm(widgetSection, "Element settings");
-  const widgetKind = choiceField("Element type", Object.entries(widgetLabels).map(([id, label]) => [id, t(label)]));
-  const widgetName = textField("Element label");
-  const span = makeField(numberField(t("Column span"), 1, 6, 1));
-  const control = choiceField("Virtual control", []);
-  const buttonAction = choiceField("Button action", [["toggle", t("Toggle")], ["scene", t("Recall scene")]]);
-  const sceneChoice = choiceField("Scene", []);
-  const source = choiceField("Indicator source", [["online", t("Online")], ["clip", t("Clip")]]);
-  const channel = choiceField("Channel", channels);
-  const parameter = choiceField("Parameter", Object.entries(parameterLabels).map(([id, label]) => [id, t(label)]));
-  widgetForm.append(...[widgetKind, widgetName, span, buttonAction, control, sceneChoice, source, channel, parameter]
-    .map(({ label }) => label));
-  const widgetSave = button(t("Add element"), "submit");
-  let widgetId;
-
-  function updateWidgetFields(existing) {
-    const type = widgetKind.field.value;
-    const action = buttonAction.field.value;
-    const wantsScene = type === "button" && action === "scene";
-    const needsControl = type === "fader" || type === "button" && !wantsScene;
-    const needsChannel = type === "meter" || type === "value" || type === "indicator" && source.field.value === "clip";
-    const chosenControl = existing?.control ?? control.field.value;
-    const chosenScene = existing?.scene ?? sceneChoice.field.value;
-    const availableControls = compiled().mapping.controls.filter(item => item.type === (type === "fader" ? "fader" : "switch"));
-    setChoices(control.field, availableControls.map(item => [item.id, item.label ?? item.id]));
-    setChoices(sceneChoice.field, compiled().scenes.map(scene => [scene.id, scene.name]));
-    if (availableControls.some(({ id }) => id === chosenControl)) control.field.value = chosenControl;
-    if (compiled().scenes.some(({ id }) => id === chosenScene)) sceneChoice.field.value = chosenScene;
-    for (const choice of channel.field.options) {
-      choice.disabled = type === "value" && parameter.field.value === "limiter-threshold" && choice.value.startsWith("In");
-    }
-    if (channel.field.selectedOptions[0]?.disabled) channel.field.value = "Out1";
-    for (const [field, needed] of [[control, needsControl], [buttonAction, type === "button"], [sceneChoice, wantsScene],
-      [source, type === "indicator"], [channel, needsChannel], [parameter, type === "value"]]) {
-      field.label.hidden = !needed;
-      field.field.disabled = !needed;
-    }
-    widgetSave.disabled = needsControl && !availableControls.length || wantsScene && !compiled().scenes.length;
-    widgetHint.textContent = needsControl && !availableControls.length ?
-      t("Add a matching virtual control in Faders or in the profile JSON.") : wantsScene && !compiled().scenes.length ?
-        t("Add a scene before creating a recall button.") : "";
-  }
-
-  submitForm(widgetForm, () => {
-    const { surface } = compiled();
-    const existing = surface.widgets.find(({ id }) => id === widgetId);
-    const type = widgetKind.field.value;
-    const widget = { id: widgetId ?? nextId("element", surface.widgets), type, label: widgetName.field.value,
-      span: span.field.valueAsNumber };
-    if (!control.field.disabled) widget.control = control.field.value;
-    if (!sceneChoice.field.disabled) widget.scene = sceneChoice.field.value;
-    if (!source.field.disabled) widget.source = source.field.value;
-    if (!channel.field.disabled) widget.channel = channel.field.value;
-    if (!parameter.field.disabled) widget.parameter = parameter.field.value;
-    if (existing?.limits && (type === "fader" || type === "button")) widget.limits = existing.limits;
-    const widgets = existing ? surface.widgets.map(item => item.id === widgetId ? widget : item) : [...surface.widgets, widget];
-    if (accept({ ...surface, widgets })) widgetName.field.focus();
-  }, widgetSave);
-  const widgetCancel = appendButton(widgetForm, t("Cancel edit"), () => showWidget());
-  const widgetHint = element("p", "surface-device surface-editor-hint");
-  widgetForm.append(widgetHint);
-  for (const field of [widgetKind, buttonAction, source, parameter]) {
-    field.field.addEventListener("change", () => updateWidgetFields());
-  }
-
-  function showWidget(existing) {
-    widgetId = existing?.id;
-    widgetKind.field.value = existing?.type ?? "fader";
-    widgetName.field.value = existing?.label ?? "";
-    span.field.max = compiled().surface.columns;
-    span.field.value = existing?.span ?? 1;
-    buttonAction.field.value = existing?.scene ? "scene" : "toggle";
-    source.field.value = existing?.source ?? "online";
-    channel.field.value = existing?.channel ?? "Out1";
-    parameter.field.value = existing?.parameter ?? "gain";
-    widgetSave.textContent = t(existing ? "Save element" : "Add element");
-    widgetCancel.hidden = !existing;
-    updateWidgetFields(existing);
-  }
-
-  const sceneSection = element("section", "surface-editor-section");
-  sceneSection.append(element("h3", "", t("Scenes")));
-  content.append(sceneSection);
-  const sceneList = element("ul", "surface-editor-list");
-  sceneSection.append(sceneList);
-  const sceneForm = makeForm(sceneSection, "Scene settings");
-  const sceneName = textField("Scene name");
-  const sceneFields = element("div", "surface-scene-fields");
-  sceneForm.append(sceneName.label, sceneFields);
-  const sceneSave = button(t("Add scene"), "submit");
-  let sceneId;
-  let sceneValues = [];
-  submitForm(sceneForm, () => {
-    const { surface } = compiled();
-    const values = Object.fromEntries(sceneValues.filter(({ include }) => include.checked)
-      .map(({ id, field }) => [id, field.type === "checkbox" ? field.checked : field.valueAsNumber]));
-    const scene = { id: sceneId ?? nextId("scene", surface.scenes), name: sceneName.field.value, values };
-    const scenes = sceneId ? surface.scenes.map(item => item.id === sceneId ? scene : item) : [...surface.scenes, scene];
-    if (accept({ ...surface, scenes })) sceneName.field.focus();
-  }, sceneSave);
-  const sceneCancel = appendButton(sceneForm, t("Cancel edit"), () => showScene());
-
-  function showScene(existing) {
-    sceneId = existing?.id;
-    sceneName.field.value = existing?.name ?? "";
-    sceneSave.textContent = t(existing ? "Save scene" : "Add scene");
-    sceneCancel.hidden = !existing;
-    sceneValues = [];
-    sceneFields.replaceChildren();
-    for (const node of compiled().mapping.controls) {
-      const title = node.label ?? node.id;
-      const included = makeField({ label: t("Include {0}", title), type: "checkbox", required: false });
-      const position = makeField(node.type === "switch" ? {
-        label: t("{0} on", title), type: "checkbox", required: false,
-      } : numberField(t("{0} position", title), node.min, node.max));
-      included.field.checked = !existing || Object.hasOwn(existing.values, node.id);
-      const value = existing?.values[node.id] ?? node.initial;
-      if (node.type === "switch") position.field.checked = value;
-      else position.field.value = value;
-      position.field.disabled = !included.field.checked;
-      included.field.addEventListener("change", () => { position.field.disabled = !included.field.checked; });
-      const group = element("div", "surface-scene-field");
-      group.append(included.label, position.label);
-      sceneFields.append(group);
-      sceneValues.push({ id: node.id, include: included.field, field: position.field });
-    }
-    sceneSave.disabled = !sceneValues.length;
-    if (!sceneValues.length) sceneFields.append(element("p", "surface-device", t("Add virtual controls to build a scene.")));
-  }
-
-  function drawList(list, collection, selectItem) {
-    const { surface } = compiled();
-    const items = surface[collection];
-    const isWidgets = collection === "widgets";
-    list.replaceChildren(...items.map((item, index) => {
-      const row = element("li");
-      const label = isWidgets ? item.label : item.name;
-      const itemName = element("span", "", label);
-      if (isWidgets) itemName.append(element("small", "", `${t(widgetLabels[item.type])} · ${t("Width {0}", item.span)}`));
-      const actions = element("div", "settings-actions");
-      const edit = appendButton(actions, t("Edit"), () => selectItem(item));
-      edit.setAttribute("aria-label", t("Edit {0}", label));
-      if (isWidgets) {
-        for (const [direction, caption, arrow] of [[-1, "Move {0} earlier", "↑"], [1, "Move {0} later", "↓"]]) {
-          const to = index + direction;
-          const move = appendButton(actions, arrow, () => {
-            const updated = [...items];
-            [updated[index], updated[to]] = [updated[to], updated[index]];
-            if (accept({ ...surface, [collection]: updated })) list.children[to].querySelector("button").focus();
-          });
-          move.setAttribute("aria-label", t(caption, label));
-          move.disabled = to < 0 || to >= items.length;
-        }
-      }
-      const remove = appendButton(actions, t("Remove"), () => {
-        if (!isWidgets && surface.widgets.some(widget => widget.scene === item.id)) {
-          accept(undefined, new Error(t("Remove the scene’s buttons before deleting it.")));
-          return;
-        }
-        accept({ ...surface, [collection]: items.filter(candidate => candidate.id !== item.id) });
-      });
-      remove.setAttribute("aria-label", t("Remove {0}", label));
-      row.append(itemName, actions);
-      return row;
-    }));
-  }
-
-  return {
-    update() {
-      const current = compiled();
-      section.hidden = !current;
-      if (!current) return;
-      name.field.value = current.surface.name;
-      columns.field.value = current.surface.columns;
-      showWidget();
-      showScene();
-      drawList(widgetList, "widgets", item => { showWidget(item); widgetName.field.focus(); });
-      drawList(sceneList, "scenes", item => { showScene(item); sceneName.field.focus(); });
-    },
-  };
-}
-
-function download(surface) {
-  const url = URL.createObjectURL(new Blob([jsonText(surface)], { type: "application/json" }));
-  const link = element("a");
-  link.href = url;
-  link.download = `${surface.id}.json`;
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-
-export function mountSurfaceLibrary(root, { runtime, display, subscribe, publish, readProfile }) {
-  const library = element("section", "surface-library");
-  const actions = element("div", "settings-actions surface-library-actions");
-  const picker = choiceField("Surface", []);
-  picker.field.dataset.surfaceLibrarySelect = "";
-  actions.append(picker.label);
-  appendButton(actions, t("New surface"), () => addPreset(id => blankSurface(id, t("Untitled surface"))));
-  appendButton(actions, t("Load example"), () => addPreset(id => exampleSurface(id,
-    runtime.describe().channels?.find(({ id, parameters }) => id.startsWith("Out") && parameters.includes("gain"))?.id ?? "Out1")));
-  const remove = appendButton(actions, t("Delete surface"), deletePreset);
-  const file = makeField({ label: t("Import surface JSON"), type: "file", required: false });
-  file.field.accept = ".json,application/json";
-  actions.append(file.label);
-  const publishButton = publish ? appendButton(actions, t("Publish surface"), publishSurface) : undefined;
-  if (publishButton) publishButton.dataset.surfacePublish = "";
-  library.append(actions);
-  const result = status(library);
-  const playerRoot = element("div");
-  library.append(playerRoot);
-  const editor = createSurfaceEditor(library, { compiled: () => current, accept, readProfile });
-  const { section: jsonSection, content: jsonContent } = details(library, "Surface JSON");
-  const textarea = element("textarea", "surface-json");
-  textarea.setAttribute("aria-label", t("Surface JSON"));
-  textarea.rows = 10;
-  const jsonActions = element("div", "settings-actions");
-  appendButton(jsonActions, t("Load JSON"), () => loadText(textarea.value));
-  appendButton(jsonActions, t("Download JSON"), () => download(current.surface));
-  jsonContent.append(textarea, jsonActions);
-  let current;
-  let player;
-  let closed = false;
-  let reference = "";
-  let publishing = false;
-  let profiles = new Map();
-  const pending = new Map();
-  const hasDraft = () => textarea.hasAttribute("data-surface-draft");
-  const markDraft = () => textarea.toggleAttribute("data-surface-draft", textarea.value !== reference);
-
-  function storedProfiles() {
-    const stored = JSON.parse(localStorage.getItem(libraryKey) ?? "{}");
-    const saved = new Map();
-    for (const surface of stored.surfaces ?? []) {
-      const checked = compileSurface(surface);
-      saved.set(checked.surface.id, checked);
-    }
-    return { selected: stored.selected, saved };
-  }
-
-  function remember({ removeId } = {}) {
-    const stored = storedProfiles().saved;
-    for (const [id, entry] of pending) stored.set(id, entry);
-    if (removeId) stored.delete(removeId);
-    const selected = stored.get(current?.surface.id) ?? stored.values().next().value;
-    localStorage.setItem(libraryKey, JSON.stringify({ selected: selected?.surface.id,
-      surfaces: Array.from(stored.values(), entry => entry.surface) }));
-    current = selected;
-    profiles = stored;
-    pending.clear();
-  }
-
-  function render() {
-    const choices = Array.from(profiles.values(), ({ surface }) => [surface.id, surface.name]);
-    setChoices(picker.field, choices.length ? choices : [["", t("No saved surfaces")]]);
-    picker.field.value = current?.surface.id ?? "";
-    picker.field.disabled = !choices.length;
-    if (publishButton) publishButton.disabled = !current || publishing;
-    remove.disabled = !current || publishing;
-    editor.update();
-    jsonSection.hidden = !current;
-    reference = current ? jsonText(current.surface) : "";
-    if (!hasDraft()) {
-      textarea.value = reference;
-      textarea.removeAttribute("aria-invalid");
-    }
-    markDraft();
-    player?.destroy();
-    player = current ? mountSurfacePlayer(playerRoot, { compiled: current, runtime, display, subscribe }) : undefined;
-  }
-
-  function accept(surface, sourceError, replaceJson = false) {
-    try {
-      if (sourceError) throw sourceError;
-      const compiled = compileSurface(surface);
-      profiles.set(compiled.surface.id, compiled);
-      pending.set(compiled.surface.id, compiled);
-      current = compiled;
-      if (replaceJson) textarea.removeAttribute("data-surface-draft");
-      try {
-        remember();
-        feedback(result, "success", t("Surface saved in this browser"));
-      } catch {
-        feedback(result, "error", t("Could not save this surface in the browser. Download the JSON to keep it."));
-      }
-      render();
-      return true;
-    } catch (error) {
-      feedback(result, "error", error.message);
-      return false;
-    }
-  }
-
-  function discardDraft() {
-    return !hasDraft() || window.confirm(t("Discard the unapplied surface JSON edits?"));
-  }
-
-  function addPreset(create) {
-    if (discardDraft()) accept(create(nextId("surface", Array.from(profiles.values(), ({ surface }) => surface))), undefined, true);
-  }
-
-  function deletePreset() {
-    if (!current || publishing || !window.confirm(t("Delete {0} from this browser?", current.surface.name))) return;
-    try {
-      remember({ removeId: current.surface.id });
-    } catch {
-      feedback(result, "error", t("Could not delete the surface from this browser."));
-      return;
-    }
-    textarea.removeAttribute("data-surface-draft");
-    render();
-    feedback(result, "success", t("Surface deleted from this browser"));
-  }
-
-  function loadText(text) {
-    let input;
-    try {
-      input = JSON.parse(text);
-    } catch {
-      feedback(result, "error", t("Invalid JSON"));
-      textarea.setAttribute("aria-invalid", "true");
-      return;
-    }
-    if (!accept(input, undefined, true)) textarea.setAttribute("aria-invalid", "true");
-  }
-
-  picker.field.addEventListener("change", () => {
-    const next = profiles.get(picker.field.value);
-    if (!next || !discardDraft()) {
-      picker.field.value = current?.surface.id ?? "";
-      return;
-    }
-    current = next;
-    textarea.removeAttribute("data-surface-draft");
-    feedback(result, "", "");
-    try { remember(); } catch { /* the in-memory selection still works */ }
-    render();
-  });
-  textarea.addEventListener("input", () => {
-    markDraft();
-    textarea.removeAttribute("aria-invalid");
-  });
-  file.field.addEventListener("change", async () => {
-    const [selected] = file.field.files;
-    file.field.value = "";
-    if (!selected || !discardDraft()) return;
-    try {
-      const text = await selected.text();
-      if (!closed) loadText(text);
-    } catch (error) {
-      if (!closed) feedback(result, "error", error.message);
-    }
-  });
-
-  async function publishSurface() {
-    if (!current || publishing) return;
-    publishing = true;
-    publishButton.disabled = true;
-    remove.disabled = true;
-    try {
-      await publish(current);
-    } catch (error) {
-      if (!closed) feedback(result, "error", error.message);
-    } finally {
-      publishing = false;
-      publishButton.disabled = !current;
-      remove.disabled = !current;
-    }
-  }
-
-  try {
-    const { selected, saved } = storedProfiles();
-    profiles = saved;
-    current = profiles.get(selected) ?? profiles.values().next().value;
-  } catch {
-    feedback(result, "error", t("Could not load the saved surfaces."));
-  }
-  root.replaceChildren(library);
-  render();
-  return {
-    sync() { player?.sync(); },
-    destroy() {
-      closed = true;
-      player?.destroy();
-      library.remove();
     },
   };
 }

@@ -1,7 +1,7 @@
 {
-  "revision": "afdd07b1f74918782db8b5db405417d3174c47d4",
+  "revision": "bb7576e497577a42122e6adc3ec59b4a1ffb88d8",
   "sha256": {
-    "app.js": "ad1f537b544354d06b9b0e5bc7d315cccc4334c22d3882ed6942cdc1285a2067",
+    "app.js": "f46a251e1c8762597a28ea03c47d8881951e54cf88997977257aab9057f9f7de",
     "assistant-chat.js": "96da775a7950db5a5e74062cdd4917780ed8d5b5792c7e8ee1a51247130b293b",
     "assistant-device.js": "c36b247d1a63a23a15e993715feb144d89d6a0a743581ff0c4f24579ec40ff2c",
     "assistant-faders.js": "a24a7d8f1c1263fe4c4bd7bc4cee5c29087b0dd3c54875e2bfcda5a1e1ad2a16",
@@ -27,7 +27,7 @@
     "messages-console.js": "5b0914e79c2d234e7c3c790c0c89cd14d2cd740141bc25edac3d6b3b5e343ef6",
     "messages-faders.js": "7db66e298b7347d1a609f050944c3332b7986dc49c6ffa41cfa4e37e786981b2",
     "messages-settings.js": "3a145d08a7e85e8873b0f817d7e1da463c8877b6687536055df1616d259ebb28",
-    "messages-surfaces.js": "f42d95612f18dbf846179d7014902f3011821e20abb3a793a158019a2bf3ad9e",
+    "messages-surfaces.js": "7571d8ce998f7f7a539a5fe181c9942581a50475d1c239f8fc44816b2d0bd532",
     "messages-wlan.js": "dba6c44764d872fde9e6d6adf1752219dc68c78ff1db345b0391a6c25a405ec4",
     "meter-indicators.js": "222c29e14c46713e4aa03f677cfa6a5d58efae96287c0ab8489bc7b84e66d48f",
     "mini-presets.js": "7f69d93c8d81c5ca4ed804c72add552a0bb57d2d6c43e16a8ed5964cae5d26bb",
@@ -54,12 +54,14 @@
     "settings-links.js": "b1e4655ab088b3334f463eb222c9ccbd48cf43d75470d824f4f9c931d9cc082d",
     "settings-presets.js": "a8d09d42f5d1c221fee47148095d922f1477e87b3b4ce2b10bc659db7a9ae58a",
     "settings-routing.js": "872e41fb5437e648fe0a535c015b8264b06c465eb74c5f0677dc11dc0e5fe5ee",
-    "settings.js": "84b45407619ccb7c8ad54e88e81f6a8bbd9e4174d8cc8cbbcc222d859a5cddf6",
+    "settings.js": "762a4062936f9ac9698e5fe6ea923d89a70baca2b88be74e40dd35b096077f0e",
     "style.css": "dfd7468f729bf01334a96990f43671055ea4be7182ae98fb5c5271e8f4bea8a0",
     "surface-display.js": "6ed6c8bc132b20f04dc61f71ff366d88c729f5985c530fa2010eeade59a972f5",
+    "surface-editor.js": "8a1149bb67ed33f16a27fead54145748c78bce98ba3a08857e079f625a31dab6",
     "surface-layout.js": "905191aff317ed77a6a3d1d8b22b993bf3707dc60b9f2c9acbd30727b43219bd",
-    "surface-panel.css": "568c3f1cc3718088e4eaeb204454afc9894db150a5df8ee56abe70dd33699a36",
-    "surface-panel.js": "9a0c65518502d09623baa38256d1e70074a280786e869564489a264a84da2463",
+    "surface-library.js": "7028a77b3e5a8cc1e93af6c82342ca26cedf3a704a7ff4a2dfe07725eb72986c",
+    "surface-panel.css": "23cb4abe6b06af9ad9eef7a00bea34969423d64c4bd096c243c2ba74946ea88b",
+    "surface-panel.js": "7412dca017f7a9e885ef2b23b03aa67d0a3baac0ebccbbc14ab7ff4ca0a3ee55",
     "test-tone.js": "af2e37f0ad2bd28b5f5f47ba17dbf7798139b374e99cbf51960f9ab75688e082",
     "workspace-fullscreen.js": "6d36400ae6c9e2d22432e24816b07ac770a40ffb56cfe476184da234ab06bff1"
   }

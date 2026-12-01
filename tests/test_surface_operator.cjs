@@ -25,14 +25,28 @@ function published(id, device, grants) {
   };
 }
 
+async function assertVisibleNotice(workspace, text) {
+  const notice = workspace.getByText(text, { exact: true });
+  await notice.waitFor();
+  const unobscured = await notice.evaluate(node => {
+    const { x, y, width, height } = node.getBoundingClientRect();
+    return node.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+  });
+  assert.ok(unobscured, text);
+}
+
 test("staff switches scoped surfaces and writes only through the live widget within the area limits", async t => {
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
   t.after(() => browser.close());
-  const page = await browser.newPage();
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
   page.setDefaultTimeout(6000);
   const stage = published("stage", "stage-dsp", ["fader", "quiet", "value"]);
   const foyer = published("foyer", "foyer-dsp", ["meter"]);
   const writes = [];
+  let assignedSurfaces = [stage, foyer, {}];
+  let linkReads = 0;
+  let logoutAttempts = 0;
+  let foyerAvailable = false;
   let version = 41;
   let gain = -12;
   await page.route("https://surface-staff.test/**", async route => {
@@ -40,11 +54,18 @@ test("staff switches scoped surfaces and writes only through the live widget wit
     const file = new URL(request.url()).pathname.slice(1);
     const api = "cgi-bin/dsp/v1/";
     if (file === `${api}account/session`) return route.fulfill({ json: { username: "staff", role: "surface" } });
-    if (file === `${api}account/surfaces`) return route.fulfill({ json: { surfaces: [stage, foyer] } });
+    if (file === `${api}account/surfaces`) return route.fulfill({ json: { surfaces: assignedSurfaces } });
+    if (file === `${api}account/logout`) {
+      assert.equal(request.method(), "POST");
+      if (++logoutAttempts === 1) return route.fulfill({ status: 503, json: { error: "Unavailable" } });
+      return route.fulfill({ json: { ok: true } });
+    }
+    if (!file) return route.fulfill({ contentType: "text/html", body: "<p>Signed out</p>" });
     if (!file.startsWith(`${api}devices/`)) {
       const accountAssets = ["accounts.css", "accounts.js", "operator.html", "surface-operator.js"];
       const asset = accountAssets.includes(file) ? path.join(web, "accounts", file) : path.join(web, file);
-      const contentType = file.endsWith(".html") ? "text/html" : file.endsWith(".css") ? "text/css" : "text/javascript";
+      const contentType = file.endsWith(".html") ? "text/html" : file.endsWith(".css") ? "text/css" :
+        file.endsWith(".svg") ? "image/svg+xml" : "text/javascript";
       return route.fulfill({ contentType, body: await readFile(asset) });
     }
     const [, device, operation] = file.slice(api.length).split("/");
@@ -57,12 +78,16 @@ test("staff switches scoped surfaces and writes only through the live widget wit
     if (current === foyer) {
       if (operation === "cached-status") return route.fulfill({ status: 404, json: { error: "Unavailable" } });
       assert(["status", "live-meters"].includes(operation));
+      if (!foyerAvailable) return route.fulfill({ status: 403, json: { error: "Forbidden" } });
       return route.fulfill({ json: { firmware: "4x4MINI V010", channels: [{ id: channel, level_db: -26 }] } });
     }
     if (operation === "cached-status") return route.fulfill({ json: { state: "ready", settings_version: String(version),
       status: { firmware, channels: [{ id: channel, name: "Stage", gain_db: gain, muted: false, delay_ms: 0, phase: "normal" }] } } });
-    if (operation === "links-json") return route.fulfill({ json: { settings_version: String(version), firmware,
-      inputs: [], outputs: [{ channel, state: "independent", owner: null, members: [] }] } });
+    if (operation === "links-json") {
+      linkReads++;
+      return route.fulfill({ json: { settings_version: String(version), firmware,
+        inputs: [], outputs: [{ channel, state: "independent", owner: null, members: [] }] } });
+    }
     assert.equal(operation, "gain");
     const form = Object.fromEntries(new URLSearchParams(request.postData()));
     writes.push({ widget: headers["x-dsp408-surface-widget"], form });
@@ -70,27 +95,76 @@ test("staff switches scoped surfaces and writes only through the live widget wit
     return route.fulfill({ json: { ok: true, settings_version: String(++version) } });
   });
   await page.goto("https://surface-staff.test/operator.html?lang=en");
-  await page.getByText("Signed in as staff").waitFor();
-  const stageTitle = page.getByRole("heading", { name: "Stage", exact: true });
-  await stageTitle.waitFor();
-  assert.equal(await page.locator('[data-surface-widget="meter"]').count(), 0);
-  const scene = page.getByRole("button", { name: "Quiet scene" });
+  const stageWindow = page.getByRole("dialog", { name: "Stage", exact: true });
+  const foyerWindow = page.getByRole("dialog", { name: "Foyer", exact: true });
+  const tools = workspace => workspace.locator("[data-surface-tools-toggle]");
+  await stageWindow.waitFor();
+  assert.equal(await tools(stageWindow).getAttribute("aria-label"), "Surface tools");
+  await assertVisibleNotice(stageWindow, "Some assigned surfaces are unavailable.");
+  assert.equal(await stageWindow.locator('[data-surface-widget="meter"]').count(), 0);
+  const scene = stageWindow.getByRole("button", { name: "Quiet scene" });
   await scene.click();
+  assert.equal(await stageWindow.getByLabel("Surface", { exact: true }).isVisible(), false);
+  assert.equal(linkReads, 0);
   assert.deepEqual(writes, []);
-  await page.getByRole("button", { name: "Read DSP values" }).click();
-  await page.getByRole("button", { name: "Enable live" }).click();
+  await tools(stageWindow).click();
+  await stageWindow.getByRole("button", { name: "Read DSP values" }).click();
+  await stageWindow.getByRole("button", { name: "Enable live" }).click();
+  await stageWindow.getByRole("button", { name: "Disable live" }).waitFor();
+  assert.ok(linkReads > 0);
+  assert.deepEqual(writes, []);
+  const written = page.waitForResponse(response => response.url().endsWith("/gain"));
   await scene.click();
-  await page.getByText("Surface changes verified").waitFor();
+  await written;
   assert.deepEqual(writes, [{ widget: "quiet", form: { channel, value: "-18", settings_version: "41", fader_guard: "1", readback: "1" } }]);
-  await page.getByRole("slider", { name: "Master" }).fill("12");
-  await page.getByText("This control cannot set Out1 to that value.").waitFor();
+  await stageWindow.getByRole("slider", { name: "Master" }).fill("12");
+  await stageWindow.getByText("This control cannot set Out1 to that value.").waitFor();
+  const readsAfterWrite = linkReads;
   assert.equal(writes.length, 1);
-  await page.getByLabel("Surface", { exact: true }).selectOption("foyer");
-  await page.getByRole("heading", { name: "Foyer", exact: true }).waitFor();
-  await page.locator('[data-surface-widget="meter"]').getByText("-26 dB").waitFor();
+  const stagePicker = stageWindow.getByLabel("Surface", { exact: true });
+  assert.equal(await stagePicker.isVisible(), false);
+  await tools(stageWindow).click();
+  await stageWindow.getByRole("button", { name: "Full screen", exact: true }).click();
+  await page.waitForFunction(() => document.fullscreenElement === document.documentElement);
+  await stagePicker.selectOption("foyer");
+  await foyerWindow.waitFor();
+  await assertVisibleNotice(foyerWindow, "This surface is no longer available. Reload the page to check your assignments.");
+  foyerAvailable = true;
+  await foyerWindow.locator('[data-surface-widget="meter"]').getByText("-26 dB").waitFor();
   assert.equal(await scene.count(), 0);
-  await page.getByLabel("Surface", { exact: true }).selectOption("stage");
-  await stageTitle.waitFor();
-  assert.equal(await page.getByRole("button", { name: "Enable live" }).count(), 0);
+  assert.equal(await foyerWindow.getByLabel("Surface", { exact: true }).isVisible(), false);
+  await tools(foyerWindow).click();
+  await foyerWindow.getByRole("button", { name: "Exit full screen", exact: true }).click();
+  await page.waitForFunction(() => !document.fullscreenElement);
+  await foyerWindow.getByLabel("Surface", { exact: true }).selectOption("stage");
+  await stageWindow.waitFor();
+  assert.equal(await stageWindow.locator("[data-surface-disable]").isVisible(), false);
+  await scene.click();
+  assert.equal(linkReads, readsAfterWrite);
+  assert.equal(writes.length, 1);
+
+  await page.keyboard.press("Escape");
+  await stageWindow.waitFor({ state: "hidden" });
+  await page.getByText("Signed in as staff").waitFor();
+  await page.getByRole("button", { name: "Open control window" }).click();
+  await stageWindow.waitFor();
+  assert.equal(writes.length, 1);
+
+  await page.goto("https://surface-staff.test/operator.html?lang=de");
+  await stageWindow.waitFor();
+  assert.equal(await tools(stageWindow).getAttribute("aria-label"), "Bedienwerkzeuge");
+  await tools(stageWindow).click();
+  await stageWindow.getByLabel("Oberfläche", { exact: true }).waitFor();
+  const signOut = stageWindow.getByRole("button", { name: "Abmelden" });
+  await signOut.click();
+  await assertVisibleNotice(stageWindow, "Abmeldung fehlgeschlagen.");
+  await signOut.click();
+  await page.getByText("Signed out").waitFor();
+
+  assignedSurfaces = [];
+  await page.goto("https://surface-staff.test/operator.html?lang=en");
+  await page.getByText("No surfaces are assigned to your account.").waitFor();
+  assert.equal(await page.getByRole("dialog").count(), 0);
+  await page.getByRole("button", { name: "Sign out" }).waitFor();
   assert.equal(writes.length, 1);
 });
