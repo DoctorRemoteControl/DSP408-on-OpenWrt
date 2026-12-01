@@ -65,6 +65,31 @@
   background: var(--surface-deep);
 }
 
+.surface-library-menu { position: relative; }
+
+.surface-library-menu-toggle {
+  display: grid;
+  width: 44px;
+  min-height: 44px;
+  place-items: center;
+  border: 1px solid var(--line);
+  border-radius: .35rem;
+  background: var(--surface-deep);
+  list-style: none;
+  cursor: pointer;
+  font-size: 1.2rem;
+}
+
+.surface-library-menu-toggle::-webkit-details-marker { display: none; }
+.surface-library-menu[open] > summary { border-color: var(--accent); }
+
+.surface-library-menu-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .4rem;
+  padding: .5rem 0 0;
+}
+
 .surface-workspace.workspace-dialog[open] {
   display: block;
   overflow: auto;
@@ -410,6 +435,39 @@
   overflow-wrap: anywhere;
 }
 
+.surface-editor-toolbar { flex: 0 0 auto; justify-content: flex-end; }
+.surface-editor-toolbar [data-surface-save] { color: #152014; background: var(--accent); }
+.surface-editor-toolbar [data-surface-save]:disabled { opacity: .58; }
+.surface-editor-palette { gap: .35rem; }
+.surface-editor-palette button { padding-inline: .7rem; }
+.surface-editor-fields > .surface-editor-option { grid-column: 1 / -1; }
+
+.surface-targets {
+  display: grid;
+  min-width: 0;
+  gap: .55rem;
+  padding-block-start: .65rem;
+  border-top: 1px solid var(--line);
+}
+
+.surface-targets-list > li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .3rem .6rem;
+}
+
+.surface-target-conflict {
+  padding: .6rem;
+  border: 1px solid var(--amber);
+  border-radius: .4rem;
+  color: var(--amber);
+}
+
+.surface-editor-content > .surface-editor-option,
+.surface-editor-content > .fader-editor-section { margin-block-start: .6rem; }
+
 .surface-editor-content { padding: .2rem .75rem .75rem; }
 
 .surface-editor-fields {
@@ -487,3 +545,8 @@
 
 .surface-json { width: 100%; resize: vertical; font: .86rem/1.45 var(--mono); }
 :is(.surface-library, .surface-editor-shell, .surface-panel) .control-feedback:empty:not(.surface-operation-status) { display: none; }
+
+@media (max-width: 36rem) {
+  .surface-editor-window > header { flex-wrap: wrap; }
+  .surface-editor-toolbar { width: 100%; }
+}

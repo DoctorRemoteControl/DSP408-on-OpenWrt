@@ -117,12 +117,14 @@ export function mountSurfacePlayer(root, { compiled, runtime, allowedWidgets, di
   const renderControls = [];
   const renderReadings = [];
   const selections = new Map();
+  const previewCards = new Map();
   for (const widget of shown) {
     const card = element("div", "surface-widget");
     card.dataset.surfaceWidget = widget.id;
     card.dataset.type = widget.type;
     card.style.setProperty("--surface-span", widget.span);
     grid.append(card);
+    if (preview) previewCards.set(widget.id, card);
     if (onSelectWidget) {
       const edit = appendButton(card, t("Edit {0}", widget.label), () => onSelectWidget(widget.id), "settings");
       edit.classList.add("surface-widget-edit", "icon-only");
@@ -188,6 +190,23 @@ export function mountSurfacePlayer(root, { compiled, runtime, allowedWidgets, di
     for (const [widgetId, { card, edit }] of selections) {
       card.toggleAttribute("data-selected", widgetId === id);
       edit.setAttribute("aria-pressed", String(widgetId === id));
+    }
+  }
+
+  function updatePresentation(next) {
+    panel.setAttribute("aria-label", next.surface.name);
+    grid.style.setProperty("--surface-columns", next.surface.columns);
+    for (const widget of next.widgets) {
+      const card = previewCards.get(widget.id);
+      card.style.setProperty("--surface-span", widget.span);
+      const edit = selections.get(widget.id)?.edit;
+      if (edit) {
+        edit.title = t("Edit {0}", widget.label);
+        edit.setAttribute("aria-label", edit.title);
+      }
+      const title = card.querySelector(widget.type === "button" ? "button:not(.surface-widget-edit)" : ".surface-widget-label");
+      if (title.textContent !== widget.label) title.textContent = widget.label;
+      card.querySelector("input[type=range],meter")?.setAttribute("aria-label", widget.label);
     }
   }
 
@@ -338,6 +357,7 @@ export function mountSurfacePlayer(root, { compiled, runtime, allowedWidgets, di
   return {
     sync,
     selectWidget,
+    updatePresentation: preview ? updatePresentation : undefined,
     fullscreenToggle,
     destroy() {
       if (destroyed) return;

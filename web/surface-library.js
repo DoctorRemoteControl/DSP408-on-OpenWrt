@@ -88,7 +88,8 @@ export function mountSurfaceLibrary(root, { runtime, display, subscribe, publish
   const heading = element("header", "surface-library-header");
   const actions = element("div", "settings-actions");
   heading.append(element("h2", "", t("Control surfaces")), actions);
-  appendButton(actions, t("New surface"), () => addPreset(id => blankSurface(id, t("Untitled surface")), true));
+  appendButton(actions, t("New surface"), () => openEditor(compileSurface(
+    blankSurface(newSurfaceId(profiles), t("Untitled surface"))), { isNew: true }));
   appendButton(actions, t("Load example"), () => addPreset(id => exampleSurface(id,
     runtime.describe().channels?.find(({ id, parameters }) => id.startsWith("Out") && parameters.includes("gain"))?.id ?? "Out1")));
   appendButton(actions, t("Gain and limiter template"), () => addPreset(id =>
@@ -120,8 +121,14 @@ export function mountSurfaceLibrary(root, { runtime, display, subscribe, publish
   editorWindow.setAttribute("aria-label", t("UI editor"));
   const editorHeader = element("header");
   const editorTitle = element("h2");
-  const closeEdit = appendButton(editorHeader, t("Close UI editor"), () => closeEditor(), "close");
-  editorHeader.prepend(editorTitle);
+  const editorActions = element("div", "settings-actions surface-editor-toolbar");
+  const save = appendButton(editorActions, t("Save surface"), saveDraft);
+  save.dataset.surfaceSave = "";
+  const closeEditorButton = appendButton(editorActions, t("Close UI editor"), () => closeEditor(), "close");
+  closeEditorButton.classList.add("icon-only");
+  closeEditorButton.title = closeEditorButton.textContent;
+  closeEditorButton.setAttribute("aria-label", closeEditorButton.title);
+  editorHeader.append(editorTitle, editorActions);
   const editorShell = element("div", "surface-editor-shell");
   editorWindow.append(editorHeader, editorShell);
   const editorResult = status(editorShell);
@@ -136,27 +143,30 @@ export function mountSurfaceLibrary(root, { runtime, display, subscribe, publish
   textarea.spellcheck = false;
   const jsonActions = element("div", "settings-actions");
   appendButton(jsonActions, t("Load JSON"), () => {
-    if (!editor?.hasDraft() || window.confirm(t("Discard the unapplied fader profile JSON edits?"))) loadText(textarea.value);
+    if (!editor?.hasDraft() || window.confirm(t("Discard the unapplied fader profile JSON edits?"))) loadDraftJson();
   });
-  appendButton(jsonActions, t("Download JSON"), () => download(current.surface));
+  appendButton(jsonActions, t("Download JSON"), () => download(draft.surface));
   const publishButton = publish ? appendButton(jsonActions, t("Publish surface"), publishSurface) : undefined;
   if (publishButton) publishButton.dataset.surfacePublish = "";
-  appendButton(jsonActions, t("Delete surface"), deletePreset);
   fileContent.append(textarea, jsonActions);
   fileMenu.append(fileContent);
   editorShell.append(fileMenu);
   library.append(workspace, editorWindow);
 
   let current;
+  let draft;
+  let draftOrigin;
+  let draftReference = "";
   let player;
   let editor;
   let closed = false;
   let reference = "";
   let publishing = false;
   let profiles = new Map();
-  const pending = new Map();
   const hasDraft = () => textarea.hasAttribute("data-surface-draft");
   const markDraft = () => textarea.toggleAttribute("data-surface-draft", textarea.value !== reference);
+  const editorDirty = () => Boolean(draft && reference !== draftReference);
+  const hasUnappliedJson = () => hasDraft() || editor?.hasDraft();
   const report = (state, message) => feedback(editorWindow.open ? editorResult : result, state, message);
 
   function storedProfiles() {
@@ -169,19 +179,20 @@ export function mountSurfaceLibrary(root, { runtime, display, subscribe, publish
     return { selected: stored.selected, saved };
   }
 
-  function remember({ removeId } = {}) {
-    const stored = storedProfiles().saved;
-    for (const [id, entry] of pending) stored.set(id, entry);
-    if (removeId) stored.delete(removeId);
-    const selected = stored.get(current?.surface.id) ?? stored.values().next().value;
+  function remember(stored, selectedId = current?.surface.id) {
+    const selected = stored.get(selectedId) ?? stored.values().next().value;
     localStorage.setItem(libraryKey, JSON.stringify({ selected: selected?.surface.id,
       surfaces: Array.from(stored.values(), entry => entry.surface) }));
     current = selected;
     profiles = stored;
-    pending.clear();
+    renderLibrary();
   }
 
-  function render({ resetBindings = false } = {}) {
+  function newSurfaceId(stored) {
+    return nextId("surface", Array.from(stored.values(), entry => entry.surface));
+  }
+
+  function renderLibrary() {
     empty.hidden = profiles.size > 0;
     cards.hidden = !profiles.size;
     cards.replaceChildren(...Array.from(profiles.values(), entry => {
@@ -193,20 +204,35 @@ export function mountSurfaceLibrary(root, { runtime, display, subscribe, publish
       open.dataset.openSurface = "";
       const edit = appendButton(cardActions, t("Edit"), () => openEditor(entry));
       edit.dataset.editSurface = "";
+      const menu = element("details", "surface-library-menu");
+      const summary = element("summary", "surface-library-menu-toggle", "⋯");
+      const manageLabel = t("Manage {0}", entry.surface.name);
+      summary.title = manageLabel;
+      summary.setAttribute("role", "button");
+      summary.setAttribute("aria-label", manageLabel);
+      const menuActions = element("div", "surface-library-menu-actions");
+      appendButton(menuActions, t("Duplicate surface"), () => duplicatePreset(entry));
+      appendButton(menuActions, t("Export JSON"), () => download(entry.surface), "export");
+      appendButton(menuActions, t("Delete surface"), () => deletePreset(entry));
+      menu.append(summary, menuActions);
+      cardActions.append(menu);
       return card;
     }));
     switcher.field.replaceChildren(...Array.from(profiles.values(), ({ surface }) => option(surface.id, surface.name)));
     switcher.field.value = current?.surface.id ?? "";
     switchTools.hidden = profiles.size < 2;
-    if (!editor) return;
-    editorTitle.textContent = t("Edit {0}", current.surface.name);
-    reference = jsonText(current.surface);
+  }
+
+  function renderEditor({ resetBindings = false } = {}) {
+    editorTitle.textContent = t("Edit {0}", draft.surface.name);
+    reference = jsonText(draft.surface);
     if (!hasDraft()) {
       textarea.value = reference;
       textarea.removeAttribute("aria-invalid");
     }
     markDraft();
     editor.update({ resetBindings });
+    editorWindow.toggleAttribute("data-surface-draft", editorDirty());
   }
 
   function select(entry) {
@@ -241,27 +267,34 @@ export function mountSurfaceLibrary(root, { runtime, display, subscribe, publish
     restoreFocus(id, "open");
   }
 
-  function openEditor(entry) {
-    if (!entry || workspace.open) return;
-    select(entry);
+  function openEditor(entry, { isNew = false } = {}) {
+    if (!entry || workspace.open || editorWindow.open) return;
+    draft = entry;
+    draftOrigin = isNew ? undefined : entry;
+    draftReference = jsonText(entry.surface);
     feedback(editorResult, "", "");
     textarea.removeAttribute("data-surface-draft");
     fileMenu.open = false;
-    editor = createSurfaceEditor(editorMount, { compiled: () => current, accept, readProfile,
+    editor = createSurfaceEditor(editorMount, { compiled: () => draft, accept, readProfile,
+      getEnvironment: () => runtime.describe(),
       mountPreview: (root, options) => mountSurfacePlayer(root, { ...options, display: sampleReading }) });
-    render();
+    renderEditor();
     editorWindow.showModal();
   }
 
   function closeEditor({ confirmDraft = true } = {}) {
-    if (confirmDraft && (hasDraft() || editor?.hasDraft()) &&
-        !window.confirm(t("Discard the unapplied surface JSON edits?"))) return;
-    const id = current?.surface.id;
+    if (confirmDraft && (editorDirty() || hasUnappliedJson() || editor?.hasPendingFields()) &&
+        !window.confirm(t("Discard unsaved surface changes?"))) return;
+    const id = draft?.surface.id;
     editor?.destroy();
     editor = undefined;
+    draft = undefined;
+    draftOrigin = undefined;
+    draftReference = reference = "";
     textarea.value = reference;
     textarea.removeAttribute("aria-invalid");
     markDraft();
+    editorWindow.removeAttribute("data-surface-draft");
     if (!editorWindow.open) return;
     editorWindow.close();
     restoreFocus(id, "edit");
@@ -271,17 +304,12 @@ export function mountSurfaceLibrary(root, { runtime, display, subscribe, publish
     try {
       if (sourceError) throw sourceError;
       const compiled = compileSurface(surface);
-      profiles.set(compiled.surface.id, compiled);
-      pending.set(compiled.surface.id, compiled);
-      current = compiled;
+      // Editing imported JSON updates this draft only, even when the file has a different ID.
+      compiled.surface.id = draft.surface.id;
+      draft = compiled;
       if (replaceJson) textarea.removeAttribute("data-surface-draft");
-      try {
-        remember();
-        report("success", t("Surface saved in this browser"));
-      } catch {
-        report("error", t("Could not save this surface in the browser. Download the JSON to keep it."));
-      }
-      render({ resetBindings: replaceJson });
+      report("", "");
+      renderEditor({ resetBindings: replaceJson });
       return true;
     } catch (error) {
       report("error", error.message);
@@ -289,29 +317,75 @@ export function mountSurfaceLibrary(root, { runtime, display, subscribe, publish
     }
   }
 
-  function addPreset(create, edit = false) {
-    const id = nextId("surface", Array.from(profiles.values(), ({ surface }) => surface));
-    if (accept(create(id), undefined, true) && edit) openEditor(current);
-  }
-
-  function deletePreset() {
-    if (!current || publishing || !window.confirm(t("Delete {0} from this browser?", current.surface.name))) return;
-    try {
-      remember({ removeId: current.surface.id });
-    } catch {
-      report("error", t("Could not delete the surface from this browser."));
+  function saveDraft() {
+    if (!draft || publishing) return;
+    if (hasUnappliedJson()) {
+      report("error", t("Apply the JSON changes before saving."));
       return;
     }
-    closeEditor({ confirmDraft: false });
-    render();
-    restoreFocus(current?.surface.id, "edit");
-    report("success", t("Surface deleted from this browser"));
+    if (!editor.validate()) {
+      report("error", t("Check the highlighted fields before saving."));
+      return;
+    }
+    try {
+      const stored = storedProfiles().saved;
+      const id = draft.surface.id;
+      const latest = stored.get(id);
+      if (latest ? !draftOrigin || jsonText(latest.surface) !== jsonText(draftOrigin.surface) : draftOrigin) {
+        report("error", t("This surface changed in another tab. Export your draft before closing the editor."));
+        return;
+      }
+      stored.set(id, draft);
+      remember(stored, id);
+      draftOrigin = draft;
+      draftReference = reference;
+      editorWindow.removeAttribute("data-surface-draft");
+      report("success", t("Surface saved in this browser"));
+    } catch {
+      report("error", t("Could not save this surface in the browser. Download the JSON to keep it."));
+    }
   }
 
-  function loadText(text) {
+  function addPreset(create) {
+    try {
+      const stored = storedProfiles().saved;
+      const id = newSurfaceId(stored);
+      stored.set(id, compileSurface(create(id)));
+      remember(stored, id);
+      restoreFocus(id, "open");
+      report("success", t("Surface saved in this browser"));
+    } catch {
+      report("error", t("Could not save the surface in this browser."));
+    }
+  }
+
+  function duplicatePreset({ surface }) {
+    const name = Array.from(t("Copy of {0}", surface.name)).slice(0, 128).join("");
+    addPreset(id => ({ ...surface, id, name }));
+  }
+
+  function deletePreset({ surface }) {
+    if (!window.confirm(t("Delete {0} from this browser?", surface.name))) return;
+    try {
+      const stored = storedProfiles().saved;
+      const latest = stored.get(surface.id);
+      if (latest && jsonText(latest.surface) !== jsonText(surface)) {
+        report("error", t("This surface changed in another tab. Reopen the library and try again."));
+        return;
+      }
+      stored.delete(surface.id);
+      remember(stored);
+      restoreFocus(current?.surface.id, "open");
+      report("success", t("Surface deleted from this browser"));
+    } catch {
+      report("error", t("Could not delete the surface from this browser."));
+    }
+  }
+
+  function loadDraftJson() {
     let input;
     try {
-      input = JSON.parse(text);
+      input = JSON.parse(textarea.value);
     } catch {
       report("error", t("Invalid JSON"));
       textarea.setAttribute("aria-invalid", "true");
@@ -340,22 +414,51 @@ export function mountSurfaceLibrary(root, { runtime, display, subscribe, publish
     if (!selected) return;
     try {
       const text = await selected.text();
-      if (!closed && !editorWindow.open && !workspace.open) loadText(text);
+      if (!closed && !editorWindow.open && !workspace.open) importSurface(text);
     } catch (error) {
       if (!closed) report("error", error.message);
     }
   });
 
+  function importSurface(text) {
+    let input;
+    try { input = JSON.parse(text); }
+    catch { report("error", t("Invalid JSON")); return; }
+    const entry = compileSurface(input);
+    const id = entry.surface.id;
+    let stored = storedProfiles().saved;
+    const existing = stored.get(id);
+    if (existing && jsonText(existing.surface) !== jsonText(entry.surface)) {
+      if (!window.confirm(t("Replace {0} with imported JSON?", existing.surface.name))) return;
+      stored = storedProfiles().saved;
+      const latest = stored.get(id);
+      if (!latest || jsonText(latest.surface) !== jsonText(existing.surface)) {
+        report("error", t("This surface changed in another tab. Reopen the library and try again."));
+        return;
+      }
+    }
+    stored.set(id, entry);
+    remember(stored, id);
+    restoreFocus(id, "open");
+    report("success", t("Surface saved in this browser"));
+  }
+
   async function publishSurface() {
-    if (!current || publishing) return;
+    if (!draftOrigin || editorDirty() || hasUnappliedJson()) {
+      report("error", t("Save the surface before publishing."));
+      return;
+    }
+    if (publishing) return;
     publishing = true;
+    save.disabled = true;
     publishButton.disabled = true;
     try {
-      await publish(current);
+      await publish(draftOrigin);
     } catch (error) {
       if (!closed) report("error", error.message);
     } finally {
       publishing = false;
+      save.disabled = false;
       publishButton.disabled = false;
     }
   }
@@ -368,7 +471,7 @@ export function mountSurfaceLibrary(root, { runtime, display, subscribe, publish
     report("error", t("Could not load the saved surfaces."));
   }
   root.replaceChildren(library);
-  render();
+  renderLibrary();
   return {
     sync() { player?.sync(); },
     destroy() {

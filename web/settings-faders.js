@@ -238,8 +238,19 @@ function createProfileEditor(parent, { getProfile, getEnvironment, accept, repla
   appendButton(profileActions, t("New profile"), () => replace(blankProfile()));
   tools.append(nameForm, profileActions);
   const result = status(tools);
+  const mapping = createMappingEditor(content, { getProfile, getEnvironment, accept });
+  return {
+    result,
+    render() {
+      profileName.field.value = getProfile().name;
+      mapping.render();
+    },
+    updateBindingEnvironment: mapping.updateBindingEnvironment,
+  };
+}
 
-  const nodes = groupHeading(content, "Mapping nodes");
+export function createMappingEditor(parent, { getProfile, getEnvironment, accept }) {
+  const nodes = groupHeading(parent, "Mapping nodes");
   const nodeList = element("ul", "fader-edit-list");
   const nodeForm = element("form", "fader-form");
   const type = selectField("Node type", Object.entries(nodeTypes).map(([id, label]) => [id, t(label)]));
@@ -291,7 +302,7 @@ function createProfileEditor(parent, { getProfile, getEnvironment, accept, repla
     if (accept({ ...profile, nodes: next }, nodeResult)) label.field.focus();
   });
 
-  const bindings = groupHeading(content, "DSP bindings");
+  const bindings = groupHeading(parent, "DSP bindings");
   const bindingList = element("ul", "fader-edit-list");
   const bindingForm = element("form", "fader-form");
   const source = selectField("Binding source", []);
@@ -396,7 +407,6 @@ function createProfileEditor(parent, { getProfile, getEnvironment, accept, repla
 
   function render() {
     const profile = getProfile();
-    profileName.field.value = profile.name;
     nodeList.replaceChildren();
     const nodeById = new Map(profile.nodes.map(node => [node.id, node]));
     for (const node of profile.nodes) {
@@ -411,7 +421,7 @@ function createProfileEditor(parent, { getProfile, getEnvironment, accept, repla
     configureBinding();
   }
 
-  return { render, updateBindingEnvironment, result };
+  return { render, updateBindingEnvironment };
 }
 
 function createJsonEditor(parent, { getProfile, getRevision, accept }) {
