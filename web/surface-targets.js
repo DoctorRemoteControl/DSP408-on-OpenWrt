@@ -88,7 +88,7 @@ export function mountSurfaceTargets(parent, { compiled, getWidget, accept, getEn
   const form = element("form", "surface-editor-fields surface-target-form");
   const channel = makeField({ label: t("Target channel"), choices: [] });
   const parameter = makeField({ label: t("Target parameter"), choices: [] });
-  const submit = button(t("Add DSP target"), "submit");
+  const submit = button(t("Add DSP target"), "submit", "link");
   const conflict = element("div", "surface-target-conflict");
   const message = element("p");
   message.setAttribute("role", "status");

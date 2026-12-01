@@ -122,7 +122,7 @@ export function mountSurfaceLibrary(root, { runtime, display, subscribe, publish
   const editorHeader = element("header");
   const editorTitle = element("h2");
   const editorActions = element("div", "settings-actions surface-editor-toolbar");
-  const save = appendButton(editorActions, t("Save surface"), saveDraft);
+  const save = appendButton(editorActions, t("Save surface"), saveDraft, "save");
   save.dataset.surfaceSave = "";
   const closeEditorButton = appendButton(editorActions, t("Close UI editor"), () => closeEditor(), "close");
   closeEditorButton.classList.add("icon-only");
@@ -211,9 +211,9 @@ export function mountSurfaceLibrary(root, { runtime, display, subscribe, publish
       summary.setAttribute("role", "button");
       summary.setAttribute("aria-label", manageLabel);
       const menuActions = element("div", "surface-library-menu-actions");
-      appendButton(menuActions, t("Duplicate surface"), () => duplicatePreset(entry));
+      appendButton(menuActions, t("Duplicate surface"), () => duplicatePreset(entry), "duplicate");
       appendButton(menuActions, t("Export JSON"), () => download(entry.surface), "export");
-      appendButton(menuActions, t("Delete surface"), () => deletePreset(entry));
+      appendButton(menuActions, t("Delete surface"), () => deletePreset(entry), "trash");
       menu.append(summary, menuActions);
       cardActions.append(menu);
       return card;

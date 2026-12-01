@@ -10,6 +10,12 @@ const RANGES = {
   "limiter-threshold": { min: -90, max: 20 },
 };
 const PARAMETERS = Object.keys(RANGES);
+export const surfaceIconLabels = Object.freeze({
+  channel: "Fader", button: "Button", meters: "Meter", indicator: "Indicator", value: "Value",
+  gain: "Gain", limiter: "Limiter", speaker: "Speaker", mute: "Mute", recall: "Recall scene",
+  power: "Power", routing: "Routing", link: "DSP target",
+});
+const SURFACE_ICONS = Object.keys(surfaceIconLabels);
 const WIDGET_FIELDS = {
   fader: ["control", "limits"],
   button: ["control", "scene", "limits"],
@@ -111,11 +117,12 @@ function readControl(controls, value, path, type) {
 function readWidget(item, path, columns, controls, scenes) {
   readObject(item, path);
   const type = readChoice(item.type, `${path}.type`, Object.keys(WIDGET_FIELDS));
-  readObject(item, path, ["id", "type", "label", "span", ...WIDGET_FIELDS[type]]);
+  readObject(item, path, ["id", "type", "label", "span", "icon", ...WIDGET_FIELDS[type]]);
   const widget = {
     id: readId(item.id, `${path}.id`), type, label: readLabel(item.label, `${path}.label`),
     span: Object.hasOwn(item, "span") ? readWidth(item.span, `${path}.span`, columns) : 1,
   };
+  if (Object.hasOwn(item, "icon")) widget.icon = readChoice(item.icon, `${path}.icon`, SURFACE_ICONS);
   if (type === "fader" || type === "button") {
     const hasControl = Object.hasOwn(item, "control");
     if (type === "button" && hasControl === Object.hasOwn(item, "scene")) {

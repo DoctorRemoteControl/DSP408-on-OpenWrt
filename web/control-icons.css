@@ -1,4 +1,4 @@
-/* The offline sprite uses 24 px cells arranged in eight columns and five rows. */
+/* The offline sprite uses 24 px cells arranged in eight columns and six rows. */
 [data-icon="channel"] { --icon-column: 0; --icon-row: 0; }
 [data-icon="input"] { --icon-column: 1; --icon-row: 0; }
 [data-icon="output"] { --icon-column: 2; --icon-row: 0; }
@@ -36,6 +36,12 @@
 [data-icon="power"] { --icon-column: 2; --icon-row: 4; }
 [data-icon="assistant"] { --icon-column: 4; --icon-row: 4; }
 [data-icon="gain"] { --icon-column: 3; --icon-row: 4; }
+[data-icon="surfaces"] { --icon-column: 0; --icon-row: 5; }
+[data-icon="button"] { --icon-column: 1; --icon-row: 5; }
+[data-icon="indicator"] { --icon-column: 2; --icon-row: 5; }
+[data-icon="value"] { --icon-column: 3; --icon-row: 5; }
+[data-icon="duplicate"] { --icon-column: 4; --icon-row: 5; }
+[data-icon="trash"] { --icon-column: 5; --icon-row: 5; }
 
 :is(button, a, span)[data-icon] {
   display: inline-flex;
@@ -52,8 +58,8 @@
   height: var(--icon-size, 1.4rem);
   background-image: url("./control-icons.svg");
   background-repeat: no-repeat;
-  background-size: 800% 500%;
-  background-position: calc(var(--icon-column) * 100% / 7) calc(var(--icon-row) * 100% / 4);
+  background-size: 800% 600%;
+  background-position: calc(var(--icon-column) * 100% / 7) calc(var(--icon-row) * 100% / 5);
   pointer-events: none;
 }
 

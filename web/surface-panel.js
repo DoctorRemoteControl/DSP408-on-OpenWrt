@@ -9,6 +9,12 @@ const positionFormat = new Intl.NumberFormat(locale, { maximumFractionDigits: 8 
 const targetKey = (channel, parameter) => `${channel}/${parameter === "limiter-threshold" ? "limiter" : parameter}`;
 const db = number => Number.isFinite(number) ? `${displayDecimal(number)} dB` : "—";
 
+function renderTileLabel(element, widget) {
+  if (element.textContent !== widget.label) element.textContent = widget.label;
+  if (widget.icon) element.dataset.icon = widget.icon;
+  else delete element.dataset.icon;
+}
+
 function paintReading(view, widget, reading) {
   const { value, available } = reading ?? {};
   if (widget.type === "indicator") {
@@ -138,7 +144,7 @@ export function mountSurfacePlayer(root, { compiled, runtime, allowedWidgets, di
     if (widget.type === "button") {
       const scene = sceneMap.get(widget.scene);
       const control = appendButton(card, widget.label, () => change(widget, scene?.values ??
-        { [widget.control]: !positions[widget.control] }));
+        { [widget.control]: !positions[widget.control] }), widget.icon);
       if (scene) control.dataset.surfaceScene = scene.id;
       renderControls.push(() => {
         control.disabled = busy;
@@ -147,7 +153,8 @@ export function mountSurfacePlayer(root, { compiled, runtime, allowedWidgets, di
       continue;
     }
 
-    const label = element("span", "surface-widget-label", widget.label);
+    const label = element("span", "surface-widget-label");
+    renderTileLabel(label, widget);
     const output = element("span", "surface-widget-value");
     card.append(label, output);
     if (widget.type === "fader") {
@@ -205,7 +212,7 @@ export function mountSurfacePlayer(root, { compiled, runtime, allowedWidgets, di
         edit.setAttribute("aria-label", edit.title);
       }
       const title = card.querySelector(widget.type === "button" ? "button:not(.surface-widget-edit)" : ".surface-widget-label");
-      if (title.textContent !== widget.label) title.textContent = widget.label;
+      renderTileLabel(title, widget);
       card.querySelector("input[type=range],meter")?.setAttribute("aria-label", widget.label);
     }
   }

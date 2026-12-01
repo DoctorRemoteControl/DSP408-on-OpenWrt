@@ -1,12 +1,13 @@
 import { t } from "./i18n.js";
 import { appendButton, button, element, makeField, numberField, option } from "./settings-fields.js";
 import { createMappingEditor } from "./settings-faders.js";
-import { compileSurface } from "./surface-layout.js";
+import { compileSurface, surfaceIconLabels } from "./surface-layout.js";
 import { disconnectSurfaceTarget, mountSurfaceTargets } from "./surface-targets.js";
 
 const parameterLabels = { gain: "Gain", "limiter-threshold": "Limiter threshold" };
 const widgetLabels = { fader: "Fader", button: "Button", meter: "Meter", indicator: "Indicator", value: "Value" };
 const addLabels = { fader: "Add fader", button: "Add button", meter: "Add meter", indicator: "Add indicator", value: "Add value" };
+const paletteIcons = { fader: "channel", button: "button", meter: "meters", indicator: "indicator", value: "value" };
 const channels = ["InA", "InB", "InC", "InD", "Out1", "Out2", "Out3", "Out4", "Out5", "Out6", "Out7", "Out8"];
 
 function nextId(prefix, current) {
@@ -58,7 +59,7 @@ function submitForm(form, save, submit) {
 function previewStructure({ surface }) {
   const { nodes, bindings } = surface.profile;
   return JSON.stringify([nodes.map(({ label, ...node }) => node), bindings, surface.scenes,
-    surface.widgets.map(({ label, span, ...widget }) => widget)]);
+    surface.widgets.map(({ label, span, icon, ...widget }) => widget)]);
 }
 
 export function createSurfaceEditor(parent, { compiled, accept, readProfile, mountPreview, getEnvironment = () => ({ channels: [] }) }) {
@@ -69,7 +70,7 @@ export function createSurfaceEditor(parent, { compiled, accept, readProfile, mou
   previewRoot.dataset.surfacePreview = "";
   const palette = element("div", "settings-actions surface-editor-palette");
   for (const [type, label] of Object.entries(addLabels)) {
-    appendButton(palette, `+ ${t(widgetLabels[type])}`, () => addWidget(type)).setAttribute("aria-label", t(label));
+    appendButton(palette, `+ ${t(widgetLabels[type])}`, () => addWidget(type), paletteIcons[type]).setAttribute("aria-label", t(label));
   }
   previewArea.append(palette, element("h3", "", t("Preview")), previewRoot);
   const inspector = element("section", "surface-editor-inspector");
@@ -194,13 +195,15 @@ export function createSurfaceEditor(parent, { compiled, accept, readProfile, mou
   const widgetName = textField("Element label");
   widgetName.field.addEventListener("input", () => widgetName.field.setCustomValidity(""));
   const span = makeField(numberField(t("Column span"), 1, 6, 1));
+  const icon = choiceField("Tile icon", [["none", t("No icon")],
+    ...Object.entries(surfaceIconLabels).map(([id, label]) => [id, t(label)])]);
   const control = choiceField("Virtual control", []);
   const buttonAction = choiceField("Button action", [["toggle", t("Toggle")], ["scene", t("Recall scene")]]);
   const sceneChoice = choiceField("Scene", []);
   const source = choiceField("Indicator source", [["online", t("Online")], ["clip", t("Clip")]]);
   const channel = choiceField("Channel", channels);
   const parameter = choiceField("Parameter", Object.entries(parameterLabels).map(([id, label]) => [id, t(label)]));
-  widgetForm.append(...[widgetName, span, widgetKind, buttonAction, sceneChoice, source, channel, parameter]
+  widgetForm.append(...[widgetName, span, widgetKind, icon, buttonAction, sceneChoice, source, channel, parameter]
     .map(({ label }) => label));
   const controlOptions = details(advanced, "Virtual control");
   controlOptions.append(control.label);
@@ -267,6 +270,7 @@ export function createSurfaceEditor(parent, { compiled, accept, readProfile, mou
     const type = widgetKind.field.value;
     const widget = { id: existing.id, type, label: widgetName.field.value.trim(),
       span: span.field.valueAsNumber };
+    if (icon.field.value !== "none") widget.icon = icon.field.value;
     if (!widget.label || (!sceneChoice.field.disabled && !sceneChoice.field.value)) return false;
     let { profile } = surface;
     if (!control.field.disabled) {
@@ -316,7 +320,7 @@ export function createSurfaceEditor(parent, { compiled, accept, readProfile, mou
       }
     }
     if (accept({ ...updated.surface, widgets })) palette.querySelector("button").focus();
-  });
+  }, "trash");
   widgetSection.append(widgetActions);
 
   function moveWidget(direction) {
@@ -340,6 +344,7 @@ export function createSurfaceEditor(parent, { compiled, accept, readProfile, mou
     widgetName.field.setCustomValidity("");
     span.field.max = compiled().surface.columns;
     span.field.value = existing?.span ?? 1;
+    icon.field.value = existing.icon ?? "none";
     buttonAction.field.value = existing?.scene ? "scene" : "toggle";
     source.field.value = existing?.source ?? "online";
     channel.field.value = existing?.channel ?? "Out1";
