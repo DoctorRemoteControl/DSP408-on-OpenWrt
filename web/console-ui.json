@@ -1,5 +1,5 @@
 {
-  "revision": "f9fd5af61b41401a6ca9ce98480b0f6ae3a74c09",
+  "revision": "772b8afa978f5132f09b4966254fe42fdfadb74a",
   "sha256": {
     "app.js": "0768420f7df883ce57706e2b95ea8de324a4184f80c93e9f865659d02d8c2112",
     "assistant-chat.js": "96da775a7950db5a5e74062cdd4917780ed8d5b5792c7e8ee1a51247130b293b",
@@ -35,7 +35,7 @@
     "output-channel.js": "22fb3f18e6447bb3428208bf1989db35edf110126434005ef9fd7db4e6b299df",
     "preset-directory.js": "93eaeb5580a51fa492ae7db234027d17e8e833e51fe891480fe875cebffdb2d4",
     "settings-capabilities.js": "78fc1ed2a7164db25d4cac148d14b632fc6e7518bfd2248878b1aeb5cb14f804",
-    "settings-channel.js": "a1e9ab8903cbfd5dc1e22c28f75f9d8705ab36a77a9b45062d5cb92ad11e9ecd",
+    "settings-channel.js": "9a32c27fdeeaca7966f2c0e6c354ce2d427edf221bb84d3044c0a3a8b2fd809a",
     "settings-comparison.js": "c02f315f11f1ee2be0a7c120f2e2f37f8e7e77338ac8da83ee8227e2d2e3da4c",
     "settings-crossover-plot.js": "0d9185581ed56cd2b1807e3d78644d4662b2301d1603c0785a4e95d6da0d664d",
     "settings-crossover.js": "5cdf8764dd175de7e2fb459573f66e79510884a5460865bd131c5cbc2194c433",

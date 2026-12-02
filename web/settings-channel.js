@@ -74,7 +74,8 @@ export function createChannelView(device, settings, forms, channelSelect, channe
         return value;
       };
       const readBack = async (confirmed) => {
-        if (confirmed) {
+        // A host's scalar readback confirms the value but omits the next write revision.
+        if (confirmed && !device.host) {
           if (op === "name") updateChannelLabels(device.channels);
           return [reportedValue(confirmed)];
         }
@@ -391,6 +392,9 @@ export function createChannelView(device, settings, forms, channelSelect, channe
     channelControls.append(workspace);
     let updateBasic;
     let refreshing = false;
+    if (device.host) onStatusUpdate(() => {
+      if (!refreshing && writableStatus()) updateBasic?.(device.channels.get(channel));
+    });
     function refresh() {
       if (refreshing || !sameView(token)) return;
       refreshing = true;
