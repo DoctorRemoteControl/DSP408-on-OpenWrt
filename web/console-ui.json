@@ -1,5 +1,5 @@
 {
-  "revision": "7e4a3de7b86bf08fa23501829d9b1180d4c6475e",
+  "revision": "58b992f50bf603bf81f0a43c93872dc889f61f30",
   "sha256": {
     "app.js": "0768420f7df883ce57706e2b95ea8de324a4184f80c93e9f865659d02d8c2112",
     "assistant-chat.js": "96da775a7950db5a5e74062cdd4917780ed8d5b5792c7e8ee1a51247130b293b",
@@ -33,7 +33,7 @@
     "meter-indicators.js": "222c29e14c46713e4aa03f677cfa6a5d58efae96287c0ab8489bc7b84e66d48f",
     "mini-presets.js": "7f69d93c8d81c5ca4ed804c72add552a0bb57d2d6c43e16a8ed5964cae5d26bb",
     "mini-settings.js": "6ba0c2cb0ecb29a03550e0778cd61f5a314c21b7c729cd3da31f98c478b72f6e",
-    "output-channel.css": "c923fd5d41ab48562ec1a23a01a0d33b6b8c33245a2b03cff7621769e3a591f5",
+    "output-channel.css": "7d8d8c3664129029829d1661f2f4942a81bbe428b55e9868731a0640eb12adb2",
     "output-channel.js": "9058cf94dce80eb42afe4f3ba0d8caa95b09e6f864a354ec1f1ecc48253c3056",
     "preset-directory.js": "93eaeb5580a51fa492ae7db234027d17e8e833e51fe891480fe875cebffdb2d4",
     "settings-capabilities.js": "78fc1ed2a7164db25d4cac148d14b632fc6e7518bfd2248878b1aeb5cb14f804",

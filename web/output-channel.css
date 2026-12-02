@@ -55,11 +55,17 @@
 .strip-parameters .setting-choices button[aria-pressed="true"] { background: var(--strip-pressed); color: var(--strip-pressed-text); border-color: var(--strip-pressed-border); }
 .channel-strip .control-feedback { overflow-wrap: anywhere; }
 
-.processor-strip .strip-port { display: inline-flex; }
+.processor-strip { container-type: inline-size; }
+.processor-strip .strip-port { display: inline-flex; max-width: 100%; overflow-wrap: anywhere; }
 .processor-strip .strip-identity h3 { margin: .25rem 0 0; font-size: clamp(1.35rem, 3vw, 1.9rem); }
 .processor-tools { display: flex; align-items: center; justify-content: end; gap: .55rem; }
 .processor-reading { color: var(--muted); font: .8rem var(--mono); text-align: end; }
 .processor-reading[data-active="true"] { color: var(--amber); }
+@container (max-width: 28rem) {
+  .processor-tools { display: contents; }
+  .processor-tools > button { grid-area: 1 / 2; justify-self: end; }
+  .processor-reading { grid-row: 2; grid-column: 1 / -1; text-align: start; }
+}
 .processor-strip > .settings-actions { margin: 0 var(--strip-inset) .5rem; }
 .processor-strip > .control-feedback:not(:empty) { margin: .5rem var(--strip-inset); }
 .processor-strip .control-form { display: block; }
