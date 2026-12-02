@@ -128,6 +128,20 @@ class UpdateTest(unittest.TestCase):
             for module in ("settings-channel.js", "settings-forms.js", "console-adapter.js"):
                 self.assertEqual(imports[f"./{module}"], f"./{module}?v={revision(module)}")
 
+    def test_each_installed_page_loads_the_same_versioned_theme(self):
+        files = console_files(b"binary", 8443)
+        theme = files.get("www/theme.css")
+        self.assertIsNotNone(theme, "The offline release must include the shared theme")
+        revision = sha256(theme[0]).hexdigest()[:12]
+        expected = f'./theme.css?v={revision}'
+        for name, (body, _) in files.items():
+            if name.startswith("www/") and name.endswith(".html"):
+                with self.subTest(page=name):
+                    styles = re.findall(r'<link rel="stylesheet" href="([^"]+)"', body.decode())
+                    self.assertEqual(styles[0], expected)
+                    self.assertEqual(styles.count(expected), 1)
+                    self.assertTrue(all(re.fullmatch(r'\./[\w.-]+\?v=[0-9a-f]{12}', url) for url in styles))
+
     def test_update_compares_the_entire_served_release_file(self):
         body = b"x" * (175 * 1024)
         files = {"www/openapi.json": (body, 0o644)}

@@ -66,7 +66,7 @@
   display: flex;
   align-items: center;
   gap: .55rem;
-  min-height: 44px;
+  min-height: var(--control-size);
 }
 
 .account-card input, .account-card select {
@@ -92,41 +92,6 @@
 .account-section-head {
   justify-content: space-between;
   gap: .7rem;
-}
-
-.account-link {
-  display: inline-flex;
-  align-items: center;
-  min-height: 44px;
-  padding: .42rem .65rem;
-  border: 1px solid #6c995d;
-  border-radius: 0 .3rem;
-  background: #234222;
-  color: #eeffe7;
-  font-size: .81rem;
-  font-weight: 650;
-  text-decoration: none;
-}
-
-.account-link:hover {
-  border-color: var(--accent);
-  background: #30592b;
-}
-
-.account-content button.account-secondary {
-  border-color: var(--line);
-  background: var(--surface-deep);
-}
-
-.account-content button.account-danger {
-  border-color: #9c625e;
-  background: #402321;
-  color: var(--red);
-}
-
-.account-content button.account-danger:hover {
-  border-color: var(--red);
-  background: #562c29;
 }
 
 #admin-home .account-actions {

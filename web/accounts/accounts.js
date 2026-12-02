@@ -523,7 +523,7 @@ function listEntry(list, title, description, actions = []) {
     for (const [action, label, name, handler] of actions) {
       const button = document.createElement("button");
       button.type = "button";
-      button.className = action === "Delete" ? "account-danger" : "account-secondary";
+      button.className = action === "Delete" ? "button-danger" : "button-secondary";
       button.textContent = tr(action);
       button.setAttribute("aria-label", tr(label, name));
       button.addEventListener("click", handler);

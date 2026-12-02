@@ -64,10 +64,11 @@
 }
 
 button.icon-only[data-icon] {
+  /* The sprite can also be loaded on its own. */
   --icon-size: 1.55rem;
-  width: 44px;
-  height: 44px;
-  min-height: 44px;
+  width: var(--control-size, 44px);
+  height: var(--control-size, 44px);
+  min-height: var(--control-size, 44px);
   flex: none;
   gap: 0;
   padding: 0;
@@ -76,7 +77,7 @@ button.icon-only[data-icon] {
 
 .view-nav :is(.view-tabs, .context-tabs) button[data-icon] {
   gap: .45rem;
-  min-height: 44px;
+  min-height: var(--control-size, 44px);
 }
 .view-nav .view-tabs button[aria-current="page"]::before { filter: brightness(.18); }
 .view-nav .context-tabs button[data-icon] { --icon-size: 1.25rem; }
@@ -85,8 +86,7 @@ button.icon-only[data-icon] {
 .host-connection summary { --icon-size: 1.65rem; }
 .host-fields .field > span[data-icon] { justify-content: start; --icon-size: 1.15rem; }
 .strip-disclosure > span[data-icon], .mute-state[data-icon] { --icon-size: 1rem; gap: .25rem; justify-content: start; }
-#host-connect:enabled { background: #b3fa7d; border-color: #8fc961; color: #11210a; }
-#host-connect:enabled::before { filter: brightness(.18); }
+.button-primary[data-icon]:enabled::before { filter: brightness(.18); }
 @media (max-width: 36rem) {
   .view-nav .view-tabs button[data-icon] { --icon-size: 1.15rem; gap: .25rem; padding-inline: .32rem; }
   .view-nav .context-tabs button[data-icon] { --icon-size: 1.15rem; gap: .3rem; }
@@ -97,7 +97,7 @@ button.icon-only[data-icon] {
 @media (forced-colors: active) {
   [data-icon]::before {
     forced-color-adjust: none;
-    background-color: #14221a;
+    background-color: CanvasText;
     border-radius: 3px;
     filter: none !important;
   }

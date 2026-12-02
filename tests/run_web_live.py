@@ -23,7 +23,7 @@ METER_SAMPLE = "initial-meters.json"
 STATUS_SAMPLE = "initial-status.json"
 LIVE_ASSETS = ("live.js", "mini-settings.js", "mini-presets.js", "preset-directory.js", "workspace-fullscreen.js",
                "i18n.js", "messages-console.js", "messages-settings.js", "messages-wlan.js", "messages-faders.js", "messages-surfaces.js",
-               "level-leds.js", "meter-indicators.js", "test-tone.js", "settings-fields.js", "db-steps.js", "style.css",
+               "level-leds.js", "meter-indicators.js", "test-tone.js", "settings-fields.js", "db-steps.js", "theme.css", "style.css",
                "control-icons.css", "control-icons.svg", METER_SAMPLE)
 CONSOLE_ASSETS = (*WEB_ASSETS, STATUS_SAMPLE)
 CONSOLE_MARKER = b'data-live-console="true"'

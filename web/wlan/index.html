@@ -5,6 +5,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title data-i18n>Wi-Fi settings · Archer C50</title>
+  <link rel="stylesheet" href="../theme.css">
   <link rel="stylesheet" href="./wlan.css">
   <link rel="stylesheet" href="../control-icons.css">
   <script type="module" src="./wlan.js"></script>
@@ -30,7 +31,7 @@
     </section>
     <section aria-labelledby="selection">
       <h2 id="selection" data-i18n>Select a network</h2>
-      <button class="primary" id="scan" data-icon="wifi" type="button" data-i18n disabled>Scan for networks</button>
+      <button class="button-primary" id="scan" data-icon="wifi" type="button" data-i18n disabled>Scan for networks</button>
       <p id="notice" role="status"></p>
       <form id="join" method="post">
         <fieldset id="networks" aria-label="Available Wi-Fi networks" data-i18n-aria hidden></fieldset>
@@ -38,7 +39,7 @@
           <label for="password" data-i18n>Wi-Fi password</label>
           <input id="password" type="password" minlength="8" maxlength="63" autocomplete="new-password">
         </div>
-        <button class="primary" id="connect" type="submit" data-i18n hidden disabled>Connect</button>
+        <button class="button-primary" id="connect" type="submit" data-i18n hidden disabled>Connect</button>
       </form>
     </section>
     <noscript><p lang="en">Enable JavaScript to manage the Wi-Fi connection.</p><p lang="de">Zum Verwalten der WLAN-Verbindung JavaScript aktivieren.</p></noscript>

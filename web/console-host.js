@@ -68,6 +68,7 @@ export async function openConsoleHost() {
     const refresh = button(t("Refresh devices"), "button", "refresh");
     const connect = button(switchDevice ? t("Select device") : t("Connect"), "submit", "connect");
     connect.id = "host-connect";
+    connect.classList.add("button-primary");
     form.append(transportField, addressField, portField, targetField);
     const alias = element("input");
     alias.maxLength = 64;

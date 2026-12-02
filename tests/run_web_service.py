@@ -102,12 +102,14 @@ def version_web_pages(files):
 
     def version_reference(match):
         source = match[2].decode("ascii")
-        return match[1] + urls.get(source, source).encode() + b'"'
+        # Host pages are installed in one directory, including the standalone WLAN page.
+        flat_name = "./" + source.rsplit("/", 1)[-1]
+        return match[1] + urls.get(flat_name, source).encode() + b'"'
 
     for name, (page, mode) in files.items():
         if not name.startswith("www/") or not name.endswith(".html"):
             continue
-        page = re.sub(rb'\b((?:src|href)=")(\./[a-zA-Z0-9._-]+\.(?:js|css))"', version_reference, page)
+        page = re.sub(rb'\b((?:src|href)=")(\.\.?/[a-zA-Z0-9._-]+\.(?:js|css))"', version_reference, page)
         page = re.sub(rb'(?m)^([ \t]*)<script\b(?=[^>]*\btype="module")',
                       lambda match: match[1] + import_map + b"\n" + match[0], page, count=1)
         files[name] = (page, mode)

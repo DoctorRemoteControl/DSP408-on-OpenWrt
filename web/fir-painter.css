@@ -1,9 +1,6 @@
 .fir-painter {
   --fir-target: var(--amber);
   --fir-calculated: var(--green);
-  --fir-reference: #80c9ff;
-  --fir-measured: #90c6e9;
-  --fir-predicted: #edb1ef;
 }
 
 .fir-painter-layout {
@@ -33,7 +30,7 @@
   min-width: 0;
   display: flex;
   flex-direction: column;
-  background: #09150e;
+  background: var(--surface-deep);
 }
 .fir-painter-chart { flex: 2 0 12.5rem; }
 .fir-measured-chart { flex: 1 0 10rem; }
@@ -46,7 +43,7 @@
 }
 .fir-painter-graph { cursor: crosshair; }
 .fir-grid line { stroke: var(--line); stroke-width: 1; }
-.fir-grid line.fir-zero { stroke: #75987a; }
+.fir-grid line.fir-zero { stroke: var(--plot-axis); }
 .fir-grid text { font: 11px var(--mono); fill: var(--muted); }
 .fir-painter [data-curve] { stroke: var(--trace); stroke-width: 2; stroke-linejoin: round; }
 .fir-painter :is([data-curve="target"], [data-legend="target"]) { --trace: var(--fir-target); }
@@ -82,7 +79,7 @@
 .fir-painter-controls {
   display: flex;
   flex-direction: column;
-  gap: .65rem;
+  gap: var(--control-gap);
   scroll-padding: .5rem;
 }
 .fir-painter-section {
@@ -137,8 +134,8 @@
 .fir-painter > header > .level-leds:not(:has(.channel-led)) { display: none; }
 .fir-title-short { display: none; }
 .fir-page-switch { display: inline-flex; gap: .2rem; }
-.fir-page-switch button { min-height: 44px; padding-inline: .6rem; }
-.fir-page-switch button[aria-pressed="true"] { color: #ffebcf; background: #493723; border-color: var(--amber); }
+.fir-page-switch button { min-height: var(--control-size); padding-inline: .6rem; }
+.fir-page-switch button[aria-pressed="true"] { color: var(--warning-text); background: var(--warning-selected); border-color: var(--amber); }
 
 .fir-painter[data-fir-paged] > header {
   display: grid;

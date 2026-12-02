@@ -156,7 +156,7 @@
 .fader-form,
 .fader-node-inputs {
   display: grid;
-  gap: .65rem;
+  gap: var(--control-gap);
   min-width: 0;
 }
 

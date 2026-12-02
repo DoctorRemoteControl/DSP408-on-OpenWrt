@@ -1,0 +1,227 @@
+/* Shared by every console host. Layout and component geometry live in the view styles. */
+:root {
+  color-scheme: dark;
+  --font-ui: system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: ui-monospace, "Cascadia Mono", "Liberation Mono", monospace;
+  --control-size: 44px;
+  --control-radius: 0 .3rem;
+  --control-gap: .65rem;
+  --control-padding: .42rem .65rem;
+  --field-padding: .38rem .58rem;
+  --disabled-opacity: .68;
+
+  /* Surfaces and typography */
+  --page: #07110a;
+  --surface-deep: #08130b;
+  --surface: #101e14;
+  --surface-raised: #1b2d1b;
+  --surface-hover: #15271a;
+  --surface-selected: #254329;
+  --line: #35573a;
+  --line-subtle: #2b4431;
+  --line-strong: #61875b;
+  --text: #e9f8e5;
+  --text-bright: #f0ffe9;
+  --text-secondary: #dcf0d8;
+  --muted: #a9c5a7;
+  --green: #a3ff62;
+  --mint: #78edab;
+  --amber: #ffd28e;
+  --red: #ffaaa5;
+
+  /* Interactive controls */
+  --control-bg: #234222;
+  --control-fg: #eeffe7;
+  --control-border: #6c995d;
+  --control-hover: #30592b;
+  --field-border: #5e8554;
+  --focus-ring: #d5ffab;
+  --action-bg: #b3fa7d;
+  --action-border: #8fc961;
+  --action-fg: #11210a;
+  --action-highlight: #d0ff9d;
+  --warning-bg: #3a2a19;
+  --warning-border: #936c3c;
+  --warning-selected: #493723;
+  --warning-text: #ffebcf;
+  --danger-bg: #512727;
+  --danger-border: #b76f68;
+  --danger-text: #ffd0ce;
+  --danger-hover: #693537;
+  --danger-hover-border: #fac0be;
+
+  /* Meters and frequency plots */
+  --meter-border: #4c6947;
+  --meter-stale: #3b483e;
+  --meter-low: #4fae51;
+  --meter-high: #ffcf72;
+  --meter-peak: #ff767a;
+  --signal-idle: #708075;
+  --signal-normal: #80de61;
+  --signal-over: #ffab42;
+  --signal-clip: #ff5559;
+  --hp-color: #76eac7;
+  --lp-color: #ffc073;
+  --fir-reference: #80c9ff;
+  --fir-measured: #90c6e9;
+  --fir-predicted: #edb1ef;
+  --plot-axis: #75987a;
+
+  /* Output channel strip */
+  --strip-bg: #1c2320;
+  --strip-line: #3b473e;
+  --strip-accent: #c1ee91;
+  --strip-gain-bg: #202923;
+  --strip-track: #526053;
+  --strip-knob-edge: #e5ffbd;
+  --strip-knob-mark: #6e8d55;
+  --strip-pressed: #384b34;
+  --strip-pressed-text: #dcf6c6;
+  --strip-pressed-border: #647a59;
+  --strip-muted: #472e24;
+  --strip-muted-text: #ffd3bc;
+  --strip-muted-border: #b57659;
+
+  /* Console artwork */
+  --grid-glow: #31542070;
+  --grid-line: #76a95917;
+  --masthead-start: #1c341c;
+  --masthead-end: #09170e;
+  --masthead-border: #759a4d;
+  --brand-line: #529043;
+  --workspace-glow: #122018;
+  --tile-end: #101c15;
+  --preview-bg: #0c180f;
+  --badge-outline: #694409;
+  --shadow: #0005;
+  --dialog-shadow: #0008;
+
+  --accent: var(--green);
+  font-family: var(--font-ui);
+  background: var(--page);
+  color: var(--text);
+}
+
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+input[type="range"] {
+  width: 100%;
+  height: var(--control-size);
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+button, .button-link {
+  min-width: var(--control-size);
+  min-height: var(--control-size);
+  padding: var(--control-padding);
+  border: 1px solid var(--control-border);
+  border-radius: var(--control-radius);
+  background: var(--control-bg);
+  color: var(--control-fg);
+  font: inherit;
+  font-size: .81rem;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+button:enabled:hover, .button-link:hover {
+  border-color: var(--accent);
+  background: var(--control-hover);
+}
+
+button.button-primary:enabled {
+  background: var(--action-bg);
+  border-color: var(--action-border);
+  color: var(--action-fg);
+}
+
+button.button-primary:enabled:hover {
+  background: var(--action-highlight);
+}
+
+button.button-secondary {
+  border-color: var(--line);
+  background: var(--surface-deep);
+}
+
+button.button-danger {
+  border-color: var(--danger-border);
+  background: var(--danger-bg);
+  color: var(--red);
+}
+
+button.button-danger:enabled:hover {
+  border-color: var(--red);
+  background: var(--danger-hover);
+}
+
+.button-link {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+}
+
+button:disabled, input:disabled, select:disabled {
+  opacity: var(--disabled-opacity);
+  cursor: default;
+}
+
+:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 3px;
+}
+
+select, input:not([type="range"], [type="checkbox"], [type="radio"]), textarea {
+  width: 100%;
+  min-width: 0;
+  min-height: var(--control-size);
+  padding: var(--field-padding);
+  border: 1px solid var(--field-border);
+  border-radius: var(--control-radius);
+  background: var(--surface-deep);
+  color: var(--text);
+  font: inherit;
+}
+
+input[type="checkbox"], input[type="radio"] {
+  width: 1.05rem;
+  height: 1.05rem;
+  accent-color: var(--accent);
+}
+
+.setting-choices {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.setting-choices button {
+  min-width: 0;
+  padding: .25rem .4rem;
+  border-radius: 0;
+  background: var(--surface-deep);
+  color: var(--muted);
+  line-height: 1.15;
+  overflow-wrap: anywhere;
+}
+
+.setting-choices button + button {
+  margin-inline-start: -1px;
+}
+
+.setting-choices button:is([aria-pressed="true"], :focus-visible) {
+  z-index: 1;
+}
+
+.setting-choices button[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--surface-selected);
+  color: var(--accent);
+}

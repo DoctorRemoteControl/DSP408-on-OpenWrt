@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#07110a">
   <title data-account-text>DSP408 · Accounts and areas</title>
+  <link rel="stylesheet" href="./theme.css">
   <link rel="stylesheet" href="./style.css">
   <link rel="stylesheet" href="./accounts.css">
   <script type="module" src="./accounts.js"></script>
@@ -32,7 +33,7 @@
         <p class="account-muted" id="signed-in"></p>
       </div>
       <div class="account-actions" id="accounts-nav" hidden>
-        <a class="account-link" href="./devices.html?account=1" data-account-link data-account-text>Control panel</a>
+        <a class="button-link" href="./devices.html?account=1" data-account-link data-account-text>Control panel</a>
         <button type="button" id="reload-accounts" data-account-text>Refresh</button>
         <button type="button" id="sign-out" data-account-text>Sign out</button>
       </div>
@@ -70,12 +71,12 @@
               <label for="user-area" data-account-text>Area</label>
               <select id="user-area" name="area" aria-describedby="user-area-hint"></select>
               <small id="user-area-hint"></small>
-              <button type="button" class="account-secondary" id="user-new-area" data-account-text hidden>New area</button>
+              <button type="button" class="button-secondary" id="user-new-area" data-account-text hidden>New area</button>
             </div>
             <div id="user-surface-field" class="account-field" hidden></div>
             <div class="account-actions">
               <button type="submit" id="save-user" data-account-text>Save account</button>
-              <button type="button" class="account-secondary" id="cancel-user" data-account-text>Cancel</button>
+              <button type="button" class="button-secondary" id="cancel-user" data-account-text>Cancel</button>
             </div>
           </fieldset>
         </form>
@@ -119,7 +120,7 @@
             </div>
             <div class="account-actions">
               <button type="submit" data-account-text>Save area</button>
-              <button type="button" class="account-secondary" id="cancel-area" data-account-text>Cancel</button>
+              <button type="button" class="button-secondary" id="cancel-area" data-account-text>Cancel</button>
             </div>
           </fieldset>
         </form>
