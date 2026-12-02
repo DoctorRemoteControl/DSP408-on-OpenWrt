@@ -1234,6 +1234,15 @@ body:has(.workspace-dialog[open]) {
   overflow: hidden;
 }
 
+/* Entering fullscreen can paint the document above an already open modal. */
+:root:fullscreen:has(.workspace-dialog:modal) body {
+  visibility: hidden;
+}
+
+:root:fullscreen dialog:modal {
+  visibility: visible;
+}
+
 .workspace-dialog {
   position: fixed;
   inset: 0;
