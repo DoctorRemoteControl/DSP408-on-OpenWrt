@@ -381,7 +381,7 @@ export function mountSettings(device) {
     const root = viewRoots[view];
     const presetName = root?.querySelector("[data-preset-draft]");
     return Boolean(root && (forms?.hasDrafts(root) || root.querySelector(".eq-band-list .draft, .eq-point.draft, [data-fader-draft]") ||
-      root.querySelector("[data-surface-draft]") || (presetName && presetName.value !== presetName.defaultValue)));
+      root.querySelector("[data-surface-draft], [data-routing-draft]") || (presetName && presetName.value !== presetName.defaultValue)));
   }
 
   function canLeaveView(view) {

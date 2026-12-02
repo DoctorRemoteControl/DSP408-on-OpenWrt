@@ -318,7 +318,8 @@ export function createSettingForms(device, { onStatusUpdate, sameView, settingSu
           const next = document.createDocumentFragment();
           await render(next, () => { loadedAt = undefined; });
           const focused = document.activeElement;
-          if (!sameView(token) || (fromCache && !canRefresh(focused))) return;
+          // A write can be queued on the displayed controls while this read is in flight.
+          if (!sameView(token) || content.querySelector('[aria-busy="true"]') || (fromCache && !canRefresh(focused))) return;
           const focusKey = fromCache && content.contains(focused) && focused.dataset.refreshFocus;
           if (fromCache || parent.closest("#channel-controls, #crossover-controls, #dynamics-controls")) replaceWithDrafts(content, next, savedForms);
           else content.replaceChildren(next);
