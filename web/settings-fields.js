@@ -35,8 +35,8 @@ export function configureGainSlider(slider) {
 export function showGainSliderValue(slider) {
   const value = displayDecimal(gainAtPosition(Number(slider.value)).toFixed(1)) + " dB";
   slider.setAttribute("aria-valuetext", value);
-  if (slider.parentElement?.classList.contains("output-gain-field")) {
-    slider.parentElement.style.setProperty("--gain-position", 100 * slider.value / slider.max + "%");
+  if (slider.parentElement?.classList.contains("strip-fader-field")) {
+    slider.parentElement.style.setProperty("--fader-position", 100 * slider.value / slider.max + "%");
   }
   const output = slider.nextElementSibling;
   if (output?.tagName === "OUTPUT") output.textContent = value;
@@ -108,6 +108,7 @@ export function updateDbPreview(field) {
   const { value } = field;
   const inRange = dbInRange(value, preview.spec.min, preview.spec.max);
   const stored = inRange ? preview.spec.storedDb(value) : NaN;
+  preview.syncDb?.(stored);
   let error = "";
   if (value && !inRange) error = t("Enter a value from {0} to {1} dB.", preview.spec.min, preview.spec.max);
   else if (inRange && !Number.isFinite(stored)) error = t("Enter a whole number of dB.");
@@ -117,7 +118,7 @@ export function updateDbPreview(field) {
   preview.output.textContent = visible ? t("DSP step · {0} dB", displayDecimal((stored || 0).toFixed(1))) : "";
 }
 
-export function makeField(spec) {
+export function makeField(spec, syncDb) {
   const label = element(spec.directChoice ? "div" : "label", "field");
   const caption = element("span", "", spec.label);
   caption.id = `setting-label-${++fieldId}`;
@@ -171,20 +172,21 @@ export function makeField(spec) {
     output.hidden = true;
     output.id = `db-step-${fieldId}`;
     field.setAttribute("aria-describedby", output.id);
-    dbPreviews.set(field, { spec, output });
+    dbPreviews.set(field, { spec, output, syncDb });
     field.addEventListener("input", () => updateDbPreview(field));
     label.append(output);
   }
   return { label, field };
 }
 
-export function readOnlyValues(panel, specs, values) {
+export function readOnlyValues(panel, specs, values, fieldOrder) {
   const details = element("dl", "control-values");
+  const groups = [];
   const updateFields = specs.map((spec) => {
     const group = element("div");
     const output = element("dd");
     group.append(element("dt", "", spec.label), output);
-    details.append(group);
+    groups.push(group);
     const choices = spec.choices?.map(choiceParts);
     return (value) => {
       const label = choices?.find(([key]) => key === value)?.[1];
@@ -193,6 +195,7 @@ export function readOnlyValues(panel, specs, values) {
       if (output.textContent !== displayed) output.textContent = displayed;
     };
   });
+  details.append(...(fieldOrder ? fieldOrder.map(index => groups[index]) : groups));
   const update = (actual) => updateFields.forEach((render, index) => render(actual[index]));
   update(values);
   panel.append(details);

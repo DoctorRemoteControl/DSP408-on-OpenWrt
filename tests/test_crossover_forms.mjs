@@ -20,6 +20,15 @@ class Element {
   }
 
   get options() { return this.children.filter((node) => node.tagName === "OPTION"); }
+  get firstElementChild() { return this.children[0] ?? null; }
+  get classList() {
+    return {
+      add: (...names) => {
+        const existing = this.className.split(/\s+/).filter(Boolean);
+        this.className = [...new Set([...existing, ...names])].join(" ");
+      },
+    };
+  }
   get labels() { return [this.parent]; }
   get isConnected() { return document.body.contains(this); }
 
@@ -27,11 +36,14 @@ class Element {
     for (const node of nodes) {
       if (node.tagName === "#FRAGMENT") this.append(...node.children);
       else {
+        if (node.parent) node.parent.children.splice(node.parent.children.indexOf(node), 1);
         node.parent = this;
         this.children.push(node);
       }
     }
   }
+
+  prepend(...nodes) { this.replaceChildren(...nodes, ...this.children.filter(child => !nodes.includes(child))); }
 
   replaceChildren(...nodes) {
     for (const node of this.children) node.parent = undefined;
@@ -113,6 +125,7 @@ async function filterWorkspace(t, view = "crossover") {
     inputIds: ["InA"], outputIds: ["Out1"], liveConsole: true, liveWrites: true, cachedSettings: true,
     get cachedReady() { return ready; }, get cachedRecordedAt() { return polledVersion; },
     firmware, capabilities: { firmware }, activeView: view, channels: new Map(),
+    subscribeSurfaceDisplay: () => () => {},
     writableStatus: () => ready, busy: false,
     handleWriteError() {}, invalidateStatus() { ready = false; }, showReadError() {},
     postSetting: async (...args) => {
@@ -209,7 +222,9 @@ test("the dynamics workspace reads the selected output limiter and submits its s
   assert.deepEqual(["gate", "compressor", "limiter"].filter(kind => channelProcessor(view.device, "Out1", kind)), ["limiter"]);
   assert.equal(view.controls.querySelector(".control-card").id, "channel-limiter");
   const form = view.form("limiter");
-  assert.deepEqual(values(form), ["0.0", "0", "1", "10", "0"]);
+  const fields = form.querySelectorAll("input, select");
+  assert.deepEqual(fields.map(field => field.type ?? field.tagName), ["number", "range", "number", "number", "number", "SELECT"]);
+  assert.deepEqual(values(form), ["0.0", "0", "1", "10", "0", "0"]);
   draftNumber(form, "-6.499999999999999999");
   form.fire("submit");
   await view.flush();

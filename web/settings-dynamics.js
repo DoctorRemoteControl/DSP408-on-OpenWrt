@@ -1,6 +1,8 @@
+import { thresholdFader } from "./db-fader.js";
+import { displayedMeterLevel } from "./level-leds.js";
 import { storedDbStep } from "./db-steps.js";
 import { t } from "./i18n.js";
-import { controlCard, displayDecimal, element, numberField, readOnlyValues, selectField } from "./settings-fields.js";
+import { channelLabel, controlCard, displayDecimal, element, makeField, numberField, readOnlyValues, selectField } from "./settings-fields.js";
 
 const frequencyField = () => numberField(t("Frequency (Hz)"), 19.686266, 20160);
 const settingsVersionPattern = /^[1-9][0-9]{0,18}$/;
@@ -124,8 +126,12 @@ async function populateDynamics(panel, config, channel, token, device, settings,
   };
   const values = await readBack();
   if (!sameView(token)) return;
+  const strip = config === gate || config === limiter;
+  // Arrange the controls independently of the DSP's positional command arguments.
+  const order = strip ? ["threshold_db", "attack_ms", "hold_ms", "release_ms", "knee_db", "ratio"]
+    .map(key => layout.keys.indexOf(key)).filter(index => index >= 0) : undefined;
   if (!dynamicsSettingsEditable(layout, values)) {
-    readOnlyValues(panel, layout.fields, values);
+    readOnlyValues(panel, layout.fields, values, order);
     panel.append(element("p", "control-feedback", t("The DSP reports Ratio or Knee outside the supported editing range.")));
     return;
   }
@@ -134,13 +140,45 @@ async function populateDynamics(panel, config, channel, token, device, settings,
     transport === "usb" && !settings.settingSupported(config.op, channel) ?
       t("Read-only over this USB connection") : undefined;
   if (!recordWritable) {
-    readOnlyValues(panel, layout.fields, values);
+    readOnlyValues(panel, layout.fields, values, order);
     panel.append(element("p", "control-feedback", readOnlyMessage ?? t("Read only")));
     return;
   }
   valueFields(panel, { op: config.op, channel, token, specs: layout.fields, values, readBack,
     readOnlyMessage, fromCache: cachedSettings, applyOnChange: config.op !== "limiter",
+    fieldOrder: order, createControl: spec => strip && spec === layout.fields[0]
+      ? thresholdFader(spec, () => settingsVersion) : makeField(spec),
     getSettingsVersion: (cachedSettings || device.host) ? () => settingsVersion : undefined });
+}
+
+function processorHeader(panel, config, channel, device) {
+  panel.classList.add("processor-strip");
+  const heading = panel.firstElementChild;
+  const header = element("header", "strip-header");
+  const identity = element("div", "strip-identity");
+  const port = element("span", "strip-port");
+  port.dataset.icon = config === gate ? "input" : "output";
+  heading.classList.add("strip-name");
+  identity.append(port, heading);
+  const reading = element("span", "processor-reading");
+  const tools = element("div", "processor-tools");
+  tools.append(reading);
+  header.append(identity, tools);
+  panel.prepend(header);
+  const update = () => {
+    const channelName = channelLabel(device.channels, channel);
+    if (port.textContent !== channelName) port.textContent = channelName;
+    const sample = device.surfaceOnline ? device.surfaceMeters.get(channel) : undefined;
+    const level = config === gate ? displayedMeterLevel(sample) : undefined;
+    const limiting = sample?.output_dynamics ? sample.output_dynamics.limiter_indicator : sample?.limiter_active;
+    const label = config === gate && Number.isFinite(level) ? t("Input level · {0} dB", displayDecimal(level.toFixed(1))) :
+      config === limiter && limiting === true ? t("Limiter active") : "";
+    reading.hidden = !label;
+    reading.dataset.active = String(config === limiter && limiting === true);
+    if (reading.textContent !== label) reading.textContent = label;
+  };
+  update();
+  return { tools, dispose: device.subscribeSurfaceDisplay(update) };
 }
 
 export function createDynamicsView(device, settings, forms, channelSelect, controls) {
@@ -156,10 +194,12 @@ export function createDynamicsView(device, settings, forms, channelSelect, contr
     }
     const panel = controlCard(controls, config.title);
     panel.id = `channel-${config.id ?? config.op}`;
+    const header = kind === "compressor" ? undefined : processorHeader(panel, config, channel, device);
     const read = forms.manualRead(panel, t(processorLabels[kind][1]), token, async (content) => {
       if (!device.liveConsole && !device.capabilities) await settings.readDeviceStatus();
       if (settings.sameView(token)) await populateDynamics(content, config, channel, token, device, settings, forms);
-    }, device.cachedSettings);
+    }, device.cachedSettings, device.liveConsole ? undefined : header?.tools);
     if (!device.liveConsole) read();
+    return header?.dispose;
   };
 }

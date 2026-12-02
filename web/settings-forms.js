@@ -48,7 +48,7 @@ export function createSettingForms(device, { onStatusUpdate, sameView, settingSu
 
   function changeForm(panel, op, channel, token, getPayload, readBack, fieldValues, fields, action = t("Apply"),
       fromCache = false, getSettingsVersion, prefix = [], { successMessage, onDraftChange, requireDraft = false,
-        canEdit = () => true, directChoice = false, applyOnChange = false, preferReadback = false } = {}) {
+        controls = Array.from(fields.querySelectorAll("input, select")), canEdit = () => true, directChoice = false, applyOnChange = false, preferReadback = false } = {}) {
     const form = element("form", "control-form");
     form.dataset.op = op;
     const actions = element("div", "settings-actions");
@@ -63,7 +63,6 @@ export function createSettingForms(device, { onStatusUpdate, sameView, settingSu
     let sending = false;
     let draftVersion;
     let needsRead = false;
-    const controls = Array.from(fields.querySelectorAll("input, select"));
     const choices = fields.querySelectorAll(".setting-choices button");
     const valuesOnScreen = () => controls.map(fieldValue);
     let confirmedFields = valuesOnScreen();
@@ -265,16 +264,17 @@ export function createSettingForms(device, { onStatusUpdate, sameView, settingSu
   }
 
   function valueFields(panel, { op, channel, token, specs, values, readBack, prefix = [], action, fromCache,
-      getSettingsVersion, successMessage, onDraftChange, requireDraft, canEdit, readOnlyMessage, applyOnChange, createControl = makeField, preferReadback }) {
+      getSettingsVersion, successMessage, onDraftChange, requireDraft, canEdit, readOnlyMessage, applyOnChange, createControl = makeField, preferReadback, fieldOrder }) {
     if (!settingSupported(op, channel) || (!cachedSettings && !writableStatus())) {
-      const update = readOnlyValues(panel, specs, values);
+      const update = readOnlyValues(panel, specs, values, fieldOrder);
       panel.append(element("p", "control-feedback", readOnlyMessage ?? t("Read only")));
       return update;
     }
 
     const fields = element("fieldset", "settings-fields");
     const controls = specs.map(spec => createControl(spec));
-    for (const { label } of controls) fields.append(label);
+    const ordered = fieldOrder ? fieldOrder.map(index => controls[index]) : controls;
+    for (const { label } of ordered) fields.append(label);
     const fieldValues = (actual) => {
       return controls.map(({ field, showSelected }, index) => {
         const value = String(actual[index] ?? "");
@@ -295,10 +295,10 @@ export function createSettingForms(device, { onStatusUpdate, sameView, settingSu
     return changeForm(panel, op, channel, token, payload,
       readBack, fieldValues, fields, action, fromCache, getSettingsVersion, prefix,
       { successMessage, onDraftChange, requireDraft: requireDraft ?? applyOnChange, canEdit, applyOnChange, preferReadback,
-        directChoice: specs[0]?.directChoice });
+        controls: controls.map(({ field }) => field), directChoice: specs[0]?.directChoice });
   }
 
-  function manualRead(parent, label, token, render, fromCache = false) {
+  function manualRead(parent, label, token, render, fromCache = false, toolbar) {
     let control, loading = false, loadedAt, retryAfter = 0;
     const savedForms = new Map();
     const content = element("div");
@@ -345,9 +345,13 @@ export function createSettingForms(device, { onStatusUpdate, sameView, settingSu
       });
     };
     if (!fromCache) {
-      const actions = element("div", "settings-actions");
+      const actions = toolbar ?? element("div", "settings-actions");
       control = appendButton(actions, label, read, "refresh");
-      parent.append(actions);
+      if (toolbar) {
+        control.classList.add("icon-only");
+        control.title = label;
+        control.setAttribute("aria-label", label);
+      } else parent.append(actions);
     }
     const result = status(parent);
     parent.append(content);

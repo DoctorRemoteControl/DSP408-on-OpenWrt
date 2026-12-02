@@ -67,7 +67,7 @@
   --fir-predicted: #edb1ef;
   --plot-axis: #75987a;
 
-  /* Output channel strip */
+  /* Channel and dynamics strips */
   --strip-bg: #1c2320;
   --strip-line: #3b473e;
   --strip-accent: #c1ee91;

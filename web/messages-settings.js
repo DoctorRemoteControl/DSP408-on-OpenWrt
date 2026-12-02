@@ -1,5 +1,8 @@
 export const settingsMessages = {
   "Requested {0} · DSP reports {1}": "Angefordert {0} · DSP meldet {1}",
+  "Threshold fader": "Schwellenregler",
+  "Input level · {0} dB": "Eingangspegel · {0} dB",
+  "Limiter active": "Limiter greift ein",
   "Sound on": "Ton an",
   "Rename channel": "Kanal umbenennen",
   "Enter a whole number of dB.": "Eine ganze Zahl in dB eingeben.",
