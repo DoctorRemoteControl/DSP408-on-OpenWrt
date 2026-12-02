@@ -2,6 +2,7 @@ import { channelProcessor } from "./settings-dynamics.js";
 import { hasDiagnostics, hasScalar, routerFir } from "./settings-capabilities.js";
 import { t } from "./i18n.js";
 import { button, channelLabel, feedback, status } from "./settings-fields.js";
+import { mountWorkspaceNavigation } from "./workspace-navigation.js";
 
 export function mountSettings(device) {
   const { inputIds, outputIds, liveConsole, liveWrites, request,
@@ -16,6 +17,7 @@ export function mountSettings(device) {
     outputs: { tabs: document.querySelector("#output-tabs"), channel: outputIds[0], view: "channel" },
   };
   let group = "common";
+  let collapsedBank;
   const channelSelection = { get value() { return groups[group].channel; } };
   const channelButtons = new Map();
   for (const [key, ids] of [["inputs", inputIds], ["outputs", outputIds]]) {
@@ -31,7 +33,7 @@ export function mountSettings(device) {
   if (device.host) {
     document.querySelector(".diagnostic-links").hidden = true;
   }
-  const utilityViews = new Set(["presets", "diagnostics", "assistant"]);
+  const utilityViews = new Set(["presets", "diagnostics", "assistant", "surfaces"]);
   const channelViews = new Set(["channel", "eq", "crossover", "dynamics"]);
   const channelControls = document.querySelector("#channel-controls");
   const routingControls = document.querySelector("#routing-controls");
@@ -46,7 +48,6 @@ export function mountSettings(device) {
     select(channel) {
       this.channel = groups[group].channel = channel;
       syncNavigation();
-      revealTab(channelButtons.get(channel));
     },
   };
   const diagnosticControls = document.querySelector("#diagnostic-controls");
@@ -118,19 +119,16 @@ export function mountSettings(device) {
       Boolean(device.readChannels?.["crossovers-json"]?.includes(channel));
   }
 
+  function supportsPeq(channel) {
+    return device.host ? device.canRead("peq-json", channel) : routerFir(device);
+  }
+
   function markCurrent(tab, current) {
     if (current) tab.setAttribute("aria-current", "page");
     else tab.removeAttribute("aria-current");
   }
 
-  // Scroll just this button strip. Vertical scroll and keyboard focus belong to the editor.
-  function revealTab(tab) {
-    if (!tab || !tab.offsetWidth) return;
-    const strip = tab.parentElement;
-    const item = tab.getBoundingClientRect(), bounds = strip.getBoundingClientRect();
-    if (item.left < bounds.left) strip.scrollLeft += item.left - bounds.left;
-    else if (item.right > bounds.right) strip.scrollLeft += item.right - bounds.right;
-  }
+  const workspaceNav = mountWorkspaceNavigation(syncNavigation);
 
   function syncNavigation() {
     const onlyLinks = device.linkEditorOnly;
@@ -155,13 +153,15 @@ export function mountSettings(device) {
     markCurrent(linksOnly, view === "channel" && onlyLinks);
     navigation.querySelector(".view-tabs").hidden = onlyLinks;
     for (const [key, bank] of Object.entries(groups)) {
-      markCurrent(document.querySelector("#nav-" + key), group === key && !utility);
-      bank.tabs.hidden = key !== group || onlyLinks || utility;
+      const tab = document.querySelector("#nav-" + key);
+      markCurrent(tab, group === key && !utility && !onlyLinks);
+      const browsing = workspaceNav.open && key !== "common";
+      bank.tabs.hidden = onlyLinks || (browsing ? workspaceNav.expandedBank !== key : key !== group || utility || key === collapsedBank);
+      if (key !== "common") tab.setAttribute("aria-expanded", String(!bank.tabs.hidden));
     }
     for (const [id, tab] of channelButtons) markCurrent(tab, !utility && channel === id);
     channelTools.hidden = !inChannel || onlyLinks || utility;
-    document.querySelector("#nav-eq").hidden = !inChannel ||
-      !(device.host ? device.canRead("peq-json", channel) : routerFir(device));
+    document.querySelector("#nav-eq").hidden = !inChannel || !supportsPeq(channel);
     document.querySelector("#nav-crossover").hidden = !inChannel || !supportsCrossover(channel);
     document.querySelector("#nav-channel-geq").hidden = !inChannel || group !== "inputs" ||
       !device.host || !device.canRead("geq-json", channel);
@@ -177,6 +177,10 @@ export function mountSettings(device) {
       if (processor) tab.setAttribute("aria-pressed", String(selected));
     }
     markCurrent(presets, view === "presets");
+    const activeTab = commonTabs.querySelector('[aria-current]') ?? document.querySelector('#nav-' + view);
+    workspaceNav.title(onlyLinks && view === "channel" ? t("Channel links") :
+      inChannel && !utility ? channelLabel(device.channels, channel) :
+      view === "overview" ? t("Overview") : view === "presets" ? t("Presets") : activeTab?.textContent ?? t("Overview"));
   }
 
   async function readDeviceStatus(options) {
@@ -390,8 +394,7 @@ export function mountSettings(device) {
     if (next === "dynamics") {
       processor ??= groups[bank].processor;
       if (!channelProcessor(device, channel, processor)) {
-        processor = ["gate", "compressor", "limiter"].find(id => channelProcessor(device, channel, id));
-        if (!processor) next = "channel";
+        next = "channel";
       }
     }
     const switching = next !== device.activeView || bank !== group || channel !== channelSelection.value ||
@@ -402,20 +405,16 @@ export function mountSettings(device) {
       else if (afterRender) void showView(next, afterRender);
       return true;
     }
-    const pinnedTop = Number.parseFloat(getComputedStyle(navigation).insetBlockStart);
-    if (navigation.getBoundingClientRect().top <= pinnedTop + 1) {
-      navigation.parentElement.scrollIntoView({ block: "start" });
-    }
     viewRoots[device.activeView]?.closest("dialog[open]")?.close();
+    if (group !== bank || channel !== channelSelection.value) collapsedBank = undefined;
     group = bank;
     if (!utilityViews.has(next)) groups[bank].view = next;
     if (channel) groups[bank].channel = channel;
     if (next === "dynamics") groups[bank].processor = processor;
     if (next === "crossover") crossoverSelection.channel = channel;
     device.selectView(next);
-    for (const panel of document.querySelectorAll("main > .view")) panel.hidden = panel.id !== "view-" + next;
+    for (const panel of document.querySelectorAll("#workspace-content > .view")) panel.hidden = panel.id !== "view-" + next;
     syncNavigation();
-    revealTab(groups[group].tabs.querySelector('[aria-current="page"]'));
     device.refreshPreview();
     void showView(next, afterRender, processor);
     return true;
@@ -429,29 +428,54 @@ export function mountSettings(device) {
 
   function openBank(bank, channel = groups[bank].channel) {
     let next = groups[bank].view;
-    if ((next === "eq" && !device.canRead("peq-json", channel)) ||
+    let processor = groups[bank].processor;
+    if (bank !== group && group !== "common" && bank !== "common") {
+      const current = device.activeView;
+      if ((current === "eq" && supportsPeq(channel)) ||
+          (current === "crossover" && supportsCrossover(channel))) next = current;
+      if (current === "dynamics" && channelProcessor(device, channel, groups[group].processor)) {
+        next = current;
+        processor = groups[group].processor;
+      }
+    }
+    if ((next === "eq" && !supportsPeq(channel)) ||
         (next === "crossover" && !supportsCrossover(channel)) ||
         (next === "geq" && bank !== "common" && !device.canRead("geq-json", channel))) next = "channel";
     if (bank === group && next === "crossover" && device.activeView === next && channel !== channelSelection.value) {
       const row = crossoverControls.querySelector(`.crossover-row[aria-controls="crossover-editor-${channel}"]`);
       if (row) {
         row.click();
-        return;
+        return channel === channelSelection.value;
       }
     }
-    openView(next, { bank, channel });
+    return openView(next, { bank, channel, processor });
   }
 
   for (const tab of navigation.querySelectorAll("[data-group]")) {
-    tab.addEventListener("click", () => openBank(tab.dataset.group));
+    tab.addEventListener("click", () => {
+      const bank = tab.dataset.group;
+      if (workspaceNav.open && bank !== "common") {
+        workspaceNav.browse(workspaceNav.expandedBank === bank ? undefined : bank);
+      } else if (bank !== "common" && group === bank && !utilityViews.has(device.activeView)) {
+        collapsedBank = collapsedBank === bank ? undefined : bank;
+        syncNavigation();
+      } else if (openBank(bank)) workspaceNav.selected();
+    });
   }
   for (const [id, tab] of channelButtons) {
-    tab.addEventListener("click", () => openBank(inputIds.includes(id) ? "inputs" : "outputs", id));
+    tab.addEventListener("click", () => {
+      if (openBank(inputIds.includes(id) ? "inputs" : "outputs", id)) workspaceNav.selected();
+    });
   }
   for (const tab of document.querySelectorAll("button[data-view]")) {
-    tab.addEventListener("click", () => openView(tab.dataset.view, { bank: channelTools.contains(tab) ? group : "common", processor: tab.dataset.processor }));
+    tab.addEventListener("click", () => {
+      if (openView(tab.dataset.view, { bank: channelTools.contains(tab) ? group : "common", processor: tab.dataset.processor }) &&
+          navigation.contains(tab)) workspaceNav.selected();
+    });
   }
-  document.querySelector("#nav-links-only").addEventListener("click", () => openView("channel", { bank: "inputs" }));
+  document.querySelector("#nav-links-only").addEventListener("click", () => {
+    if (openView("channel", { bank: "inputs" })) workspaceNav.selected();
+  });
   document.querySelector("#assistant-setup").addEventListener("click", () => {
     if (openView("diagnostics", { bank: "common" })) {
       document.querySelector("#assistant-settings").open = true;
@@ -468,7 +492,10 @@ export function mountSettings(device) {
     const button = event.target.closest(".channel-name button");
     if (!button) return;
     const id = button.closest(".channel").dataset.channel;
-    if (openChannel(id)) channelButtons.get(id).focus({ preventScroll: true });
+    if (openChannel(id)) {
+      workspaceNav.selected();
+      workspaceNav.focus();
+    }
   });
   syncNavigation();
   function sync() {

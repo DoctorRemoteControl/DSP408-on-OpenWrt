@@ -53,6 +53,7 @@ const liveWrites = liveConsole && validEditPort && location.protocol === "https:
   Number(location.port || "443") === liveEditPort;
 const connection = document.querySelector("#connection");
 const firmware = document.querySelector("#firmware");
+const activeDeviceTrigger = document.querySelector("#active-device-trigger");
 const preset = document.querySelector("#preset");
 const liveReading = document.querySelector("#live-reading");
 const liveMeterReading = document.querySelector("#live-meter-reading");
@@ -318,6 +319,11 @@ function renderChannelSettings(card, item) {
   card.phase.textContent = phases.get(item.phase) ?? "—";
   card.delay.textContent = Number.isFinite(item.delay_ms) ? `${delayFormat.format(item.delay_ms)} ms` : "— ms";
   renderControls(card);
+}
+
+function showFirmware(label) {
+  firmware.textContent = label;
+  if (activeDeviceTrigger) firmware.parentElement.toggleAttribute("data-repeated-model", activeDeviceTrigger.textContent === label);
 }
 
 function setConnection(state, message) {
@@ -654,7 +660,7 @@ function applyStatus(data, recordedAt, { enableLiveWrites = false, includeMeters
   if (host) cachedSettingsVersion = data.settings_version;
   currentChannels = channels;
   deviceFirmware = data.firmware;
-  firmware.textContent = deviceFirmware;
+  showFirmware(deviceFirmware);
   showAssistantDevice();
   preset.textContent = typeof data.preset_name === "string" && data.preset_name.trim()
     ? data.preset_name
@@ -782,7 +788,7 @@ async function refreshMeters(meterIsCurrent) {
   if (deviceFirmware === undefined) {
     deviceFirmware = data.firmware;
     levelLeds.setFirmware(deviceFirmware);
-    firmware.textContent = deviceFirmware;
+    showFirmware(deviceFirmware);
     showAssistantDevice();
   }
   if (data.firmware !== deviceFirmware) {
@@ -877,7 +883,7 @@ async function startLiveOverview() {
     }
   }
   document.querySelector("#channel-reading").hidden = false;
-  firmware.textContent = "Firmware —";
+  showFirmware("Firmware —");
   setConnection("loading", t("Loading saved channel status …"));
   if (liveMetering) scheduleRead(0);
   try {
@@ -1145,13 +1151,13 @@ for (const [ids, selector] of [[inputIds, "#inputs"], [outputIds, "#outputs"]]) 
 const bankFilter = document.querySelector(".bank-filter");
 bindSoundcheck();
 const mixerBanks = document.querySelector("#mixer-banks");
-const viewNav = document.querySelector(".view-nav");
+const workspaceBar = document.querySelector(".workspace-bar");
 new ResizeObserver(() => {
-  bankFilter.style.setProperty("--view-nav-height", `${viewNav.getBoundingClientRect().height}px`);
-}).observe(viewNav);
+  bankFilter.style.setProperty("--workspace-bar-height", `${workspaceBar.offsetHeight}px`);
+}).observe(workspaceBar);
 for (const button of bankFilter.querySelectorAll("button")) {
   button.addEventListener("click", () => {
-    const pinned = bankFilter.getBoundingClientRect().top <= viewNav.getBoundingClientRect().bottom + 1;
+    const pinned = bankFilter.getBoundingClientRect().top <= workspaceBar.getBoundingClientRect().bottom + 1;
     mixerBanks.dataset.bank = button.dataset.bank;
     for (const choice of bankFilter.querySelectorAll("button")) {
       choice.setAttribute("aria-pressed", String(choice === button));
@@ -1176,7 +1182,7 @@ window.addEventListener("pageshow", () => {
   scheduleRead(0);
 });
 if (host && !host.state.connected) {
-  firmware.textContent = "—";
+  showFirmware("—");
   setConnection("idle", t("Disconnected"));
 } else if (liveConsole) {
   document.title = "DSP408 · Live";

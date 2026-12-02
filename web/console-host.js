@@ -167,6 +167,20 @@ export async function openConsoleHost() {
     });
     disconnect.addEventListener("click", () => run(() => changeSelection(() => adapter.disconnect())));
     if (!form.hidden) await listTargets();
+    if (state.connected) {
+      const selectedDevice = button(state.label || selectedId || t("Device"), "button", "device");
+      selectedDevice.id = "active-device-trigger";
+      selectedDevice.className = "active-device-trigger";
+      selectedDevice.title = t("Select device");
+      selectedDevice.setAttribute("aria-controls", multi ? "host-connection host-overview" : "host-connection");
+      panel.dataset.headerTrigger = "";
+      selectedDevice.addEventListener("click", () => {
+        panel.open = true;
+        const current = document.querySelector('#host-overview:not([hidden]) button[aria-current="true"]:enabled');
+        (current ?? (switchDevice && !target.disabled ? target : summary)).focus();
+      });
+      document.querySelector(".brand-copy").append(selectedDevice);
+    }
     main.hidden = !state.connected;
     return host;
   } catch (error) {

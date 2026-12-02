@@ -57,11 +57,12 @@ test("OpenWrt opens USB preset controls from the multi-device overview and forwa
     await route.fulfill({ body, contentType: isPage ? "text/html" : file.endsWith(".css") ? "text/css" :
       file.endsWith(".svg") ? "image/svg+xml" : "text/javascript" });
   });
-  await page.goto("https://openwrt.test/devices.html?lang=en");
+  await page.goto("https://openwrt.test/devices.html?account=1&lang=en");
   const overview = page.locator("#host-overview");
   for (const device of [tcp, mini]) await overview.locator(`[data-device-id="${device.id}"] meter`).first().waitFor();
   await overview.getByRole("button", { name: "Stage Mini" }).click();
   await page.locator("#connection").getByText("DSP connected", { exact: true }).waitFor();
+  await page.locator("#active-device-trigger").getByText("Stage Mini", { exact: true }).waitFor();
   await page.locator("#open-presets").click();
   const panel = page.locator("#presets-panel");
   const load = panel.getByRole("button", { name: "Load preset" });
@@ -86,4 +87,12 @@ test("OpenWrt opens USB preset controls from the multi-device overview and forwa
     { id: "mini", operation: "preset-store", form: { value: "U02", arg1: "Backup", arg2: "", occupied: "0" } },
     { id: "mini", operation: "preset-recall", form: { value: "U01", arg1: "Live" } },
   ]);
+  await page.setViewportSize({ width: 360, height: 740 });
+  await page.locator("#navigation-menu").click();
+  const account = page.locator("#navigation-drawer").getByRole("button", { name: "Account", exact: true });
+  assert.equal(await account.getAttribute("data-icon"), "account");
+  await page.route("https://openwrt.test/login.html?*", route => route.fulfill({ contentType: "text/html", body: "" }));
+  await account.click();
+  await page.waitForURL(url => url.pathname === "/login.html" && url.searchParams.get("view") === "menu");
+  assert.equal(new URL(page.url()).searchParams.get("lang"), "en");
 });

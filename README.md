@@ -32,9 +32,9 @@ Open **Assistant** on the connected console, enter your OpenAI API key, and sele
 3. Connect your phone or computer to the C50's LAN. On a fresh account installation, sign in with `admin` / `admin` and set your own password in **Accounts and areas**. [DSP408 console](https://dsp.lan/) · [Direct IP address](https://192.168.0.2/)
 4. Open **Soundcheck meters** for all twelve channels.
 
-Open **Inputs**, choose a channel and select **Compressor**, or open
+On a phone, open **Menu** to reach the sidebar. Open **Inputs**, choose a channel and select **Compressor**, or open
 **Outputs**, choose a channel and select **Limiter**. **PEQ** opens the selected
-channel’s parametric EQ. **Common** shows the cross-channel comparisons and routing matrix. Changes use the authenticated HTTPS console.
+channel’s parametric EQ. **Overview** shows the cross-channel comparisons and routing matrix. Changes use the authenticated HTTPS console.
 
 The reference setup uses an Archer C50 (EU) v6 with OpenWrt 25.12.6
 (`ramips/mt76x8`). The first-install script expects the router at

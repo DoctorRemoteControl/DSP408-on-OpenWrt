@@ -93,7 +93,7 @@ export function dynamicsSettingsEditable(config, values) {
 }
 
 export async function readDynamicsBank(device, settings, config, bank) {
-  if (device.liveConsole && !device.firmware) throw new Error(t("Read the channel status under Common → Gain first"));
+  if (device.liveConsole && !device.firmware) throw new Error(t("Read the channel status under Overview → Gain first"));
   if (!device.host && (device.linkEditorOnly || device.firmware !== "FIR408 V0113P")) {
     throw new Error(t("Unavailable for this device connection"));
   }

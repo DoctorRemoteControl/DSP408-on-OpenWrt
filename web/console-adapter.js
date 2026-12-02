@@ -133,6 +133,7 @@ export function createHost() {
   if (accountConsole) {
     const account = document.createElement("button");
     account.type = "button";
+    account.dataset.icon = "account";
     account.textContent = locale.startsWith("de") ? "Konto" : "Account";
     account.addEventListener("click", () => location.assign(languageLink("./login.html?view=menu")));
     document.querySelector(".view-tabs")?.append(account);

@@ -361,7 +361,7 @@ export function openEqEditor(device, { channel, count, specs, readBands, onStatu
     if (saving || !draft?.valid) return;
     if (!editable()) {
       render();
-      feedback(result, "error", t("Read the channel status under Common → Gain first"));
+      feedback(result, "error", t("Read the channel status under Overview → Gain first"));
       return;
     }
     const index = selected;
@@ -371,7 +371,7 @@ export function openEqEditor(device, { channel, count, specs, readBands, onStatu
     try {
       await device.queueTask(async () => {
         if (!active() || !isCurrent() || !canEdit()) {
-          feedback(result, "error", t("Read the channel status under Common → Gain first"));
+          feedback(result, "error", t("Read the channel status under Overview → Gain first"));
           return;
         }
         let writeError, response;

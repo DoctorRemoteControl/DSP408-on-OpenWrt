@@ -156,6 +156,13 @@
     <path d="M4 4h16a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1h-9l-5 4v-4H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1z"/>
     <path d="M7 8.5h10M7 12.5h6" stroke="#b3fa7d"/>
   </g>
+  <g id="menu" transform="translate(120 96)">
+    <path d="M3.5 6h17M3.5 12h17M3.5 18h17"/>
+  </g>
+  <g id="account" transform="translate(144 96)">
+    <circle cx="12" cy="7.5" r="3.75"/>
+    <path d="M4.5 20v-1.5a7.5 6 0 0 1 15 0V20z" stroke="#b3fa7d"/>
+  </g>
   <g id="surfaces" transform="translate(0 120)">
     <rect x="3" y="3" width="7" height="7" rx="1" stroke="#b3fa7d"/>
     <rect x="14" y="3" width="7" height="7" rx="1"/>

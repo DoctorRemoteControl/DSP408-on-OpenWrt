@@ -40,7 +40,7 @@ export function createChannelView(device, settings, forms, channelSelect, channe
     const current = device.channels.get(channel);
     const canImport = current && liveWrites && firImportSupported(channel);
     if (!current) {
-      feedback(status(controlCard(basic, t("Channel status"))), "error", t("Read the channel status under Common → Gain first"));
+      feedback(status(controlCard(basic, t("Channel status"))), "error", t("Read the channel status under Overview → Gain first"));
     } else {
       basicSettings(basic, channel, token, current, !liveWrites || !writableStatus());
     }
@@ -282,7 +282,7 @@ export function createChannelView(device, settings, forms, channelSelect, channe
           if (!sameView(token) || selection?.file !== file) return;
           if (!canWrite()) {
             feedback(result, "error", cachedSettings ? t("Channel settings are not ready") :
-              t("Read the channel status under Common → Gain first"));
+              t("Read the channel status under Overview → Gain first"));
             return;
           }
           try {

@@ -38,20 +38,37 @@
     </div>
   </header>
 
-  <main class="shell">
-    <div id="mini-input-flags" class="mini-input-flags" hidden><span><span data-i18n>Input signal</span> <output>—</output></span><span><span data-i18n>Input clip</span> <output>—</output></span></div>
-    <noscript><p lang="en">Enable JavaScript to connect to the DSP.</p><p lang="de">Für die Verbindung zum DSP bitte JavaScript aktivieren.</p></noscript>
-    <nav class="view-nav" data-i18n-aria aria-label="Control panel views">
-      <div class="view-tabs" role="group" data-i18n-aria aria-label="Control panel views">
-        <button id="nav-common" data-icon="channel" type="button" data-group="common" aria-current="page" aria-controls="common-tabs" data-i18n>Common</button>
-        <button id="nav-inputs" data-icon="input" type="button" data-group="inputs" aria-controls="input-tabs" data-i18n>Inputs</button>
-        <button id="nav-outputs" data-icon="output" type="button" data-group="outputs" aria-controls="output-tabs" data-i18n>Outputs</button>
-        <button id="nav-assistant" data-icon="assistant" type="button" data-view="assistant" aria-controls="view-assistant" data-i18n>Assistant</button>
-      </div>
+  <main class="shell workspace-shell">
+    <div id="sidebar-slot">
+      <nav id="workspace-nav" class="view-nav" data-i18n-aria aria-label="Control panel views">
+        <div class="view-tabs">
+          <button id="nav-common" data-icon="channel" type="button" data-group="common" aria-current="page" aria-controls="common-tabs" data-i18n>Overview</button>
+          <button id="nav-inputs" data-icon="input" type="button" data-group="inputs" aria-controls="input-tabs" data-i18n>Inputs</button>
+          <div id="input-tabs" class="context-tabs" role="group" aria-labelledby="nav-inputs" hidden></div>
+          <button id="nav-outputs" data-icon="output" type="button" data-group="outputs" aria-controls="output-tabs" data-i18n>Outputs</button>
+          <div id="output-tabs" class="context-tabs" role="group" aria-labelledby="nav-outputs" hidden></div>
+          <button id="nav-surfaces" data-icon="surfaces" type="button" data-view="surfaces" aria-controls="view-surfaces" data-i18n>Control surfaces</button>
+          <button id="nav-assistant" data-icon="assistant" type="button" data-view="assistant" aria-controls="view-assistant" data-i18n>Assistant</button>
+        </div>
+        <button id="nav-links-only" data-icon="link" type="button" aria-controls="view-channel" data-i18n hidden>Channel links</button>
+        <button id="nav-diagnostics" data-icon="settings" type="button" data-view="diagnostics"
+          aria-controls="view-diagnostics" title="Device settings" data-i18n-title data-i18n>Device settings</button>
+      </nav>
+    </div>
+    <dialog id="navigation-drawer" data-i18n-aria aria-label="Menu">
+      <button id="navigation-close" type="button" data-icon="close" data-i18n>Close menu</button>
+    </dialog>
+    <div id="workspace-content">
+      <header class="workspace-bar">
+        <button id="navigation-menu" type="button" disabled data-icon="menu" aria-controls="navigation-drawer" aria-haspopup="dialog" aria-expanded="false" data-i18n>Menu</button>
+        <h2 id="workspace-heading" tabindex="-1" data-i18n>Overview</h2>
+        <div id="workspace-levels"><div id="level-leds" class="level-leds" role="group" data-i18n-aria aria-label="Channel level indicators"></div></div>
+      </header>
+      <div id="mini-input-flags" class="mini-input-flags" hidden><span><span data-i18n>Input signal</span> <output>—</output></span><span><span data-i18n>Input clip</span> <output>—</output></span></div>
+      <noscript><p lang="en">Enable JavaScript to connect to the DSP.</p><p lang="de">Für die Verbindung zum DSP bitte JavaScript aktivieren.</p></noscript>
       <div id="common-tabs" class="context-tabs" role="group" aria-labelledby="nav-common">
         <button id="nav-overview" data-icon="gain" type="button" data-view="overview" aria-controls="view-overview" aria-current="page">Gain</button>
         <button id="nav-faders" data-icon="gain" type="button" data-view="faders" aria-controls="view-faders" data-i18n>Faders</button>
-        <button id="nav-surfaces" data-icon="surfaces" type="button" data-view="surfaces" aria-controls="view-surfaces" data-i18n>Control surfaces</button>
         <button id="nav-gate" data-icon="gate" type="button" data-view="gate" aria-controls="view-gate">Gate</button>
         <button id="nav-compressor" data-icon="dynamics" type="button" data-view="compressor" aria-controls="view-compressor" data-i18n>Compressor</button>
         <button id="nav-limiter" data-icon="limiter" type="button" data-view="limiter" aria-controls="view-limiter">Limiter</button>
@@ -59,221 +76,214 @@
         <button id="nav-routing" data-icon="routing" type="button" data-view="routing" aria-controls="view-routing">Matrix</button>
         <button id="nav-geq" data-icon="geq" type="button" data-view="geq" aria-controls="view-geq">GEQ</button>
       </div>
-      <div id="input-tabs" class="context-tabs" role="group" aria-labelledby="nav-inputs" hidden></div>
-      <div id="output-tabs" class="context-tabs" role="group" aria-labelledby="nav-outputs" hidden></div>
-      <button id="nav-links-only" data-icon="link" type="button" aria-controls="view-channel" data-i18n hidden>Channel links</button>
-      <button id="nav-diagnostics" class="icon-only" data-icon="settings" type="button" data-view="diagnostics"
-        aria-controls="view-diagnostics" title="Device settings" data-i18n-title data-i18n>Device settings</button>
-      <div id="level-leds" class="level-leds" role="group" data-i18n-aria aria-label="Channel level indicators"></div>
-    </nav>
+      <div id="live-access" class="live-access" hidden>
+        <a id="live-edit-login" data-icon="connect" href="./" hidden data-i18n>Sign in to edit</a>
+        <p id="live-edit-hint" hidden data-i18n>Read the channel status under Overview → Gain before making changes to the DSP.</p>
+      </div>
+      <div id="channel-tools" class="channel-tools" role="group" data-i18n-aria aria-label="Channel controls" hidden>
+        <button id="nav-channel" type="button" data-icon="channel" data-view="channel" aria-controls="view-channel" title="Channel settings" data-i18n-title data-i18n>Channel</button>
+        <button id="nav-eq" type="button" data-icon="eq" data-view="eq" aria-controls="view-eq">PEQ</button>
+        <button id="nav-channel-geq" type="button" data-icon="geq" data-view="geq" aria-controls="view-geq" hidden>GEQ</button>
+        <button id="nav-crossover" type="button" data-icon="crossover" data-view="crossover" aria-controls="view-crossover" data-i18n>Crossovers</button>
+        <div id="nav-dynamics" class="processor-tabs" role="group" data-i18n-aria aria-label="Dynamics processors">
+          <button type="button" data-view="dynamics" data-icon="gate" data-processor="gate" aria-controls="view-dynamics">Gate</button>
+          <button type="button" data-view="dynamics" data-icon="dynamics" data-processor="compressor" aria-controls="view-dynamics" data-i18n>Compressor</button>
+          <button type="button" data-view="dynamics" data-icon="limiter" data-processor="limiter" aria-controls="view-dynamics">Limiter</button>
+        </div>
+      </div>
 
-    <div id="live-access" class="live-access" hidden>
-      <a id="live-edit-login" data-icon="connect" href="./" hidden data-i18n>Sign in to edit</a>
-      <p id="live-edit-hint" hidden data-i18n>Read the channel status under Common → Gain before making changes to the DSP.</p>
-    </div>
-    <div id="channel-tools" class="channel-tools" role="group" data-i18n-aria aria-label="Channel controls" hidden>
-      <button id="nav-channel" type="button" data-icon="channel" data-view="channel" aria-controls="view-channel" data-i18n>Channel settings</button>
-      <button id="nav-eq" type="button" data-icon="eq" data-view="eq" aria-controls="view-eq">PEQ</button>
-      <button id="nav-channel-geq" type="button" data-icon="geq" data-view="geq" aria-controls="view-geq" hidden>GEQ</button>
-      <button id="nav-crossover" type="button" data-icon="crossover" data-view="crossover" aria-controls="view-crossover" data-i18n>Crossovers</button>
-      <div id="nav-dynamics" class="processor-tabs" role="group" data-i18n-aria aria-label="Dynamics processors">
-        <button type="button" data-view="dynamics" data-icon="gate" data-processor="gate" aria-controls="view-dynamics">Gate</button>
-        <button type="button" data-view="dynamics" data-icon="dynamics" data-processor="compressor" aria-controls="view-dynamics" data-i18n>Compressor</button>
-        <button type="button" data-view="dynamics" data-icon="limiter" data-processor="limiter" aria-controls="view-dynamics">Limiter</button>
-      </div>
-    </div>
-
-    <div id="view-overview" class="view" role="region" aria-labelledby="nav-overview">
-      <div id="live-overview" class="live-overview">
-        <div id="legacy-live-reads" class="channel-picker" hidden>
-          <button id="read-live-status" data-icon="refresh" type="button" disabled data-i18n>Read channel status</button>
-          <button id="read-live-meters" data-icon="meters" type="button" disabled data-i18n>Read levels once</button>
-        </div>
-        <dl id="channel-reading" class="live-readings" hidden>
-          <div><dt data-i18n>Channel status</dt><dd><time id="live-reading">—</time></dd></div>
-        </dl>
-        <div id="meter-info">
-          <dl class="live-readings">
-            <div><dt id="meter-reading-label" data-i18n>Last level reading</dt><dd><time id="live-meter-reading">—</time></dd></div>
-          </dl>
-          <p id="live-meter-status" class="live-meter-status" data-state="idle" role="status" hidden></p>
-        </div>
-        <button id="open-soundcheck" data-icon="meters" type="button" aria-haspopup="dialog" aria-controls="soundcheck" data-i18n>Soundcheck meters</button>
-      </div>
-      <dialog id="soundcheck" class="workspace-dialog soundcheck" aria-labelledby="soundcheck-title">
-        <header>
-          <h2 id="soundcheck-title" data-i18n>Soundcheck meters</h2>
-          <div class="soundcheck-actions"><button id="close-soundcheck" class="icon-only" data-icon="close" title="Close" data-i18n-title type="button" autofocus data-i18n>Close</button></div>
-        </header>
-        <div class="soundcheck-banks">
-          <section aria-labelledby="soundcheck-input-title">
-            <h3 id="soundcheck-input-title" data-i18n>Inputs</h3><div id="soundcheck-inputs" class="soundcheck-strips"></div>
-          </section>
-          <section class="outputs" aria-labelledby="soundcheck-output-title">
-            <h3 id="soundcheck-output-title" data-i18n>Outputs</h3><div id="soundcheck-outputs" class="soundcheck-strips"></div>
-          </section>
-        </div>
-      </dialog>
-      <div class="bank-filter" role="group" data-i18n-aria aria-label="Show channels">
-        <button type="button" data-bank="all" aria-controls="mixer-banks" aria-pressed="true" data-i18n>All</button>
-        <button type="button" data-bank="inputs" aria-controls="mixer-banks" aria-pressed="false" data-i18n>Inputs</button>
-        <button type="button" data-bank="outputs" aria-controls="mixer-banks" aria-pressed="false" data-i18n>Outputs</button>
-      </div>
-      <div id="mixer-banks" data-bank="all">
-        <section class="inputs" aria-labelledby="inputs-title">
-          <h2 id="inputs-title" data-i18n>Inputs</h2>
-          <div class="channels" id="inputs"></div>
-        </section>
-        <section class="outputs" aria-labelledby="outputs-title">
-          <h2 id="outputs-title" data-i18n>Outputs</h2>
-          <div class="channels" id="outputs"></div>
-        </section>
-      </div>
-    </div>
-    <div id="view-channel" class="view" role="region" aria-labelledby="nav-channel" hidden>
-      <div id="channel-controls"></div>
-    </div>
-    <div id="view-routing" class="view" role="region" aria-labelledby="routing-view-title" hidden>
-      <header class="routing-heading">
-        <h2 id="routing-view-title" data-i18n>Routing matrix</h2>
-        <button type="button" id="open-routing-workspace" class="icon-only" data-icon="expand" title="Full screen routing" data-i18n-title data-i18n-aria aria-label="Full screen routing"
-          aria-haspopup="dialog" aria-controls="routing-workspace" disabled data-i18n>Full screen</button>
-      </header>
-      <div id="routing-controls"></div>
-      <dialog id="routing-workspace" class="workspace-dialog routing-workspace" aria-labelledby="routing-workspace-title">
-        <header>
-          <h2 id="routing-workspace-title" data-i18n>Routing matrix</h2>
-          <button type="button" class="icon-only" data-icon="close" title="Close routing workspace" data-i18n-title data-i18n-aria aria-label="Close routing workspace" autofocus data-i18n>Close</button>
-        </header>
-      </dialog>
-    </div>
-    <div id="view-eq" class="view" role="region" aria-labelledby="nav-eq" hidden>
-      <div id="eq-controls"></div>
-    </div>
-    <div id="view-crossover" class="view" role="region" aria-labelledby="nav-crossover" hidden>
-      <header class="routing-heading">
-        <h2 data-i18n>Crossovers</h2>
-        <button type="button" id="open-crossover-workspace" class="icon-only" data-icon="expand" title="Full screen crossovers" data-i18n-title data-i18n-aria aria-label="Full screen crossovers"
-          aria-haspopup="dialog" aria-controls="crossover-workspace" disabled data-i18n>Full screen</button>
-      </header>
-      <div id="crossover-controls"></div>
-      <dialog id="crossover-workspace" class="workspace-dialog crossover-workspace" aria-labelledby="crossover-workspace-title">
-        <header>
-          <h2 id="crossover-workspace-title" data-i18n>Crossovers</h2>
-          <div class="crossover-workspace-actions">
-            <button type="button" class="icon-only" data-icon="close" title="Close crossover workspace" data-i18n-title data-i18n-aria aria-label="Close crossover workspace" autofocus data-i18n>Close</button>
+      <div id="view-overview" class="view" role="region" aria-labelledby="nav-overview">
+        <div id="live-overview" class="live-overview">
+          <div id="legacy-live-reads" class="channel-picker" hidden>
+            <button id="read-live-status" data-icon="refresh" type="button" disabled data-i18n>Read channel status</button>
+            <button id="read-live-meters" data-icon="meters" type="button" disabled data-i18n>Read levels once</button>
           </div>
-        </header>
-      </dialog>
-    </div>
-    <div id="view-dynamics" class="view" role="region" data-i18n-aria aria-label="Dynamics processors" hidden>
-      <div id="dynamics-controls"></div>
-    </div>
-    <div id="view-gate" class="view" role="region" aria-labelledby="nav-gate" hidden><div id="gate-controls"></div></div>
-    <div id="view-compressor" class="view" role="region" aria-labelledby="nav-compressor" hidden><div id="compressor-controls"></div></div>
-    <div id="view-limiter" class="view" role="region" aria-labelledby="nav-limiter" hidden><div id="limiter-controls"></div></div>
-    <div id="view-delay" class="view" role="region" aria-labelledby="nav-delay" hidden><div id="delay-controls"></div></div>
-    <div id="view-geq" class="view" role="region" aria-labelledby="nav-geq" hidden><div id="geq-controls"></div></div>
-    <div id="view-faders" class="view" role="region" aria-labelledby="nav-faders" hidden>
-      <div id="fader-controls"></div>
-    </div>
-    <div id="view-surfaces" class="view" role="region" aria-labelledby="nav-surfaces" hidden>
-      <div id="surface-controls"></div>
-    </div>
-    <div id="view-presets" class="view" role="region" aria-labelledby="presets-title" hidden>
-      <h2 id="presets-title" data-i18n>Presets</h2>
-      <div id="preset-controls"></div>
-    </div>
-    <div id="view-assistant" class="view assistant-panel" role="region" aria-labelledby="assistant-heading" hidden>
-      <header class="assistant-header">
-        <h2 id="assistant-heading" tabindex="-1" data-i18n>Assistant</h2>
-        <p><span id="assistant-device"></span><span id="assistant-badge" role="status"></span></p>
-        <button id="assistant-setup" class="icon-only" type="button" data-icon="settings" aria-controls="view-diagnostics" title="Assistant settings" data-i18n-title data-i18n>Assistant settings</button>
-      </header>
-      <p id="assistant-chat-hint" class="control-feedback" role="status"></p>
-      <div id="assistant-fader-access" hidden>
-        <p id="assistant-fader-permission" class="control-feedback" role="status"></p>
-        <div class="settings-actions">
-          <button id="assistant-fader-enable" type="button" aria-describedby="assistant-fader-permission" data-i18n>Enable assistant fader commands</button>
-          <button id="assistant-fader-disable" type="button" aria-describedby="assistant-fader-permission" hidden data-i18n>Revoke fader permission</button>
+          <dl id="channel-reading" class="live-readings" hidden>
+            <div><dt data-i18n>Channel status</dt><dd><time id="live-reading">—</time></dd></div>
+          </dl>
+          <div id="meter-info">
+            <dl class="live-readings">
+              <div><dt id="meter-reading-label" data-i18n>Last level reading</dt><dd><time id="live-meter-reading">—</time></dd></div>
+            </dl>
+            <p id="live-meter-status" class="live-meter-status" data-state="idle" role="status" hidden></p>
+          </div>
+          <button id="open-soundcheck" data-icon="meters" type="button" aria-haspopup="dialog" aria-controls="soundcheck" data-i18n>Soundcheck meters</button>
+        </div>
+        <dialog id="soundcheck" class="workspace-dialog soundcheck" aria-labelledby="soundcheck-title">
+          <header>
+            <h2 id="soundcheck-title" data-i18n>Soundcheck meters</h2>
+            <div class="soundcheck-actions"><button id="close-soundcheck" class="icon-only" data-icon="close" title="Close" data-i18n-title type="button" autofocus data-i18n>Close</button></div>
+          </header>
+          <div class="soundcheck-banks">
+            <section aria-labelledby="soundcheck-input-title">
+              <h3 id="soundcheck-input-title" data-i18n>Inputs</h3><div id="soundcheck-inputs" class="soundcheck-strips"></div>
+            </section>
+            <section class="outputs" aria-labelledby="soundcheck-output-title">
+              <h3 id="soundcheck-output-title" data-i18n>Outputs</h3><div id="soundcheck-outputs" class="soundcheck-strips"></div>
+            </section>
+          </div>
+        </dialog>
+        <div class="bank-filter" role="group" data-i18n-aria aria-label="Show channels">
+          <button type="button" data-bank="all" aria-controls="mixer-banks" aria-pressed="true" data-i18n>All</button>
+          <button type="button" data-bank="inputs" aria-controls="mixer-banks" aria-pressed="false" data-i18n>Inputs</button>
+          <button type="button" data-bank="outputs" aria-controls="mixer-banks" aria-pressed="false" data-i18n>Outputs</button>
+        </div>
+        <div id="mixer-banks" data-bank="all">
+          <section class="inputs" aria-labelledby="inputs-title">
+            <h2 id="inputs-title" data-i18n>Inputs</h2>
+            <div class="channels" id="inputs"></div>
+          </section>
+          <section class="outputs" aria-labelledby="outputs-title">
+            <h2 id="outputs-title" data-i18n>Outputs</h2>
+            <div class="channels" id="outputs"></div>
+          </section>
         </div>
       </div>
-      <form id="assistant-direct-form" autocomplete="off" hidden>
-        <label class="field"><span data-i18n>OpenAI API key</span><input id="assistant-direct-key" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="1024" required></label>
-        <button id="assistant-direct-save" type="submit" data-i18n>Start chat</button>
-        <p data-i18n>Chat messages and requested DSP data are sent to OpenAI.</p>
-      </form>
-      <div id="assistant-messages" role="log" aria-labelledby="assistant-heading"></div>
-      <section id="assistant-review" class="assistant-review" aria-labelledby="assistant-review-heading" hidden>
-        <h3 id="assistant-review-heading" data-i18n>Review change</h3>
-        <div id="assistant-crossover-review">
-          <p id="assistant-target"></p>
-          <dl>
-            <div><dt data-i18n>Current · solid line</dt><dd id="assistant-original"></dd></div>
-            <div><dt data-i18n>Proposed · dashed line</dt><dd id="assistant-desired"></dd></div>
-          </dl>
-          <div id="assistant-curve" class="crossover-layout"></div>
-        </div>
-        <div id="assistant-fader-review" class="assistant-fader-review" hidden></div>
-        <div class="settings-actions">
-          <button id="assistant-apply" type="button" data-i18n>Apply</button>
-          <button id="assistant-discard" type="button" data-i18n>Discard</button>
-        </div>
-      </section>
-      <p id="assistant-readback" role="status" class="control-feedback"></p>
-      <section id="assistant-chat" aria-label="OpenAI chat" data-i18n-aria hidden>
-        <form id="assistant-compose" autocomplete="off">
-          <label class="field"><span data-i18n>Message</span><textarea id="assistant-message" rows="2" required></textarea></label>
-          <button id="assistant-send" type="submit" data-i18n>Send</button>
-          <p id="assistant-chat-status" role="status" class="control-feedback"></p>
-        </form>
-      </section>
-    </div>
-    <div id="view-diagnostics" class="view" role="region" aria-labelledby="diagnostic-view-title" hidden>
-      <h2 id="diagnostic-view-title" data-i18n>Device settings</h2>
-      <p class="diagnostic-links"><a id="router-wlan" data-icon="wifi" hidden data-i18n>Router Wi-Fi settings</a>
-        <a href="./openapi.json" data-icon="export" download data-i18n>Download the OpenAPI specification</a></p>
-      <details id="assistant-settings" class="assistant-panel">
-        <summary id="assistant-settings-heading" data-i18n>Assistant</summary>
-        <h3>OpenAI</h3>
-        <p data-i18n>Chat messages and requested DSP data are sent to OpenAI.</p>
-        <label class="field"><span data-i18n>Model</span><input id="assistant-model" value="gpt-5.4-mini" required spellcheck="false" autocapitalize="none"></label>
-        <form id="assistant-key-form" autocomplete="off">
-          <p id="assistant-key-status" role="status" class="control-feedback"></p>
-          <div id="assistant-key-editor" hidden>
-            <label class="field"><span data-i18n>OpenAI API key</span><input id="assistant-key" type="password" required autocomplete="off" spellcheck="false" autocapitalize="none"></label>
-            <label id="assistant-remember-field" hidden><input id="assistant-remember" type="checkbox"> <span data-i18n>Remember on the computer running the companion</span></label>
-            <div class="settings-actions">
-              <button id="assistant-key-save" type="submit" data-i18n>Use for this session</button>
-              <button id="assistant-key-cancel" type="button" hidden data-i18n>Cancel</button>
+      <div id="view-channel" class="view" role="region" aria-labelledby="nav-channel" hidden>
+        <div id="channel-controls"></div>
+      </div>
+      <div id="view-routing" class="view" role="region" aria-labelledby="routing-view-title" hidden>
+        <header class="routing-heading">
+          <h2 id="routing-view-title" data-i18n>Routing matrix</h2>
+          <button type="button" id="open-routing-workspace" class="icon-only" data-icon="expand" title="Full screen routing" data-i18n-title data-i18n-aria aria-label="Full screen routing"
+            aria-haspopup="dialog" aria-controls="routing-workspace" disabled data-i18n>Full screen</button>
+        </header>
+        <div id="routing-controls"></div>
+        <dialog id="routing-workspace" class="workspace-dialog routing-workspace" aria-labelledby="routing-workspace-title">
+          <header>
+            <h2 id="routing-workspace-title" data-i18n>Routing matrix</h2>
+            <button type="button" class="icon-only" data-icon="close" title="Close routing workspace" data-i18n-title data-i18n-aria aria-label="Close routing workspace" autofocus data-i18n>Close</button>
+          </header>
+        </dialog>
+      </div>
+      <div id="view-eq" class="view" role="region" aria-labelledby="nav-eq" hidden>
+        <div id="eq-controls"></div>
+      </div>
+      <div id="view-crossover" class="view" role="region" aria-labelledby="nav-crossover" hidden>
+        <header class="routing-heading">
+          <h2 data-i18n>Crossovers</h2>
+          <button type="button" id="open-crossover-workspace" class="icon-only" data-icon="expand" title="Full screen crossovers" data-i18n-title data-i18n-aria aria-label="Full screen crossovers"
+            aria-haspopup="dialog" aria-controls="crossover-workspace" disabled data-i18n>Full screen</button>
+        </header>
+        <div id="crossover-controls"></div>
+        <dialog id="crossover-workspace" class="workspace-dialog crossover-workspace" aria-labelledby="crossover-workspace-title">
+          <header>
+            <h2 id="crossover-workspace-title" data-i18n>Crossovers</h2>
+            <div class="crossover-workspace-actions">
+              <button type="button" class="icon-only" data-icon="close" title="Close crossover workspace" data-i18n-title data-i18n-aria aria-label="Close crossover workspace" autofocus data-i18n>Close</button>
             </div>
-          </div>
+          </header>
+        </dialog>
+      </div>
+      <div id="view-dynamics" class="view" role="region" data-i18n-aria aria-label="Dynamics processors" hidden>
+        <div id="dynamics-controls"></div>
+      </div>
+      <div id="view-gate" class="view" role="region" aria-labelledby="nav-gate" hidden><div id="gate-controls"></div></div>
+      <div id="view-compressor" class="view" role="region" aria-labelledby="nav-compressor" hidden><div id="compressor-controls"></div></div>
+      <div id="view-limiter" class="view" role="region" aria-labelledby="nav-limiter" hidden><div id="limiter-controls"></div></div>
+      <div id="view-delay" class="view" role="region" aria-labelledby="nav-delay" hidden><div id="delay-controls"></div></div>
+      <div id="view-geq" class="view" role="region" aria-labelledby="nav-geq" hidden><div id="geq-controls"></div></div>
+      <div id="view-faders" class="view" role="region" aria-labelledby="nav-faders" hidden>
+        <div id="fader-controls"></div>
+      </div>
+      <div id="view-surfaces" class="view" role="region" aria-labelledby="nav-surfaces" hidden>
+        <div id="surface-controls"></div>
+      </div>
+      <div id="view-presets" class="view" role="region" aria-labelledby="presets-title" hidden>
+        <h2 id="presets-title" class="sr-only" data-i18n>Presets</h2>
+        <div id="preset-controls"></div>
+      </div>
+      <div id="view-assistant" class="view assistant-panel" role="region" aria-labelledby="assistant-heading" hidden>
+        <header class="assistant-header">
+          <h2 id="assistant-heading" class="sr-only" tabindex="-1" data-i18n>Assistant</h2>
+          <p><span id="assistant-device"></span><span id="assistant-badge" role="status"></span></p>
+          <button id="assistant-setup" class="icon-only" type="button" data-icon="settings" aria-controls="view-diagnostics" title="Assistant settings" data-i18n-title data-i18n>Assistant settings</button>
+        </header>
+        <p id="assistant-chat-hint" class="control-feedback" role="status"></p>
+        <div id="assistant-fader-access" hidden>
+          <p id="assistant-fader-permission" class="control-feedback" role="status"></p>
           <div class="settings-actions">
-            <button id="assistant-key-refresh" type="button" hidden data-i18n>Refresh key status</button>
-            <button id="assistant-key-replace" type="button" hidden data-i18n>Replace</button>
-            <button id="assistant-key-remove" type="button" hidden data-i18n>Remove</button>
+            <button id="assistant-fader-enable" type="button" aria-describedby="assistant-fader-permission" data-i18n>Enable assistant fader commands</button>
+            <button id="assistant-fader-disable" type="button" aria-describedby="assistant-fader-permission" hidden data-i18n>Revoke fader permission</button>
           </div>
+        </div>
+        <form id="assistant-direct-form" autocomplete="off" hidden>
+          <label class="field"><span data-i18n>OpenAI API key</span><input id="assistant-direct-key" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="1024" required></label>
+          <button id="assistant-direct-save" type="submit" data-i18n>Start chat</button>
+          <p data-i18n>Chat messages and requested DSP data are sent to OpenAI.</p>
         </form>
-        <details id="assistant-mcp">
-          <summary data-i18n>External MCP connection</summary>
-          <form id="assistant-pairing" autocomplete="off">
-            <p data-i18n>Start the DSP408 companion on your computer. Paste the supplied pairing token or copy it from the private token file.</p>
-            <code>${XDG_CONFIG_HOME:-~/.config}/dsp408-assistant/token</code>
-            <div class="assistant-fields">
-              <label class="field"><span data-i18n>Companion address</span><input id="assistant-address" type="url" value="http://127.0.0.1:17840" required spellcheck="false" autocapitalize="none"></label>
-              <label class="field"><span data-i18n>Pairing token</span><input id="assistant-token" type="password" required autocomplete="off" spellcheck="false"></label>
+        <div id="assistant-messages" role="log" aria-labelledby="assistant-heading"></div>
+        <section id="assistant-review" class="assistant-review" aria-labelledby="assistant-review-heading" hidden>
+          <h3 id="assistant-review-heading" data-i18n>Review change</h3>
+          <div id="assistant-crossover-review">
+            <p id="assistant-target"></p>
+            <dl>
+              <div><dt data-i18n>Current · solid line</dt><dd id="assistant-original"></dd></div>
+              <div><dt data-i18n>Proposed · dashed line</dt><dd id="assistant-desired"></dd></div>
+            </dl>
+            <div id="assistant-curve" class="crossover-layout"></div>
+          </div>
+          <div id="assistant-fader-review" class="assistant-fader-review" hidden></div>
+          <div class="settings-actions">
+            <button id="assistant-apply" type="button" data-i18n>Apply</button>
+            <button id="assistant-discard" type="button" data-i18n>Discard</button>
+          </div>
+        </section>
+        <p id="assistant-readback" role="status" class="control-feedback"></p>
+        <section id="assistant-chat" aria-label="OpenAI chat" data-i18n-aria hidden>
+          <form id="assistant-compose" autocomplete="off">
+            <label class="field"><span data-i18n>Message</span><textarea id="assistant-message" rows="2" required></textarea></label>
+            <button id="assistant-send" type="submit" data-i18n>Send</button>
+            <p id="assistant-chat-status" role="status" class="control-feedback"></p>
+          </form>
+        </section>
+      </div>
+      <div id="view-diagnostics" class="view" role="region" aria-labelledby="diagnostic-view-title" hidden>
+        <h2 id="diagnostic-view-title" class="sr-only" data-i18n>Device settings</h2>
+        <p class="diagnostic-links"><a id="router-wlan" data-icon="wifi" hidden data-i18n>Router Wi-Fi settings</a>
+          <a href="./openapi.json" data-icon="export" download data-i18n>Download the OpenAPI specification</a></p>
+        <details id="assistant-settings" class="assistant-panel">
+          <summary id="assistant-settings-heading" data-i18n>Assistant</summary>
+          <h3>OpenAI</h3>
+          <p data-i18n>Chat messages and requested DSP data are sent to OpenAI.</p>
+          <label class="field"><span data-i18n>Model</span><input id="assistant-model" value="gpt-5.4-mini" required spellcheck="false" autocapitalize="none"></label>
+          <form id="assistant-key-form" autocomplete="off">
+            <p id="assistant-key-status" role="status" class="control-feedback"></p>
+            <div id="assistant-key-editor" hidden>
+              <label class="field"><span data-i18n>OpenAI API key</span><input id="assistant-key" type="password" required autocomplete="off" spellcheck="false" autocapitalize="none"></label>
+              <label id="assistant-remember-field" hidden><input id="assistant-remember" type="checkbox"> <span data-i18n>Remember on the computer running the companion</span></label>
+              <div class="settings-actions">
+                <button id="assistant-key-save" type="submit" data-i18n>Use for this session</button>
+                <button id="assistant-key-cancel" type="button" hidden data-i18n>Cancel</button>
+              </div>
             </div>
-            <p data-i18n>On a phone, enter the HTTPS address of your computer’s companion. Pairing gives its MCP clients access to this console.</p>
             <div class="settings-actions">
-              <button id="assistant-pair" type="submit" data-i18n>Pair</button>
-              <button id="assistant-disconnect" type="button" hidden data-i18n>Disconnect</button>
+              <button id="assistant-key-refresh" type="button" hidden data-i18n>Refresh key status</button>
+              <button id="assistant-key-replace" type="button" hidden data-i18n>Replace</button>
+              <button id="assistant-key-remove" type="button" hidden data-i18n>Remove</button>
             </div>
           </form>
-          <p id="assistant-connection" role="status" class="control-feedback"></p>
+          <details id="assistant-mcp">
+            <summary data-i18n>External MCP connection</summary>
+            <form id="assistant-pairing" autocomplete="off">
+              <p data-i18n>Start the DSP408 companion on your computer. Paste the supplied pairing token or copy it from the private token file.</p>
+              <code>${XDG_CONFIG_HOME:-~/.config}/dsp408-assistant/token</code>
+              <div class="assistant-fields">
+                <label class="field"><span data-i18n>Companion address</span><input id="assistant-address" type="url" value="http://127.0.0.1:17840" required spellcheck="false" autocapitalize="none"></label>
+                <label class="field"><span data-i18n>Pairing token</span><input id="assistant-token" type="password" required autocomplete="off" spellcheck="false"></label>
+              </div>
+              <p data-i18n>On a phone, enter the HTTPS address of your computer’s companion. Pairing gives its MCP clients access to this console.</p>
+              <div class="settings-actions">
+                <button id="assistant-pair" type="submit" data-i18n>Pair</button>
+                <button id="assistant-disconnect" type="button" hidden data-i18n>Disconnect</button>
+              </div>
+            </form>
+            <p id="assistant-connection" role="status" class="control-feedback"></p>
+          </details>
+          <button id="assistant-back" type="button" aria-controls="view-assistant" data-i18n>Back to assistant</button>
         </details>
-        <button id="assistant-back" type="button" aria-controls="view-assistant" data-i18n>Back to assistant</button>
-      </details>
-      <div id="diagnostic-controls"></div>
+        <div id="diagnostic-controls"></div>
+      </div>
     </div>
   </main>
   <footer class="shell settings-actions">

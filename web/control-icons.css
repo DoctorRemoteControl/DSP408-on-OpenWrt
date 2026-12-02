@@ -35,6 +35,8 @@
 [data-icon="export"] { --icon-column: 1; --icon-row: 4; }
 [data-icon="power"] { --icon-column: 2; --icon-row: 4; }
 [data-icon="assistant"] { --icon-column: 4; --icon-row: 4; }
+[data-icon="menu"] { --icon-column: 5; --icon-row: 4; }
+[data-icon="account"] { --icon-column: 6; --icon-row: 4; }
 [data-icon="gain"] { --icon-column: 3; --icon-row: 4; }
 [data-icon="surfaces"] { --icon-column: 0; --icon-row: 5; }
 [data-icon="button"] { --icon-column: 1; --icon-row: 5; }
@@ -75,25 +77,18 @@ button.icon-only[data-icon] {
   font-size: 0;
 }
 
-.view-nav :is(.view-tabs, .context-tabs) button[data-icon] {
-  gap: .45rem;
-  min-height: var(--control-size, 44px);
+.view-nav button[data-icon] {
+  --icon-size: 1.2rem;
+  justify-content: flex-start;
+  gap: .65rem;
 }
-.view-nav .view-tabs button[aria-current="page"]::before { filter: brightness(.18); }
-.view-nav .context-tabs button[data-icon] { --icon-size: 1.25rem; }
+
 #open-presets { --icon-size: 1.35rem; }
 .host-connection summary > span[data-icon] { vertical-align: middle; }
 .host-connection summary { --icon-size: 1.65rem; }
 .host-fields .field > span[data-icon] { justify-content: start; --icon-size: 1.15rem; }
 .strip-disclosure > span[data-icon], .mute-state[data-icon] { --icon-size: 1rem; gap: .25rem; justify-content: start; }
 .button-primary[data-icon]:enabled::before { filter: brightness(.18); }
-@media (max-width: 36rem) {
-  .view-nav .view-tabs button[data-icon] { --icon-size: 1.15rem; gap: .25rem; padding-inline: .32rem; }
-  .view-nav .context-tabs button[data-icon] { --icon-size: 1.15rem; gap: .3rem; }
-}
-@media (max-width: 28rem) {
-  .view-nav .view-tabs button[data-icon] { flex: 1 1 0; flex-direction: column; gap: .1rem; padding-inline: .12rem; }
-}
 @media (forced-colors: active) {
   [data-icon]::before {
     forced-color-adjust: none;

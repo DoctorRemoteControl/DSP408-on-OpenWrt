@@ -65,7 +65,7 @@ export function showWorkspaceDialog(dialog, { fullscreen = false, toggle } = {})
     if (leds && title && leds.parentElement === title.parentElement) {
       const activeTitle = doc.querySelector(".workspace-dialog[open] > header > h2");
       if (activeTitle) activeTitle.after(leds);
-      else (doc.querySelector(".view-nav") ?? doc.querySelector(".manual-level-bar"))?.append(leds);
+      else doc.querySelector("#workspace-levels, .manual-level-bar, .view-nav:not(#workspace-nav)")?.append(leds);
     }
     managedDialogs.delete(dialog);
     lifetime.abort();

@@ -289,7 +289,7 @@ already available to their DSP and transport.
 
 ### Publish a control surface for staff
 
-Build an interface under **Common → Control surfaces** in the shared console and select **Save surface**. Back in the library, select **Export JSON** in the surface's menu. In **Accounts and areas**, paste the JSON or open the file in **Published control surfaces**. Choose an area that contains the surface's DSP and channels, then publish it.
+Build an interface under **Control surfaces** in the shared console and select **Save surface**. Back in the library, select **Export JSON** in the surface's menu. In **Accounts and areas**, paste the JSON or open the file in **Published control surfaces**. Choose an area that contains the surface's DSP and channels, then publish it.
 
 Create an account with the **Control surfaces** role. In **Surface grants**, select the account and a published surface, check the elements the account can use and save. Repeat for each surface. Signing in opens the first granted surface in its control window. Use **Surface tools** to select another assigned surface, read DSP values, enable live control or sign out. Selecting a surface leaves device settings untouched and requires a fresh read and live enable before changing values.
 

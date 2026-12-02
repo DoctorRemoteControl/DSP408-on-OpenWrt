@@ -72,7 +72,7 @@ export const settingsMessages = {
   "Polarity": "Polarität",
   "Channel name": "Kanalname",
   "Channel status": "Kanalstatus",
-  "Read the channel status under Common → Gain first": "Zuerst den Kanalstatus unter Gemeinsam → Gain lesen",
+  "Read the channel status under Overview → Gain first": "Zuerst den Kanalstatus unter Übersicht → Gain lesen",
   "Unknown": "Unbekannt",
   "FIR filename": "FIR-Dateiname",
   "Channel settings": "Kanaleinstellungen",
