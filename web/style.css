@@ -2822,3 +2822,64 @@ html:lang(de) #view-overview[data-meters-stale] .level::before { content: "Zulet
 }
 #assistant-messages:not(:empty) { margin-block: .75rem; max-height: 21rem; overflow: auto; padding: .25rem .65rem; background: var(--surface-deep); }
 #assistant-messages p { color: inherit; white-space: pre-wrap; margin-block: .4rem .7rem; }
+
+/* The output strip uses the same controls and form feedback as the channel editor. */
+.channel-basic-fields.output-strip {
+  --strip-bg: #1c2320;
+  --strip-line: #3b473e;
+  --strip-accent: #c1ee91;
+  --strip-inset: clamp(.85rem, 3vw, 1.65rem);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  width: min(100%, 48rem);
+  gap: 0;
+  padding: 0;
+  border: 1px solid var(--strip-line);
+  border-radius: .85rem;
+  background: var(--strip-bg);
+  overflow: clip;
+}
+.output-header, .output-parameters, .output-strip > [data-setting="gain"] { padding: .9rem var(--strip-inset); }
+.output-header { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: .6rem; }
+.output-port { justify-self: start; color: var(--muted); font: .8rem var(--mono); --icon-size: 1rem; }
+.output-name-row { display: flex; align-items: center; min-width: 0; gap: .25rem; }
+.output-name { margin: 0; min-width: 0; font-size: clamp(1.35rem, 3vw, 1.9rem); overflow-wrap: anywhere; letter-spacing: -.025em; }
+.output-name-row:has(.output-name-control .field:not([hidden])) .output-name { display: none; }
+.output-name-control > button { border: 0; background: transparent; color: var(--muted); inline-size: 44px; padding: 0; border-radius: .4rem; font-size: 1.1rem; }
+.output-name-control .field > span { position: absolute; clip-path: inset(50%); }
+.output-name-control input { width: min(100%, 12ch); }
+.output-strip input:not([type="range"]), .output-strip button { border-radius: .4rem; }
+.output-strip .output-mute { display: block; }
+.output-strip .output-mute button { width: 100%; padding-inline: .8rem; color: var(--text, #e9f8e5); }
+.output-strip .output-mute button[aria-pressed="true"] { color: #ffd3bc; background: #472e24; border-color: #b57659; }
+.output-strip > [data-setting="gain"] { background: #202923; border-block: 1px solid var(--strip-line); }
+.output-strip .output-gain-field {
+  position: relative; display: grid; grid-template-columns: 1fr auto;
+  grid-template-areas: "label value" "track track" "scale scale"; align-items: center; gap: .15rem 0;
+}
+.output-gain-field > span:first-child { grid-area: label; justify-self: start; }
+.output-strip .output-gain-field :is(.gain-draft, .output-drag-value) {
+  grid-area: value; color: var(--strip-accent); font: 600 clamp(1.5rem, 4vw, 2.45rem)/1.2 var(--mono); letter-spacing: -.06em;
+}
+.output-gain-field:has(.output-drag-value:not([hidden])) .gain-draft { visibility: hidden; }
+.output-strip .output-gain-field input { grid-area: track; width: 100%; height: 48px; margin: 0; opacity: 0; pointer-events: none; }
+.output-fader-lane { grid-area: track; display: grid; align-items: center; height: 48px; padding-inline: 13px; cursor: pointer; touch-action: pan-y pinch-zoom; }
+.output-gain-field:has(input:focus-visible) .output-fader-lane { outline: 2px solid var(--strip-accent); outline-offset: -2px; border-radius: .4rem; }
+.output-gain-field:has(input:disabled) .output-fader-lane { opacity: .55; cursor: default; }
+.output-fader-rail {
+  --position: var(--drag-position, var(--gain-position, 50%));
+  position: relative; height: 6px; border-radius: .5rem;
+  background: linear-gradient(90deg, var(--strip-accent) var(--position), #526053 var(--position));
+}
+.output-fader-knob {
+  position: absolute; left: var(--position); top: 50%; transform: translate(-50%, -50%);
+  width: 26px; height: 30px; border: 1px solid #e5ffbd; border-radius: 6px;
+  background: linear-gradient(90deg, var(--strip-accent) 45%, #6e8d55 45% 55%, var(--strip-accent) 55%);
+}
+.output-fader-scale { grid-area: scale; position: relative; height: 1.15rem; margin-inline: 13px; color: var(--muted); font: .74rem var(--mono); }
+.output-fader-scale span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+.output-fader-scale span::before { content: ""; display: block; width: 1px; height: 3px; margin: 0 auto .12rem; background: currentColor; }
+.output-parameters { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 7rem), 1fr)); gap: .65rem 1rem; }
+.output-parameters:not(:has(> :not([hidden]))) { display: none; }
+.output-parameters .setting-choices button[aria-pressed="true"] { background: #384b34; color: #dcf6c6; border-color: #647a59; }
+.output-strip .control-feedback { overflow-wrap: anywhere; }

@@ -1,4 +1,7 @@
 export const settingsMessages = {
+  "Requested {0} · DSP reports {1}": "Angefordert {0} · DSP meldet {1}",
+  "Sound on": "Ton an",
+  "Rename channel": "Kanal umbenennen",
   "Enter a whole number of dB.": "Eine ganze Zahl in dB eingeben.",
   "Enter a value from {0} to {1} dB.": "Einen Wert von {0} bis {1} dB eingeben.",
   "DSP step · {0} dB": "DSP-Stufe · {0} dB",

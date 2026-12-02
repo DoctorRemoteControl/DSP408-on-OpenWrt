@@ -35,6 +35,9 @@ export function configureGainSlider(slider) {
 export function showGainSliderValue(slider) {
   const value = displayDecimal(gainAtPosition(Number(slider.value)).toFixed(1)) + " dB";
   slider.setAttribute("aria-valuetext", value);
+  if (slider.parentElement?.classList.contains("output-gain-field")) {
+    slider.parentElement.style.setProperty("--gain-position", 100 * slider.value / slider.max + "%");
+  }
   const output = slider.nextElementSibling;
   if (output?.tagName === "OUTPUT") output.textContent = value;
 }

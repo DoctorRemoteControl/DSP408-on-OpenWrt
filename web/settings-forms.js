@@ -48,7 +48,7 @@ export function createSettingForms(device, { onStatusUpdate, sameView, settingSu
 
   function changeForm(panel, op, channel, token, getPayload, readBack, fieldValues, fields, action = t("Apply"),
       fromCache = false, getSettingsVersion, prefix = [], { successMessage, onDraftChange, requireDraft = false,
-        canEdit = () => true, directChoice = false, applyOnChange = false } = {}) {
+        canEdit = () => true, directChoice = false, applyOnChange = false, preferReadback = false } = {}) {
     const form = element("form", "control-form");
     form.dataset.op = op;
     const actions = element("div", "settings-actions");
@@ -216,11 +216,16 @@ export function createSettingForms(device, { onStatusUpdate, sameView, settingSu
           if (liveWrites || sameView(token)) {
             const actual = await readBack(confirmed?.acknowledgedOnly ? undefined : confirmed);
             if (sameView(token)) {
-              renderConfirmed(actual, (cachedSettings || device.host) && Boolean(writeError));
+              renderConfirmed(actual, !preferReadback && (cachedSettings || device.host) && Boolean(writeError));
               if (device.host && writeError?.httpStatus === 409) draftVersion = getSettingsVersion?.();
-              report(writeError ? "error" : confirmed?.acknowledgedOnly ? "" : "success", writeError
-                ? t("Change could not be confirmed · {0}", writeError.message)
-                : confirmed?.acknowledgedOnly ? t("Command accepted · Readback pending") : successMessage?.(confirmed, actual) ?? t("Change confirmed"));
+              const differs = preferReadback && !confirmed?.acknowledgedOnly &&
+                !sameValue(controls[0], values[0], confirmedFields[0]);
+              if (writeError) report("error", t("Change could not be confirmed · {0}", writeError.message));
+              else if (differs) {
+                const shown = controls[0].getAttribute("aria-valuetext") || String(actual[0]);
+                report("error", t("Requested {0} · DSP reports {1}", values[0], shown));
+              } else if (confirmed?.acknowledgedOnly) report("", t("Command accepted · Readback pending"));
+              else report("success", successMessage?.(confirmed, actual) ?? t("Change confirmed"));
             }
           }
         } catch (error) {
@@ -260,7 +265,7 @@ export function createSettingForms(device, { onStatusUpdate, sameView, settingSu
   }
 
   function valueFields(panel, { op, channel, token, specs, values, readBack, prefix = [], action, fromCache,
-      getSettingsVersion, successMessage, onDraftChange, requireDraft, canEdit, readOnlyMessage, applyOnChange }) {
+      getSettingsVersion, successMessage, onDraftChange, requireDraft, canEdit, readOnlyMessage, applyOnChange, createControl = makeField, preferReadback }) {
     if (!settingSupported(op, channel) || (!cachedSettings && !writableStatus())) {
       const update = readOnlyValues(panel, specs, values);
       panel.append(element("p", "control-feedback", readOnlyMessage ?? t("Read only")));
@@ -268,7 +273,7 @@ export function createSettingForms(device, { onStatusUpdate, sameView, settingSu
     }
 
     const fields = element("fieldset", "settings-fields");
-    const controls = specs.map((spec) => makeField(spec));
+    const controls = specs.map(spec => createControl(spec));
     for (const { label } of controls) fields.append(label);
     const fieldValues = (actual) => {
       return controls.map(({ field, showSelected }, index) => {
@@ -289,7 +294,7 @@ export function createSettingForms(device, { onStatusUpdate, sameView, settingSu
       specs[index].storedDb ? String(specs[index].storedDb(field.value)) : fieldValue(field))];
     return changeForm(panel, op, channel, token, payload,
       readBack, fieldValues, fields, action, fromCache, getSettingsVersion, prefix,
-      { successMessage, onDraftChange, requireDraft: requireDraft ?? applyOnChange, canEdit, applyOnChange,
+      { successMessage, onDraftChange, requireDraft: requireDraft ?? applyOnChange, canEdit, applyOnChange, preferReadback,
         directChoice: specs[0]?.directChoice });
   }
 

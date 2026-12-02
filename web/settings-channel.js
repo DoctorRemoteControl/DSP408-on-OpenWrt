@@ -1,3 +1,4 @@
+import { createOutputStrip } from "./output-channel.js";
 import { t } from "./i18n.js";
 import { FIR_MAX_BYTES, parseFirText } from "./fir-design.js";
 import { button, channelLabel, controlCard, directChoiceField, element, errorCard, feedback, firTapCount, gainRange,
@@ -40,8 +41,8 @@ export function createChannelView(device, settings, forms, channelSelect, channe
     const canImport = current && liveWrites && firImportSupported(channel);
     if (!current) {
       feedback(status(controlCard(basic, t("Channel status"))), "error", t("Read the channel status under Common → Gain first"));
-    } else if (liveWrites && writableStatus()) {
-      basicSettings(basic, channel, token, current);
+    } else if (outputIds.includes(channel) || (liveWrites && writableStatus())) {
+      basicSettings(basic, channel, token, current, !liveWrites || !writableStatus());
     } else {
       const panel = controlCard(basic, t("Channel status"));
       readOnlyValues(panel, basicFields.map(({ field }) => field),
@@ -54,15 +55,18 @@ export function createChannelView(device, settings, forms, channelSelect, channe
     }
   }
 
-  function basicSettings(parent, channel, token, current) {
+  function basicSettings(parent, channel, token, current, readOnly = false) {
     const updates = [];
     const fields = element("section", "channel-basic-fields");
     fields.setAttribute("aria-label", t("Channel settings"));
+    const strip = outputIds.includes(channel) ? createOutputStrip(fields, channel, () => device.cachedSettingsVersion) : null;
+    strip?.setName(current?.name);
     parent.append(fields);
     for (const { op, key, field } of basicFields) {
       const panel = element("div", "channel-basic-field");
       panel.dataset.setting = op;
-      fields.append(panel);
+      if (strip) strip.place(panel, op);
+      else fields.append(panel);
       const reportedValue = (item) => {
         const value = op === "mute" ? muteValue(item?.[key]) : item?.[key];
         const valid = field.type === "number" ? Number.isFinite(value) : typeof value === "string";
@@ -79,18 +83,25 @@ export function createChannelView(device, settings, forms, channelSelect, channe
       let previous, mode;
       let updateField;
       const update = (item, freshRead) => {
-        if (!freshRead && item === previous) return;
+        if (strip && op === "name") strip.setName(item?.name);
         const known = op === "mute" ? typeof item?.[key] === "boolean" : item?.[key] != null;
         panel.hidden = !hasScalar(device, channel, op, key);
         const nextMode = panel.hidden ? "hidden" : !known ? "unknown" :
-          settings.settingSupported(op, channel) && (cachedSettings || writableStatus()) ? "edit" : "read";
+          !readOnly && settings.settingSupported(op, channel) && (cachedSettings || writableStatus()) ? "edit" : "read";
+        if (strip && op === "name" && nextMode !== "edit") panel.hidden = true;
+        if (!freshRead && item === previous && mode === nextMode) return;
         if (nextMode !== mode) {
           mode = nextMode;
           panel.replaceChildren();
           updateField = undefined;
           try {
-            if (mode === "edit" || mode === "read") {
+            if (panel.hidden) return;
+            if (mode === "read") {
+              updateField = readOnlyValues(panel, [field], [reportedValue(item)]);
+              panel.append(element("p", "control-feedback", t("Read only")));
+            } else if (mode === "edit") {
               updateField = valueFields(panel, { op, channel, token, specs: [field],
+                createControl: strip ? spec => strip.control(op, spec) : makeField, preferReadback: Boolean(strip),
                 values: [reportedValue(item)], readBack, fromCache: cachedSettings, applyOnChange: !field.directChoice,
                 getSettingsVersion: (cachedSettings || device.host) ? () => device.cachedSettingsVersion : undefined });
             } else if (mode === "unknown") {
@@ -123,11 +134,11 @@ export function createChannelView(device, settings, forms, channelSelect, channe
       const current = device.channels.get(channel);
       const canEditFirmware = liveWrites && device.firmware === device.capabilities?.firmware;
       const mode = !current ? "waiting" : canEditFirmware ? "forms" : "values";
-      if (mode !== previousMode || (mode === "values" && current !== previousStatus)) {
+      if (mode !== previousMode || (mode === "values" && !outputIds.includes(channel) && current !== previousStatus)) {
         basic.replaceChildren();
         updateBasic = undefined;
-        if (mode === "forms") {
-          updateBasic = basicSettings(basic, channel, token, current);
+        if (mode === "forms" || (current && outputIds.includes(channel))) {
+          updateBasic = basicSettings(basic, channel, token, current, mode !== "forms");
         } else {
           const panel = controlCard(basic, t("Channel status"));
           if (current) {
