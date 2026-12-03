@@ -1,5 +1,8 @@
 export default {
   "Absolute": "Absolut",
+  "Absolute target": "Absoluter Zielwert",
+  "Relative adjustment": "Relative Änderung",
+  "Mixed bindings": "Gemischte Zuordnungen",
   "Apply range": "Bereich übernehmen",
   "Attack": "Ansprechzeit",
   "Binding mode": "Zuordnungsmodus",
@@ -62,7 +65,7 @@ export default {
   "Discard the unapplied fader profile JSON edits?": "Nicht übernommene Änderungen am Fader-Profil-JSON verwerfen?",
   "Discard unsaved surface changes?": "Nicht gespeicherte Änderungen an der Bedienoberfläche verwerfen?",
   "DSP targets": "DSP-Ziele",
-  "DSP values captured. Enable live control to apply changes.": "DSP-Werte erfasst. Aktiviere die Live-Steuerung, um Änderungen anzuwenden.",
+  "DSP values changed. Fader positions were reset.": "Die DSP-Werte haben sich geändert. Die Fader wurden auf ihre Ausgangsposition zurückgesetzt.",
   "DSP write results": "Ergebnisse der DSP-Schreibvorgänge",
   "Duplicate surface": "Bedienoberfläche duplizieren",
   "Edit surface": "Bedienoberfläche bearbeiten",

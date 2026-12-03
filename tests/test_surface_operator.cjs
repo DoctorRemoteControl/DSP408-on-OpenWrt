@@ -115,12 +115,10 @@ test("staff switches scoped surfaces and writes only through the live widget wit
   await assertVisibleNotice(stageWindow, "Some assigned surfaces are unavailable.");
   assert.equal(await stageWindow.locator('[data-surface-widget="meter"]').count(), 0);
   const scene = stageWindow.getByRole("button", { name: "Quiet scene" });
-  await scene.click();
+  assert.ok(await scene.isDisabled());
   assert.ok(await stageWindow.getByRole("group", { name: "Surface", exact: true }).isVisible());
   assert.equal(linkReads, 0);
   assert.deepEqual(writes, []);
-  await tools(stageWindow).click();
-  await stageWindow.getByRole("button", { name: "Read DSP values" }).click();
   await stageWindow.getByRole("button", { name: "Enable live" }).click();
   await stageWindow.getByRole("button", { name: "Disable live" }).waitFor();
   assert.ok(linkReads > 0);
@@ -131,7 +129,6 @@ test("staff switches scoped surfaces and writes only through the live widget wit
   assert.deepEqual(writes, [{ widget: "quiet", form: { channel, value: "-18", settings_version: "41", fader_guard: "1", readback: "1" } }]);
   await stageWindow.getByRole("slider", { name: "Master" }).fill("12");
   await stageWindow.getByText("This control cannot set Out1 to that value.").waitFor();
-  const readsAfterWrite = linkReads;
   assert.equal(writes.length, 1);
   const stagePicker = stageWindow.getByRole("group", { name: "Surface", exact: true });
   assert.ok(await stagePicker.isVisible());
@@ -151,8 +148,7 @@ test("staff switches scoped surfaces and writes only through the live widget wit
   await foyerWindow.getByRole("group", { name: "Surface", exact: true }).getByRole("button", { name: "Stage", exact: true }).click();
   await stageWindow.waitFor();
   assert.equal(await stageWindow.locator("[data-surface-disable]").isVisible(), false);
-  await scene.click();
-  assert.equal(linkReads, readsAfterWrite);
+  assert.ok(await scene.isDisabled());
   assert.equal(writes.length, 1);
 
   assert.equal(await page.getByRole("dialog").count(), 0);
@@ -160,8 +156,6 @@ test("staff switches scoped surfaces and writes only through the live widget wit
   await page.getByRole("button", { name: "staff · Sign out", exact: true }).waitFor();
 
   await stageWindow.locator('[data-surface-widget="band"]').getByText("3 dB").waitFor();
-  await tools(stageWindow).click();
-  await stageWindow.getByRole("button", { name: "Read DSP values" }).click();
   await stageWindow.getByRole("button", { name: "Enable live" }).click();
   const muteResponse = page.waitForResponse(response => response.url().endsWith("/mute"));
   await stageWindow.getByRole("button", { name: /Silence/ }).click();

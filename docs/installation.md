@@ -310,8 +310,8 @@ layout requires explicitly granting it to existing users.
 After signing in, a single assigned surface opens directly. For accounts with
 several assignments, each granted surface has a named tile that opens it in
 one click. Assigned DSP functions are available in the function selector. A
-surface with live mappings uses **Surface tools** to read the DSP and enable
-live control before making changes.
+surface with mappings shows **Enable live** above its controls. This reads the
+current DSP settings and unlocks the assigned controls.
 
 The account can read the DSP channels in the published surface's area. The element grants control what the surface displays and what it can change. On each write, the router checks the publication revision, area, element grant, operation, channel and absolute value limits. Area gain limits also apply. Mapped writes use the FIR408 V0113P LAN broker. A policy row grants one channel setting, PEQ band field, matrix crosspoint, or dynamics parameter. Matrix writes require both the source input and destination output in the area. The broker checks the independent channel, preserves sibling fields and verifies the DSP readback. A stale publication, revoked grant or changed device record stops a write. Administrators can also import or delete publications under **Users → Published control surfaces**.
 

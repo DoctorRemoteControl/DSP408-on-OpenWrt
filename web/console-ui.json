@@ -1,5 +1,5 @@
 {
-  "revision": "01a2231b81647b0af058102751854b07e6e10fc4",
+  "revision": "74e0057b118e08682a4d1324505e9648d70abe7f",
   "sha256": {
     "app.js": "d1ee78557224eecb96d32621e5e058716fd48e3883e3ad21b073abf63a97313a",
     "assistant-chat.js": "96da775a7950db5a5e74062cdd4917780ed8d5b5792c7e8ee1a51247130b293b",
@@ -30,7 +30,7 @@
     "messages-console.js": "5e2048e1704794c634ecb42b58fdd3eb93e53d9f164978214cf5d1a17b78e55a",
     "messages-faders.js": "d6e4cde28b6fc711db632e38909dbbbe4a1d621a1cd486529392f1688f7bfa27",
     "messages-settings.js": "251d1278b7b5dd73714071a2106af9426c23f633ac58f68f419f17d2906ca41a",
-    "messages-surfaces.js": "65d0cf94a93d5fa07d44509eee5d0c4e0cacbfacf576098f0b7dedc381cd872b",
+    "messages-surfaces.js": "afc04920d889f2ed1d0632f60bff710a805342f93c7eb662ffc283be29ef63cc",
     "messages-wlan.js": "dba6c44764d872fde9e6d6adf1752219dc68c78ff1db345b0391a6c25a405ec4",
     "meter-indicators.js": "222c29e14c46713e4aa03f677cfa6a5d58efae96287c0ab8489bc7b84e66d48f",
     "mini-presets.js": "7f69d93c8d81c5ca4ed804c72add552a0bb57d2d6c43e16a8ed5964cae5d26bb",
@@ -66,8 +66,8 @@
     "surface-editor.js": "5a82e834d7c521be052b888323f0d0b429f41359b8f52028db6305377dc48ad0",
     "surface-layout.js": "09fe921170414fd14920f57743e0c0d7ce81a3b49f1d6c00058b5791c5ffa637",
     "surface-library.js": "70db37a288fbbcc85fedec15c5eb7237f46ff997c24021a997886968dd0883db",
-    "surface-panel.css": "cdd3cc1d3ed287fd540ec6cd9d3e739359fca1e14d3e3066e70edf443a067452",
-    "surface-panel.js": "72dd4427541930fde053629c564649ec2dd5c6ec1c9bf5ecd05777bc338a297b",
+    "surface-panel.css": "cd6d5a02e80ebd8d057b4fcd33d56bc11f0849cd7ddebae1adcf78259ecd0a18",
+    "surface-panel.js": "c6118984785047131222d8c759e0ebdf32fe636fc70ce8994715d4800501b35c",
     "surface-shortcuts.js": "75834e81350b1612f5eea66d4ef267572cc778c2d63214ccdbd3e050f486309e",
     "surface-targets.js": "b24b4fbc8b6b1362d9f94b9d33f9150c050aa017cd251502941a83b3914beb18",
     "test-tone.js": "af2e37f0ad2bd28b5f5f47ba17dbf7798139b374e99cbf51960f9ab75688e082",
