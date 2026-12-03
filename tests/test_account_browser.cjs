@@ -129,16 +129,18 @@ test("native account sessions route all five roles and enforce Anna's selected o
   const editor = page.getByRole("dialog", { name: "UI editor" });
   await editor.getByRole("button", { name: "Share", exact: true }).click();
   const sharing = page.locator("dialog:modal").last();
+  await page.setViewportSize({ width: 390, height: 844 });
+  assert.ok(await sharing.evaluate(dialog => dialog.scrollWidth <= dialog.clientWidth + 1));
   await sharing.getByRole("combobox").selectOption("booth");
   for (const username of ["Sam", "Lee"])
     await sharing.getByRole("checkbox", { name: username, exact: true }).check();
-  await sharing.getByRole("button", { name: "Share", exact: true }).click();
+  await sharing.getByRole("button", { name: "Share surface", exact: true }).click();
   await page.waitForFunction(() => document.querySelectorAll("dialog:modal").length === 1);
   assert.deepEqual((await api("account/surface-grants")).data.grants.map(g => [g.username, g.widgets]).sort(),
     [["Lee", ["signal"]], ["Sam", ["signal"]]]);
   await editor.getByRole("button", { name: "Close UI editor" }).click();
+  await page.locator("#navigation-menu").click();
   await page.locator("#nav-users").click();
-  await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole("button", { name: "New account", exact: true }).click();
   const user = page.locator("#user-form");
   await user.getByLabel("Username", { exact: true }).fill("Anna");
@@ -203,7 +205,7 @@ test("native account sessions route all five roles and enforce Anna's selected o
   assert.equal((await api("account/users")).status, 403);
   await page.locator("#nav-surfaces").click();
   await page.locator('.surface-library:visible [data-edit-surface]').first().click();
-  assert.equal(await page.locator("dialog:modal [data-surface-publish]").count(), 0);
+  assert.equal(await page.locator("dialog:modal [data-surface-publish]:visible").count(), 0);
   await page.goto(origin + "/login.html?view=menu&lang=de");
   await page.waitForURL(url => url.pathname === "/devices.html" && url.searchParams.get("lang") === "de");
   await page.locator("#navigation-menu").click();

@@ -289,13 +289,11 @@ export function createHost() {
       if (!accountConsole) return undefined;
       const session = await readSession();
       if (session.role !== "admin" || !session.username) return undefined;
-      return async compiled => {
-        const { openSurfaceSharing } = await import("./accounts-surfaces.js");
-        const account = (operation, body) => api(`/account/${operation}`, {
-          method: body === undefined ? "GET" : "POST", body,
-        });
-        return openSurfaceSharing(compiled, account, current?.deviceId);
-      };
+      const { openSurfaceSharing } = await import("./accounts-surfaces.js");
+      const account = (operation, body) => api(`/account/${operation}`, {
+        method: body === undefined ? "GET" : "POST", body,
+      });
+      return compiled => openSurfaceSharing(compiled, account, current?.deviceId);
     },
     async listDevices({ signal } = {}) {
       const devices = await registry();
