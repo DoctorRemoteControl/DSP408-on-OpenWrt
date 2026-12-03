@@ -1,7 +1,9 @@
+import { mappingRead, readMappingValue } from "./fader-codecs.js";
+import { policyOperation } from "./mapping-parameters.js";
 import { createFaderRuntime } from "./fader-runtime.js";
 import { language, t } from "./i18n.js";
 import { button, element, feedback, status } from "./settings-fields.js";
-import { surfaceDisplay } from "./surface-display.js";
+import { createSurfaceReadCache, surfaceDisplay } from "./surface-display.js";
 import { compileSurface } from "./surface-layout.js";
 import { mountSurfacePlayer } from "./surface-panel.js";
 
@@ -45,8 +47,15 @@ function readAssignedSurface(item) {
     throw new Error("Invalid surface assignment.");
   }
   const allowsChannel = id => channelPattern.test(id) && (!channels || channels.has(id));
-  const policy = compiled.policy.filter(rule => allowedWidgets.has(rule.widget) && allowsChannel(rule.channel)).map(rule =>
+  const targetAllowed = target => allowsChannel(target.channel) && (!target.input || allowsChannel(target.input));
+  const targets = new Set(compiled.mapping.profile.bindings.filter(targetAllowed)
+    .map(binding => binding.channel + "/" + policyOperation(binding)));
+  const policy = compiled.policy.filter(rule => allowedWidgets.has(rule.widget) &&
+    targets.has(rule.channel + "/" + rule.operation)).map(rule =>
     rule.operation === "gain" ? { ...rule, min: Math.max(rule.min, item.min_gain), max: Math.min(rule.max, item.max_gain) } : rule);
+  for (const widget of compiled.widgets) {
+    if (widget.channel && !targetAllowed(widget)) allowedWidgets.delete(widget.id);
+  }
   return { ...item, compiled: { ...compiled, policy }, allowedWidgets, allowsChannel };
 }
 
@@ -71,13 +80,40 @@ function connectSurface(root, notice, record, api, onUnauthorized, workspace) {
   const headers = { "X-DSP408-Surface": record.id, "X-DSP408-Surface-Revision": record.revision };
   const visibleWidgets = compiled.widgets.filter(widget => allowedWidgets.has(widget.id));
   const wantsMeters = visibleWidgets.some(widget => widget.type === "meter" || widget.source === "clip");
-  const wantsLimiters = visibleWidgets.some(widget => widget.type === "value" && widget.parameter === "limiter-threshold");
-  const state = { online: false, firmware: undefined, channels: new Map(), meters: new Map(), limiters: new Map() };
+  const state = { online: false, firmware: undefined, channels: new Map(), meters: new Map() };
   let runtime, runtimeKey, timer, player, polling;
   let nextSettings = 0;
   let queued = 0;
   let metersUnavailable = false;
-  let limiterVersion;
+  let device, revision;
+  const reads = new Set(["links-json", "peq-json", "matrix-json", "gates-json", "input-compressors-json", "limiters-json"]);
+  const cache = createSurfaceReadCache({ isCurrent, notify: () => player?.sync(),
+    async readStructured(operation, params) {
+      const expected = revision;
+      const raw = await readStructured(operation, params);
+      if (raw?.firmware !== state.firmware || raw.settings_version !== expected || expected !== revision) {
+        throw new Error(tr("Invalid DSP response."));
+      }
+      return raw;
+    },
+  });
+
+  async function readStructured(operation, params) {
+    if (!reads.has(operation) || (operation === "peq-json" && !allowsChannel(params?.channel))) {
+      throw new Error(tr("Invalid DSP response."));
+    }
+    const query = operation === "peq-json" ? "?" + new URLSearchParams({ channel: params.channel }) : "";
+    return request(operation + query);
+  }
+
+  state.valueFor = widget => {
+    if (!isCurrent() || !state.online || !allowedWidgets.has(widget.id)) return;
+    const source = device && mappingRead(device, widget);
+    if (!source) return;
+    const raw = source.operation === "status" ? { channels: [...state.channels.values()] } :
+      revision && cache.read(source, revision, { periodic: false });
+    return raw ? readMappingValue(device, widget, raw) : undefined;
+  };
 
   async function request(operation, { body, method, signal, widgetId, validateFaderBinding } = {}) {
     const binding = method === "POST";
@@ -95,31 +131,25 @@ function connectSurface(root, notice, record, api, onUnauthorized, workspace) {
     }
   }
 
-  function rememberLimiters(data) {
-    state.limiters = new Map(data.outputs?.filter(row => allowsChannel(row?.channel)).map(row => [row.channel, row]));
-    limiterVersion = data.settings_version;
-  }
-
   function updateRuntime(firmware, ready) {
     const ids = [...state.channels.keys()].sort();
     const key = JSON.stringify([record.revision, firmware, ready, ids]);
     if (runtimeKey === key) return;
     runtime?.disarm();
     runtimeKey = key;
-    if (!ready) {
-      runtime = undefined;
-      return;
-    }
-    const device = {
+    runtime = undefined;
+    cache.clear();
+    device = {
       deviceId: record.device, targetIdentity: key, firmware, cachedSettings: true,
       inputIds: ids.filter(id => id.startsWith("In")), outputIds: ids.filter(id => id.startsWith("Out")),
-      channels: state.channels,
-      canRead: (operation, channel) => allowsChannel(channel) && (operation === "links-json" || operation === "limiters-json"),
+      channels: state.channels, matrixInputIds: ["InA", "InB", "InC", "InD"],
+      canRead: (operation, channel) => allowsChannel(channel) && reads.has(operation),
       operationUrl: operation => operation,
       writableStatus: () => isCurrent() && runtimeKey === key,
       async request(operation, options) {
         const data = await request(operation, options);
         if (operation === "cached-status" && data.state === "ready" && data.status?.firmware === firmware) {
+          revision = data.settings_version;
           state.channels = channelRows(data.status, allowsChannel);
           device.channels = state.channels;
           player.sync();
@@ -136,16 +166,19 @@ function connectSurface(root, notice, record, api, onUnauthorized, workspace) {
         }
       },
     };
+    if (!ready) return;
+    const writable = compiled.mapping.profile.bindings.filter(binding => compiled.policy.some(rule =>
+      rule.channel === binding.channel && rule.operation === policyOperation(binding)));
     runtime = createFaderRuntime(device, {
       isCurrent: () => isCurrent() && runtimeKey === key,
-      settingSupported: (operation, channel) => compiled.policy.some(rule => rule.channel === channel && rule.operation === operation),
-      async readStructured(operation) {
-        const data = await request(operation);
-        if (operation === "limiters-json") {
-          rememberLimiters(data);
-          player.sync();
+      settingSupported: (operation, channel) => writable.some(binding =>
+        binding.channel === channel && mappingRead(device, binding)?.write === operation),
+      readStructured,
+      onSnapshot(rows, limiters, payloads) {
+        for (const [key, raw] of payloads) {
+          if (key !== "status") cache.remember(key, raw, revision);
         }
-        return data;
+        player.sync();
       },
     });
   }
@@ -163,22 +196,13 @@ function connectSurface(root, notice, record, api, onUnauthorized, workspace) {
     state.meters = state.meters.size && !metersUnavailable ? state.meters : state.channels;
     state.online = true;
     state.firmware = snapshot.firmware;
+    revision = cached ? cache.settings_version : undefined;
     updateRuntime(snapshot.firmware, cached);
+    device.channels = state.channels;
     const unavailable = compiled.policy.length && !cached;
     feedback(notice, unavailable ? "error" : "",
       unavailable ? tr("Live control requires synchronized settings from a FIR408 V0113P over LAN.") : "");
-    if (wantsLimiters && cached && limiterVersion !== cache.settings_version) {
-      try {
-        const limiters = await request("limiters-json");
-        if (limiters.firmware === snapshot.firmware && limiters.settings_version === cache.settings_version) rememberLimiters(limiters);
-        else state.limiters = new Map();
-      } catch {
-        state.limiters = new Map();
-      }
-    } else if (!cached) {
-      state.limiters = new Map();
-      limiterVersion = undefined;
-    }
+
   }
 
   async function poll() {
@@ -204,8 +228,8 @@ function connectSurface(root, notice, record, api, onUnauthorized, workspace) {
       if (!isCurrent()) return;
       state.online = false;
       state.meters = new Map();
-      state.limiters = new Map();
-      limiterVersion = undefined;
+      revision = undefined;
+      cache.clear();
       updateRuntime(undefined, false);
       const message = error.httpStatus === 403 ? "This surface is no longer available. Reload the page to check your assignments." :
         "The DSP is unavailable.";
@@ -230,6 +254,7 @@ function connectSurface(root, notice, record, api, onUnauthorized, workspace) {
   schedule();
   return () => {
     controller.abort();
+    cache.clear();
     clearTimeout(timer);
     player.destroy();
   };

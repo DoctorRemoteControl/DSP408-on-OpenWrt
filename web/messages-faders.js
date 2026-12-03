@@ -1,4 +1,6 @@
 export default {
+  "The requested value for {0} is outside the range {1} to {2}{3}.": "Der Zielwert für {0} liegt außerhalb des Bereichs von {1} bis {2}{3}.",
+
   "Faders": "Fader",
   "Enable assistant fader commands": "Fader-Befehle für den Assistenten freigeben",
   "Revoke fader permission": "Fader-Freigabe widerrufen",

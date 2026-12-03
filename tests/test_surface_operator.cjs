@@ -42,6 +42,13 @@ test("staff switches scoped surfaces and writes only through the live widget wit
   page.setDefaultTimeout(6000);
   const stage = published("stage", "stage-dsp", ["fader", "quiet", "value"]);
   const foyer = published("foyer", "foyer-dsp", ["meter"]);
+  stage.surface.widgets = [...stage.surface.widgets,
+    { id: "band", label: "Band 2", type: "value", parameter: "peq-gain", band: 2, channel },
+    { id: "silence", label: "Silence", type: "button", control: "mute" }];
+  stage.surface.profile.nodes.push({ id: "mute", type: "switch", initial: false });
+  stage.surface.profile.bindings.push({ source: "mute", deviceId: "@selected", channel, parameter: "mute" });
+  stage.widgets.push("band", "silence");
+  let muted = false;
   const writes = [];
   let assignedSurfaces = [stage, foyer, {}];
   let linkReads = 0;
@@ -82,16 +89,21 @@ test("staff switches scoped surfaces and writes only through the live widget wit
       return route.fulfill({ json: { firmware: "4x4MINI V010", channels: [{ id: channel, level_db: -26 }] } });
     }
     if (operation === "cached-status") return route.fulfill({ json: { state: "ready", settings_version: String(version),
-      status: { firmware, channels: [{ id: channel, name: "Stage", gain_db: gain, muted: false, delay_ms: 0, phase: "normal" }] } } });
+      status: { firmware, channels: [{ id: channel, name: "Stage", gain_db: gain, muted, delay_ms: 0, phase: "normal" }] } } });
     if (operation === "links-json") {
       linkReads++;
       return route.fulfill({ json: { settings_version: String(version), firmware,
         inputs: [], outputs: [{ channel, state: "independent", owner: null, members: [] }] } });
     }
-    assert.equal(operation, "gain");
+    if (operation === "peq-json") {
+      assert.equal(new URL(request.url()).searchParams.get("channel"), channel);
+      return route.fulfill({ json: { channel, firmware, settings_version: String(version), bands: [{ band: 2, gain_db: 3 }] } });
+    }
+    assert.ok(["gain", "mute"].includes(operation));
     const form = Object.fromEntries(new URLSearchParams(request.postData()));
     writes.push({ widget: headers["x-dsp408-surface-widget"], form });
-    gain = Number(form.value);
+    if (operation === "mute") muted = form.value === "on";
+    else gain = Number(form.value);
     return route.fulfill({ json: { ok: true, settings_version: String(++version) } });
   });
   await page.goto("https://surface-staff.test/operator.html?lang=en");
@@ -147,6 +159,18 @@ test("staff switches scoped surfaces and writes only through the live widget wit
   assert.equal(await page.getByRole("button", { name: "Open control window" }).count(), 0);
   await page.getByRole("button", { name: "staff · Sign out", exact: true }).waitFor();
 
+  await stageWindow.locator('[data-surface-widget="band"]').getByText("3 dB").waitFor();
+  await tools(stageWindow).click();
+  await stageWindow.getByRole("button", { name: "Read DSP values" }).click();
+  await stageWindow.getByRole("button", { name: "Enable live" }).click();
+  const muteResponse = page.waitForResponse(response => response.url().endsWith("/mute"));
+  await stageWindow.getByRole("button", { name: /Silence/ }).click();
+  await muteResponse;
+  assert.equal(writes.length, 2);
+  assert.equal(writes[1].widget, "silence");
+  assert.equal(writes[1].form.fader_target, "mute");
+  assert.equal(muted, true);
+
   await page.goto("https://surface-staff.test/operator.html?lang=de");
   await stageWindow.waitFor();
   assert.equal(await tools(stageWindow).getAttribute("aria-label"), "Bedienwerkzeuge");
@@ -169,5 +193,5 @@ test("staff switches scoped surfaces and writes only through the live widget wit
   await page.getByText("No surfaces are assigned to your account.").waitFor();
   assert.equal(await page.getByRole("dialog").count(), 0);
   await page.getByRole("button", { name: "staff · Sign out", exact: true }).waitFor();
-  assert.equal(writes.length, 1);
+  assert.equal(writes.length, 2);
 });

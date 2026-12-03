@@ -1,3 +1,4 @@
+import { formatTargetValue, targetLabel } from "./surface-targets.js";
 import { t } from "./i18n.js";
 import { createCrossoverPlot } from "./settings-crossover-plot.js";
 import { displayDecimal, element } from "./settings-fields.js";
@@ -78,13 +79,9 @@ function filterText(filter, measured = true) {
   return displayDecimal(hz) + " Hz · " + filter.mode.toUpperCase();
 }
 
-function faderTarget({ deviceId, channel, parameter }) {
-  const dsp = deviceId === "@selected" ? t("Selected DSP") : deviceId;
-  return [dsp, channel, t(parameter === "gain" ? "Gain" : "Limiter threshold")].join(" · ");
-}
-
-function decibels(value) {
-  return Number.isFinite(value) ? displayDecimal(value) + " dB" : "—";
+function faderTarget(target) {
+  const dsp = target.deviceId === "@selected" ? t("Selected DSP") : target.deviceId;
+  return [dsp, target.channel, targetLabel(target)].join(" · ");
 }
 
 function virtualValue(value) {
@@ -417,13 +414,14 @@ export function mountAssistant({ device, faders }) {
     draw({ pair: result.filters, draft: { ...result.filters, [result.pass]: result.desired } });
   }
 
-  function faderBindingText(binding) {
+  function faderBindingText(binding, parameter) {
     if (!binding) return t("No binding");
-    const { source, default_value, offset, example } = binding;
-    const description = t("{0} · Default {1} dB · Relative offset {2} dB",
-      source, displayDecimal(default_value), displayDecimal(offset));
-    return redactCredentials(example ? description + " · " +
-      t("Example for {0} at {1} · {2} dB offset", example.control_id, virtualValue(example.value), displayDecimal(example.offset)) : description);
+    const { source, default_value, mode, example } = binding;
+    const value = input => formatTargetValue(parameter, input);
+    const description = [source, t(mode === "absolute" ? "Absolute" : "Relative"),
+      t("Initial value"), value(default_value)].join(" · ");
+    return redactCredentials(example ? description + " · " + example.control_id + " = " +
+      virtualValue(example.value) + " → " + value(example.offset) : description);
   }
 
   function showFaderProposal({ previous_name, profile, targets }) {
@@ -443,7 +441,7 @@ export function mountAssistant({ device, faders }) {
       const summary = element("dl");
       for (const [label, binding] of [["Current", target.current], ["Proposed", target.proposed]]) {
         const side = element("div");
-        side.append(element("dt", "", t(label)), element("dd", "", faderBindingText(binding)));
+        side.append(element("dt", "", t(label)), element("dd", "", faderBindingText(binding, target.parameter)));
         summary.append(side);
       }
       item.append(summary);
@@ -472,7 +470,7 @@ export function mountAssistant({ device, faders }) {
     for (const entry of result.entries) {
       const values = entry.state === "unverified" || entry.state === "not-sent" ?
         "Target {0} · Last known {1} · {2}" : "Target {0} · Readback {1} · {2}";
-      lines.push(faderTarget(entry) + " · " + t(values, decibels(entry.requested), decibels(entry.current), t(faderStates[entry.state])));
+      lines.push(faderTarget(entry) + " · " + t(values, formatTargetValue(entry.parameter, entry.requested), formatTargetValue(entry.parameter, entry.current), t(faderStates[entry.state])));
     }
     if (result.suspended) lines.push(t("Fader command interrupted."));
     log.append(element("p", "assistant-fader-result", redactCredentials(lines.join("\n"))));

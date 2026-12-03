@@ -1,5 +1,7 @@
 import { createFaderProfileStore } from "./assistant-faders.js";
 import { compileMapping, MappingError } from "./fader-mapping.js";
+import { bindingMode, mappingOutputs, PARAMETERS, targetKey } from "./mapping-parameters.js";
+import { controlValueFormatter, createTargetFields, formatTargetValue, offlineChannels, targetChannels, targetLabel } from "./surface-targets.js";
 import { locale, t } from "./i18n.js";
 import { appendButton, button, element, feedback, makeField, numberField, option, status, trackUnappliedFields } from "./settings-fields.js";
 
@@ -11,7 +13,6 @@ const nodeTypes = {
   clamp: "Clamp", if: "If / then / else", compare: "Compare", and: "And", or: "Or", not: "Not",
 };
 const comparisonLabels = { lt: "<", lte: "≤", eq: "=", gte: "≥", gt: ">" };
-const parameters = { [gain]: "Gain", [threshold]: "Limiter threshold" };
 const resultLabels = {
   confirmed: "Confirmed", unchanged: "Unchanged", failed: "Failed", unverified: "Unverified", "not-sent": "Not sent",
 };
@@ -30,16 +31,8 @@ const validationLabels = {
   "non-finite-result": "{0} · The calculation exceeded the numeric range.",
   "unsupported-version": "{0} · Profile version 1 is required.",
 };
-const offlineChannels = [
-  ...["InA", "InB", "InC", "InD"].map(id => ({ id, label: id, parameters: [gain] })),
-  ...Array.from({ length: 8 }, (_, index) => {
-    const id = `Out${index + 1}`;
-    return { id, label: id, parameters: [gain, threshold] };
-  }),
-];
 const numberFormat = new Intl.NumberFormat(locale, { maximumSignificantDigits: 8 });
 const deltaFormat = new Intl.NumberFormat(locale, { maximumSignificantDigits: 8, signDisplay: "exceptZero" });
-const formatDb = (value, formatter = numberFormat) => value == null ? "—" : formatter.format(value) + " dB";
 const title = node => node.label || node.id;
 const pretty = profile => JSON.stringify(profile, null, 2) + "\n";
 
@@ -309,10 +302,9 @@ export function createMappingEditor(parent, { getProfile, getEnvironment, accept
   const bindingForm = element("form", "fader-form");
   const source = selectField("Binding source", []);
   const device = selectField("DSP target", []);
-  const channel = selectField("Target channel", []);
-  const parameter = selectField("Target parameter", []);
   const bindingFields = element("div", "fader-fields");
-  bindingFields.append(source.label, device.label, channel.label, parameter.label);
+  bindingFields.append(source.label, device.label);
+  const target = createTargetFields(bindingFields);
   const saveBinding = button(t("Add binding"), "submit");
   const bindingEdits = trackUnappliedFields(saveBinding);
   const bindingActions = actions(saveBinding);
@@ -324,15 +316,14 @@ export function createMappingEditor(parent, { getProfile, getEnvironment, accept
   const bindingResult = status(bindingForm);
   bindings.append(bindingList, bindingForm);
   let bindingIndex;
-  let targetChannels = [];
+  let sourceMapping;
 
   function configureBinding(index) {
     bindingIndex = index;
     const binding = getProfile().bindings[index];
     setChoices(source.field, nodeChoices(), binding?.source);
-    updateBindingEnvironment(binding);
+    updateBindingEnvironment(binding ?? {});
     saveBinding.textContent = t(binding ? "Save binding" : "Add binding");
-    saveBinding.disabled = !source.field.value;
     cancelBinding.hidden = !binding;
     bindingEdits.reset();
     feedback(bindingResult, "", "");
@@ -344,8 +335,7 @@ export function createMappingEditor(parent, { getProfile, getEnvironment, accept
     return id === environment.deviceId ? environment.label : id;
   }
 
-  function updateBindingEnvironment(preferred = { deviceId: device.field.value, channel: channel.field.value,
-    parameter: parameter.field.value }) {
+  function updateBindingEnvironment(preferred = { deviceId: device.field.value, ...target.read() }) {
     const environment = getEnvironment();
     const choices = [[selected, t("Use currently selected DSP")]];
     const namedDevices = new Set([environment.deviceId, ...getProfile().bindings.map(item => item.deviceId)]);
@@ -353,40 +343,28 @@ export function createMappingEditor(parent, { getProfile, getEnvironment, accept
       if (id && id !== selected) choices.push([id, deviceName(id)]);
     }
     setChoices(device.field, choices, preferred.deviceId);
-    updateTargetChannels(preferred.channel, preferred.parameter);
+    updateTargetFields(preferred);
     renderBindings();
   }
 
-  function updateTargetChannels(preferredChannel, preferredParameter) {
+  function updateTargetFields(preferred) {
     const environment = getEnvironment();
-    const available = device.field.value === selected || device.field.value === environment.deviceId
-      ? environment.channels : [];
-    targetChannels = available.length ? [...available] : [...offlineChannels];
+    const channels = targetChannels(environment, device.field.value);
+    const kind = sourceMapping.typeOf(source.field.value);
     const existing = getProfile().bindings[bindingIndex];
-    if (existing?.deviceId === device.field.value) {
-      const position = targetChannels.findIndex(item => item.id === existing.channel);
-      if (position === -1) targetChannels.push({ id: existing.channel, label: existing.channel, parameters: [existing.parameter] });
-      else if (!targetChannels[position].parameters.includes(existing.parameter)) {
-        const channel = targetChannels[position];
-        targetChannels[position] = { ...channel, parameters: [...channel.parameters, existing.parameter] };
-      }
-    }
-    setChoices(channel.field, targetChannels.map(({ id, label }) => [id, label]), preferredChannel);
-    updateTargetParameters(preferredParameter);
+    const retain = existing?.deviceId === device.field.value ? existing : undefined;
+    target.update(channels, preferred, { retain, inputIds: channels === offlineChannels ? undefined : environment.inputIds, allow: candidate =>
+      (PARAMETERS[candidate.parameter].kind === "boolean") === (kind === "boolean") });
+    saveBinding.disabled = !source.field.value || !target.read().parameter;
   }
 
-  function updateTargetParameters(preferred) {
-    const choices = targetChannels.find(item => item.id === channel.field.value)?.parameters ?? [];
-    setChoices(parameter.field, choices.map(key => [key, t(parameters[key])]), preferred);
-  }
-
-  device.field.addEventListener("change", () => updateTargetChannels(channel.field.value, parameter.field.value));
-  channel.field.addEventListener("change", () => updateTargetParameters(parameter.field.value));
+  source.field.addEventListener("change", () => updateTargetFields(target.read()));
+  device.field.addEventListener("change", () => updateTargetFields(target.read()));
   bindingForm.addEventListener("submit", event => {
     event.preventDefault();
     const profile = getProfile();
     const binding = { source: source.field.value, deviceId: device.field.value,
-      channel: channel.field.value, parameter: parameter.field.value };
+      ...target.read() };
     const next = bindingIndex === undefined ? [...profile.bindings, binding] :
       profile.bindings.map((item, index) => index === bindingIndex ? binding : item);
     if (accept({ ...profile, bindings: next }, bindingResult)) source.field.focus();
@@ -397,8 +375,8 @@ export function createMappingEditor(parent, { getProfile, getEnvironment, accept
     bindingList.replaceChildren();
     profile.bindings.forEach((binding, index) => {
       const from = title(profile.nodes.find(node => node.id === binding.source));
-      const to = `${binding.channel} · ${t(parameters[binding.parameter])}`;
-      editListRow(bindingList, to, `${from} → ${deviceName(binding.deviceId)}`, () => {
+      const to = `${binding.channel} · ${targetLabel(binding)}`;
+      editListRow(bindingList, to, `${from} → ${deviceName(binding.deviceId)} · ${t(bindingMode(binding) === "absolute" ? "Absolute" : "Relative")}`, () => {
         configureBinding(index);
         source.field.focus();
       }, () => {
@@ -412,6 +390,7 @@ export function createMappingEditor(parent, { getProfile, getEnvironment, accept
   function render() {
     const profile = getProfile();
     nodeList.replaceChildren();
+    sourceMapping = compileMapping(profile);
     const nodeById = new Map(profile.nodes.map(node => [node.id, node]));
     for (const node of profile.nodes) {
       editListRow(nodeList, title(node), describeNode(node, nodeById), () => {
@@ -531,7 +510,7 @@ function createPreview(parent) {
   table.setAttribute("aria-label", t("Target preview"));
   const tableHead = table.createTHead();
   const header = tableHead.insertRow();
-  for (const label of ["DSP target", "Offset", "Baseline", "Requested", "Current", "Result"]) {
+  for (const label of ["DSP target", "Mapped value", "Baseline", "Requested", "Current", "Result"]) {
     const cell = element("th", "", t(label));
     cell.scope = "col";
     header.append(cell);
@@ -552,10 +531,11 @@ function createPreview(parent) {
       const channel = currentDevice ? environment.channels.find(({ id }) => id === entry.channel) : undefined;
       const deviceName = currentDevice ? environment.label : entry.deviceId;
       target.append(element("span", "", channel?.label ?? entry.channel),
-        element("small", "", `${t(parameters[entry.parameter])} · ${deviceName}`));
+        element("small", "", `${targetLabel(entry)} · ${t(bindingMode(entry) === "relative" ? "Relative" : "Absolute")} · ${deviceName}`));
       row.append(target);
-      for (const value of [formatDb(entry.offset, deltaFormat), formatDb(entry.baseline), formatDb(entry.requested),
-        formatDb(entry.current), entry.state ? t(resultLabels[entry.state]) : "—"]) row.insertCell().textContent = value;
+      const format = (value, formatter = numberFormat) => formatTargetValue(entry.parameter, value, formatter);
+      for (const value of [format(entry.offset, bindingMode(entry) === "relative" ? deltaFormat : numberFormat),
+        format(entry.baseline), format(entry.requested), format(entry.current), entry.state ? t(resultLabels[entry.state]) : "—"]) row.insertCell().textContent = value;
       if (entry.state) row.dataset.state = entry.state;
     }
   };
@@ -597,7 +577,7 @@ export function rangeControl(node, onInput, onChange, { positions = [] } = {}) {
   return input;
 }
 
-function createControl(node, values, onInput, onChange) {
+function createControl(node, values, onInput, onChange, format) {
   const label = element("label", "fader-control");
   const caption = element("span", "fader-control-name", title(node));
   const output = element("span", "fader-control-value");
@@ -618,7 +598,7 @@ function createControl(node, values, onInput, onChange) {
   function displayValue() {
     const value = values[node.id];
     if (node.type === "fader") {
-      output.textContent = numberFormat.format(value);
+      output.textContent = format(value);
       input.setAttribute("aria-valuetext", output.textContent);
     } else output.textContent = t(value ? "On" : "Off");
   }
@@ -663,8 +643,7 @@ export function mountFaders(root, runtime, profiles = createFaderProfileStore())
   liveControls.setAttribute("role", "group");
   workspace.append(liveControls);
   const preview = element("section", "fader-targets");
-  preview.append(element("h3", "", t("Target preview")),
-    element("p", "fader-hint", t("Preview changes are relative to the profile’s initial values.")));
+  preview.append(element("h3", "", t("Target preview")));
   workspace.append(preview);
   const drawPreview = createPreview(preview);
   const previewResult = status(preview);
@@ -687,6 +666,7 @@ export function mountFaders(root, runtime, profiles = createFaderProfileStore())
   let validPreview = false;
   let generation = 0;
   let captured = [];
+  let previewRows = [];
   let closed = false;
   let needsCapture = false;
   let profileRevision;
@@ -775,7 +755,8 @@ export function mountFaders(root, runtime, profiles = createFaderProfileStore())
   function renderProfile(replaceJson = false) {
     profileName.textContent = compiled.profile.name;
     values = Object.create(null);
-    controls = compiled.controls.map(node => createControl(node, values, move, commit));
+    controls = compiled.controls.map(node => createControl(node, values, move, () => commit(node.id),
+      controlValueFormatter(node.id, compiled.profile.bindings, numberFormat)));
     liveControls.replaceChildren(...controls.map(control => control.element));
     if (!controls.length) {
       liveControls.append(element("p", "fader-empty", t("No virtual controls. Add a fader or switch in the profile editor.")));
@@ -797,13 +778,9 @@ export function mountFaders(root, runtime, profiles = createFaderProfileStore())
     let rows;
     validPreview = false;
     try {
-      outputs = compiled.evaluate(values).map((entry, index) => {
-        const offset = entry.offset - initialOffsets[index].offset;
-        if (!Number.isFinite(offset)) {
-          throw new MappingError(`bindings[${index}]`, "non-finite-result", "Offset exceeds the numeric range.");
-        }
-        return { ...entry, offset };
-      });
+      outputs = mappingOutputs(compiled.evaluate(values), initialOffsets);
+      const invalid = outputs.findIndex(entry => !Number.isFinite(entry.offset));
+      if (invalid >= 0) throw new MappingError(`bindings[${invalid}]`, "non-finite-result", "Offset exceeds the numeric range.");
       rows = phase === "idle" ? outputs : runtime.preview(outputs);
       validPreview = true;
       feedback(previewResult, "", "");
@@ -814,11 +791,11 @@ export function mountFaders(root, runtime, profiles = createFaderProfileStore())
         return;
       }
       rows = outputs.map((entry, index) => ({
-        ...captured[index], ...entry, state: error.target?.channel === entry.channel &&
-          error.target?.parameter === entry.parameter ? "not-sent" : undefined,
+        ...captured[index], ...entry, state: error.target && targetKey(error.target) === targetKey(entry) ? "not-sent" : undefined,
       }));
       feedback(previewResult, "error", errorText(error));
     }
+    previewRows = rows;
     drawPreview(rows, environment);
     enableButton.disabled = busy || !validPreview;
     return validPreview ? outputs : undefined;
@@ -865,10 +842,10 @@ export function mountFaders(root, runtime, profiles = createFaderProfileStore())
     }
   }
 
-  async function commit() {
+  async function commit(controlId) {
     if (closed || busy || phase !== "live") return;
-    const outputs = updatePreview();
-    if (!outputs) return;
+    const outputs = updatePreview()?.filter(entry => compiled.controlsFor(entry.source).includes(controlId));
+    if (!outputs?.length) return;
     const token = generation;
     const focused = document.activeElement;
     busy = true;
@@ -884,10 +861,12 @@ export function mountFaders(root, runtime, profiles = createFaderProfileStore())
         needsCapture = true;
         report("error", t("Live control suspended. {0}", result.error || t("Read the DSP values again to resume.")));
       } else {
-        captured = result.entries;
+        const changes = new Map(result.entries.map(entry => [targetKey(entry), entry]));
+        captured = captured.map(entry => changes.get(targetKey(entry)) ?? entry);
         report("success", t("Fader changes verified"));
       }
-      drawPreview(result.entries, environment);
+      const reported = new Map(result.entries.map(entry => [targetKey(entry), entry]));
+      drawPreview(previewRows.map(entry => reported.get(targetKey(entry)) ?? entry), environment);
     } catch (error) {
       if (closed || token !== generation) return;
       disarm();

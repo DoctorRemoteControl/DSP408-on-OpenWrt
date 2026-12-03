@@ -1,3 +1,4 @@
+import { bindingMode, mappingOutputs, PARAMETERS, targetKey } from "./mapping-parameters.js";
 import { compileMapping } from "./fader-mapping.js";
 import { t } from "./i18n.js";
 
@@ -143,20 +144,20 @@ function operationExpired(operation) {
   return signal?.aborted || (expiresAt !== undefined && (!Number.isFinite(expiresAt) || Date.now() >= expiresAt));
 }
 
-function profileAvailable(profile, { deviceId, identity, channels = [] }) {
+function profileAvailable(profile, { deviceId, identity, channels = [], inputIds }) {
   if (!deviceId || identity == null || !profile.bindings.length ||
       !profile.nodes.some(node => node.type === "fader" || node.type === "switch")) return false;
   const targets = new Set();
-  for (const { deviceId: target, channel, parameter } of profile.bindings) {
-    const key = `${channel}/${parameter}`;
-    if ((target !== selected && target !== deviceId) || targets.has(key) ||
-        !channels.some(item => item.id === channel && item.parameters.includes(parameter))) return false;
+  for (const binding of profile.bindings) {
+    const { deviceId: target, channel, parameter } = binding;
+    const key = targetKey(binding);
+    const available = channels.find(item => item.id === channel);
+    if ((target !== selected && target !== deviceId) || targets.has(key) || !available?.parameters.includes(parameter) ||
+        (binding.band && binding.band > available.bandCount) || (binding.input && inputIds && !inputIds.includes(binding.input))) return false;
     targets.add(key);
   }
   return true;
 }
-
-const targetKey = ({ deviceId, channel, parameter }) => JSON.stringify([deviceId, channel, parameter]);
 
 function reviewBindings(mapping) {
   const targets = new Map();
@@ -170,14 +171,14 @@ function reviewBindings(mapping) {
       if (value === control.initial) continue;
       let changed;
       try {
-        changed = mapping.evaluate({ [control.id]: value });
+        changed = mappingOutputs(mapping.evaluate({ [control.id]: value }), defaults);
       } catch {
         // A sample can make a previously unused branch non-finite.
         continue;
       }
       changed.forEach((entry, index) => {
-        const offset = entry.offset - defaults[index].offset;
-        if (offset && Number.isFinite(offset) && !examples.has(index)) {
+        const { offset } = entry;
+        if (mapping.controlsFor(entry.source).includes(control.id) && Number.isFinite(offset) && !examples.has(index)) {
           examples.set(index, Object.freeze({ control_id: control.id, value, offset }));
         }
       });
@@ -185,8 +186,11 @@ function reviewBindings(mapping) {
   }
   defaults.forEach(({ offset, ...target }, index) => {
     const example = examples.get(index);
-    const binding = Object.freeze({ source: target.source, default_value: offset, offset: 0, ...(example && { example }) });
-    targets.set(targetKey(target), { deviceId: target.deviceId, channel: target.channel, parameter: target.parameter, binding });
+    const mode = bindingMode(target);
+    const { source, deviceId, channel, parameter, band, input } = target;
+    const address = { deviceId, channel, parameter, ...(band && { band }), ...(input && { input }) };
+    const binding = Object.freeze({ source, mode, default_value: offset, offset: mode === "relative" ? 0 : offset, ...(example && { example }) });
+    targets.set(JSON.stringify([target.deviceId, targetKey(target)]), { address, binding });
   });
   return targets;
 }
@@ -310,8 +314,8 @@ export function createAssistantFaders({ profiles, runtime, translate = t }) {
     const current = reviewBindings(snapshot.profile && compileMapping(snapshot.profile));
     const incoming = reviewBindings(mapping);
     const targets = Array.from(new Set([...current.keys(), ...incoming.keys()]), key => {
-      const { deviceId, channel, parameter } = current.get(key) ?? incoming.get(key);
-      return Object.freeze({ deviceId, channel, parameter,
+      const { address } = current.get(key) ?? incoming.get(key);
+      return Object.freeze({ ...address,
         current: current.get(key)?.binding ?? null, proposed: incoming.get(key)?.binding ?? null });
     });
     const proposal = Object.freeze({ proposal_id: newId(), profile: freezeProfile(mapping.profile),
@@ -351,11 +355,9 @@ export function createAssistantFaders({ profiles, runtime, translate = t }) {
     const values = Object.assign(Object.create(null), active.values, { [control_id]: value });
     let offsets;
     try {
-      offsets = active.mapping.evaluate(values).map((output, index) => {
-        const offset = output.offset - active.defaults[index].offset;
-        if (!Number.isFinite(offset)) throw new RangeError();
-        return { ...output, offset };
-      });
+      offsets = mappingOutputs(active.mapping.evaluate(values), active.defaults)
+        .filter(output => active.mapping.controlsFor(output.source).includes(control_id));
+      if (offsets.some(output => !Number.isFinite(output.offset))) throw new RangeError();
     } catch {
       throw error("invalid_arguments", "The fader control or value is invalid.");
     }
@@ -368,7 +370,7 @@ export function createAssistantFaders({ profiles, runtime, translate = t }) {
     };
     signal?.addEventListener("abort", abort, { once: true });
     try {
-      const result = await runtime.apply(offsets);
+      const result = offsets.length ? await runtime.apply(offsets) : { entries: [], suspended: false };
       const after = inspect();
       const expired = operationExpired(operation);
       const suspended = result.suspended || expired || !matches(active, after.snapshot, after.environment);
@@ -398,13 +400,15 @@ export function createAssistantFaders({ profiles, runtime, translate = t }) {
     const fields = toolArguments.get(name);
     if (!fields) throw error("unavailable", "This assistant fader tool is unavailable.");
     if (!exactArguments(args, fields)) throw error("invalid_arguments", "Invalid assistant fader tool arguments.");
-    const { snapshot, readError, status } = inspect();
+    const { snapshot, readError, status, environment } = inspect();
     publish(status);
     if (readError) throw readError;
     if (name === "dsp_set_fader") return setFader(args, snapshot, { signal, expiresAt });
     if (name === "dsp_propose_fader_profile") return propose(args, snapshot);
     const controls = snapshot.profile ? compileMapping(snapshot.profile).controls : [];
-    return { ...status, profile: snapshot.profile, grant_id: grant?.ready ? grant.id : null, controls: controls.map(control => ({
+    const parameters = Object.fromEntries(Object.entries(PARAMETERS).map(([id, { kind, unit, min, max, choices, selector }]) =>
+      [id, { kind, min, max, unit, ...(choices && { choices }), ...(selector && { selector }) }]));
+    return { ...status, parameters, available_targets: environment.channels ?? [], profile: snapshot.profile, grant_id: grant?.ready ? grant.id : null, controls: controls.map(control => ({
       ...control, value: grant?.values[control.id] ?? control.initial,
     })) };
   }

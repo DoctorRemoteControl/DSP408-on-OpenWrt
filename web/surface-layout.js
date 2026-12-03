@@ -1,15 +1,12 @@
 import { compileMapping, MappingError } from "./fader-mapping.js";
 
+import { PARAMETERS, policyOperation, targetFields, targetKey } from "./mapping-parameters.js";
+
 const MAX_ITEMS = 64;
 const SELECTED = "@selected";
 const ID = /^[a-z0-9][a-z0-9-]{0,23}$/;
 const CHANNEL = /^(?:In[A-D]|Out[1-8])$/;
 const NON_PRINTING = /[\p{Cc}\p{Cs}\p{Zl}\p{Zp}]/u;
-const RANGES = {
-  gain: { min: -60, max: 12 },
-  "limiter-threshold": { min: -90, max: 20 },
-};
-const PARAMETERS = Object.keys(RANGES);
 export const surfaceIconLabels = Object.freeze({
   channel: "Fader", button: "Button", meters: "Meter", indicator: "Indicator", value: "Value",
   gain: "Gain", limiter: "Limiter", speaker: "Speaker", mute: "Mute", recall: "Recall scene",
@@ -21,7 +18,7 @@ const WIDGET_FIELDS = {
   button: ["control", "scene", "limits"],
   meter: ["channel"],
   indicator: ["source", "channel"],
-  value: ["channel", "parameter"],
+  value: ["channel", "parameter", "band", "input"],
 };
 
 export class SurfaceError extends MappingError {
@@ -83,19 +80,18 @@ function readChoice(value, path, choices) {
   return value;
 }
 
-function readChannel(value, path, parameter) {
-  if (typeof value !== "string" || NON_PRINTING.test(value) || !CHANNEL.test(value) ||
-      (parameter === "limiter-threshold" && !value.startsWith("Out"))) {
+function readChannel(value, path) {
+  if (typeof value !== "string" || NON_PRINTING.test(value) || !CHANNEL.test(value)) {
     throw new SurfaceError(path, "invalid-value", "Invalid channel for this display.");
   }
   return value;
 }
 
 function readLimits(value, path) {
-  readObject(value, path, PARAMETERS);
+  readObject(value, path, Object.keys(PARAMETERS));
   return Object.fromEntries(Object.entries(value).map(([parameter, range]) => {
     const rangePath = `${path}.${parameter}`;
-    const allowed = RANGES[parameter];
+    const allowed = PARAMETERS[parameter];
     readObject(range, rangePath, ["min", "max"]);
     for (const key of ["min", "max"]) {
       if (!Number.isFinite(range[key]) || range[key] < allowed.min || range[key] > allowed.max) {
@@ -144,8 +140,8 @@ function readWidget(item, path, columns, controls, scenes) {
         return widget;
       }
     }
-    if (type === "value") widget.parameter = readChoice(item.parameter, `${path}.parameter`, PARAMETERS);
-    widget.channel = readChannel(item.channel, `${path}.channel`, widget.parameter);
+    if (type === "value") Object.assign(widget, targetFields(item, path, SurfaceError));
+    else widget.channel = readChannel(item.channel, `${path}.channel`);
   }
   return widget;
 }
@@ -180,7 +176,8 @@ function readScene(item, path, mapping) {
 function findRequiredDevice(bindings) {
   let requiredDevice = null;
   const targets = new Set();
-  bindings.forEach(({ deviceId, channel, parameter }, index) => {
+  bindings.forEach((binding, index) => {
+    const { deviceId } = binding;
     const path = `profile.bindings[${index}]`;
     if (deviceId !== SELECTED) {
       if (requiredDevice !== null && requiredDevice !== deviceId) {
@@ -188,7 +185,7 @@ function findRequiredDevice(bindings) {
       }
       requiredDevice = deviceId;
     }
-    const key = `${channel}/${parameter}`;
+    const key = targetKey(binding);
     if (targets.has(key)) throw new SurfaceError(path, "duplicate-target", "Target already has a binding on the selected DSP.");
     targets.add(key);
   });
@@ -200,9 +197,10 @@ function writePolicy(mapping, widgets, scenes) {
   return widgets.flatMap(widget => {
     if (!widget.scene && !widget.control) return [];
     const affected = new Set(widget.scene ? Object.keys(scenes.get(widget.scene).values) : [widget.control]);
-    return bindings.filter(binding => binding.controls.some(control => affected.has(control))).map(({ channel, parameter }) => {
-      const operation = parameter === "gain" ? "gain" : "limiter";
-      const { min, max } = widget.limits?.[parameter] ?? RANGES[parameter];
+    return bindings.filter(binding => binding.controls.some(control => affected.has(control))).map(binding => {
+      const { channel, parameter } = binding;
+      const operation = policyOperation(binding);
+      const { min, max } = widget.limits?.[parameter] ?? PARAMETERS[parameter];
       return { widget: widget.id, operation, channel, min, max };
     });
   });
@@ -221,7 +219,10 @@ export function compileSurface(input) {
   const scenesById = new Map(scenes.map(scene => [scene.id, scene]));
   const widgets = readItems(input.widgets, "widgets", (item, path) => readWidget(item, path, columns, controls, scenesById));
   const channels = new Set(mapping.profile.bindings.map(binding => binding.channel));
-  for (const widget of widgets) if (widget.channel) channels.add(widget.channel);
+  for (const item of [...mapping.profile.bindings, ...widgets]) {
+    if (item.channel) channels.add(item.channel);
+    if (item.input) channels.add(item.input);
+  }
   return {
     surface: { version: 1, id, name, columns, profile: mapping.profile, widgets, scenes },
     mapping, widgets, scenes, policy: writePolicy(mapping, widgets, scenesById), requiredDevice, channels: [...channels],

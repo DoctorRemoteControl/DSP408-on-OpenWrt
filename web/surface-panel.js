@@ -1,12 +1,14 @@
+import { mappingOutputs, policyOperation } from "./mapping-parameters.js";
+import { controlValueFormatter, formatTargetValue, targetLabel } from "./surface-targets.js";
 import { locale, t } from "./i18n.js";
 import { rangeControl } from "./settings-faders.js";
 import { appendButton, displayDecimal, element, feedback, status } from "./settings-fields.js";
 
-const parameterLabels = { gain: "Gain", "limiter-threshold": "Limiter threshold" };
 const resultLabels = { unchanged: "Unchanged", confirmed: "Confirmed", failed: "Failed",
   "not-sent": "Not sent", unverified: "Unverified" };
 const positionFormat = new Intl.NumberFormat(locale, { maximumFractionDigits: 8 });
-const targetKey = (channel, parameter) => `${channel}/${parameter === "limiter-threshold" ? "limiter" : parameter}`;
+const policyKey = ({ channel, operation }) => `${channel}/${operation}`;
+const bindingKey = binding => policyKey({ channel: binding.channel, operation: policyOperation(binding) });
 const db = number => Number.isFinite(number) ? `${displayDecimal(number)} dB` : "—";
 
 function renderTileLabel(element, widget) {
@@ -27,8 +29,8 @@ function paintReading(view, widget, reading) {
     if (view.output.textContent !== text) view.output.textContent = text;
     return;
   }
-  const known = available && Number.isFinite(value);
-  const text = known ? db(value) : "—";
+  const known = available && (Number.isFinite(value) || typeof value === "boolean");
+  const text = known ? (widget.type === "meter" ? db(value) : formatTargetValue(widget.parameter, value)) : "—";
   if (view.output.textContent !== text) view.output.textContent = text;
   if (view.meter) {
     view.meter.hidden = !known;
@@ -46,8 +48,8 @@ export function mountSurfacePlayer(root, { compiled, runtime, allowedWidgets, di
   if (preview) runtime = { describe: () => ({}), disarm() {} };
   const shown = widgets.filter(widget => !allowedWidgets || allowedWidgets.has(widget.id));
   const rules = new Map(shown.map(widget => [widget.id, policy.filter(rule => rule.widget === widget.id)]));
-  const allTargets = new Set(Array.from(rules.values()).flat().map(({ channel, operation }) => targetKey(channel, operation)));
-  const bindings = mapping.profile.bindings.filter(({ channel, parameter }) => allTargets.has(targetKey(channel, parameter)));
+  const allTargets = new Set(Array.from(rules.values()).flat().map(policyKey));
+  const bindings = mapping.profile.bindings.filter(binding => allTargets.has(bindingKey(binding)));
   const neutral = mapping.evaluate();
   const controls = new Map(mapping.controls.map(control => [control.id, control]));
   const sceneMap = new Map(scenes.map(scene => [scene.id, scene]));
@@ -159,8 +161,9 @@ export function mountSurfacePlayer(root, { compiled, runtime, allowedWidgets, di
     card.append(label, output);
     if (widget.type === "fader") {
       const definition = controls.get(widget.control);
+      const format = controlValueFormatter(widget.control, bindings, positionFormat);
       const showPosition = value => {
-        output.textContent = positionFormat.format(value);
+        output.textContent = format(value);
         slider.setAttribute("aria-valuetext", output.textContent);
       };
       const slider = rangeControl(definition, showPosition, () =>
@@ -253,8 +256,7 @@ export function mountSurfacePlayer(root, { compiled, runtime, allowedWidgets, di
     try {
       await runtime.capture(bindings, { isCurrent });
       if (!isCurrent()) return;
-      runtime.preview(neutral.filter(({ channel, parameter }) => allTargets.has(targetKey(channel, parameter)))
-        .map(binding => ({ ...binding, offset: 0 })));
+      runtime.preview(mappingOutputs(neutral, neutral).filter(binding => allTargets.has(bindingKey(binding))));
       phase = "captured";
       feedback(result, "", t("DSP values captured. Enable live control to apply changes."));
     } catch (error) {
@@ -287,8 +289,9 @@ export function mountSurfacePlayer(root, { compiled, runtime, allowedWidgets, di
       const row = element("li");
       row.dataset.state = entry.state;
       const verified = entry.state === "confirmed" || entry.state === "unchanged";
-      row.append(element("span", "", `${entry.channel} · ${t(parameterLabels[entry.parameter])}`),
-        element("span", "", verified ? db(entry.current) : t("Requested {0}", db(entry.requested))),
+      const value = formatTargetValue(entry.parameter, verified ? entry.current : entry.requested);
+      row.append(element("span", "", `${entry.channel} · ${targetLabel(entry)}`),
+        element("span", "", verified ? value : t("Requested {0}", value)),
         element("span", "", t(resultLabels[entry.state])));
       return row;
     }));
@@ -310,10 +313,9 @@ export function mountSurfacePlayer(root, { compiled, runtime, allowedWidgets, di
     }
     const token = generation;
     const focused = document.activeElement;
-    const targets = new Set(targetLimits.map(({ channel, operation }) => targetKey(channel, operation)));
+    const targets = new Set(targetLimits.map(policyKey));
     try {
-      const outputs = mapping.evaluate(next).map((output, index) => ({ ...output, offset: output.offset - neutral[index].offset }))
-        .filter(({ channel, parameter }) => targets.has(targetKey(channel, parameter)));
+      const outputs = mappingOutputs(mapping.evaluate(next), neutral).filter(binding => targets.has(bindingKey(binding)));
       busy = true;
       renderState();
       feedback(result, "pending", t("Writing surface changes…"));

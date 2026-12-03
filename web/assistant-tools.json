@@ -26,7 +26,7 @@
   },
   {
     "name": "dsp_read_fader_profile",
-    "description": "Read the console's working fader profile, profile revision, control values and the grant ID when local write permission is enabled for the selected DSP.",
+    "description": "Read the console's working fader profile, profile revision, control values, parameters with units, ranges and choice labels, available_targets by channel, and the grant ID when local write permission is enabled for the selected DSP.",
     "inputSchema": {"type": "object", "properties": {}, "required": [], "additionalProperties": false}
   },
   {
@@ -40,7 +40,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 65536,
-          "description": "A JSON object with version (integer 1), name, nodes and bindings. Each node has a unique ASCII id, a type, and an optional label. Type fields are fader(min, max, initial, optional step), switch(initial boolean), constant(value), add/and/or(inputs), scale(input, factor), clamp(input, min, max), compare(left, right, op: lt/lte/eq/gte/gt), not(input), and if(condition, then, else). Inputs and branches reference node IDs. The graph must be acyclic. Each binding has source (numeric node ID), deviceId (use @selected for the current DSP), channel (InA to InD or Out1 to Out8), and parameter (gain or limiter-threshold, the latter for outputs). Bind each target once. The console applies the change in each source result relative to the profile's initial positions."
+          "description": "A JSON object with version (integer 1), name, nodes and bindings. Each node has a unique ASCII id, a type, and an optional label. Type fields are fader(min, max, initial, optional step), switch(initial boolean), constant(value), add/and/or(inputs), scale(input, factor), clamp(input, min, max), compare(left, right, op: lt/lte/eq/gte/gt), not(input), and if(condition, then, else). Inputs and branches reference node IDs. The graph must be acyclic. Each binding has source, deviceId (@selected for the current DSP), channel and parameter. Read available_targets for the selected DSP. Parameters include gain, delay, mute, phase, peq-{gain,frequency,q,type,bypass} with integer band (one-based), matrix-{route,gain} with input (InA..InD), gate-{threshold,attack,release,hold}, compressor-{threshold,attack,release,ratio,knee,frequency,type} and limiter-{threshold,attack,release,ratio,knee}. Use a boolean node for mute, phase (true=inverted), PEQ bypass or matrix route. Choice indices start at zero. Numeric targets accept mode absolute or relative. Absolute uses the graph value in target units, relative adds the change since the graph's initial position to the captured DSP value. Choices and booleans are absolute only. Without mode only gain and limiter-threshold are relative. Bind each channel/parameter/selector once per DSP."
         }
       },
       "required": ["profile_json"]

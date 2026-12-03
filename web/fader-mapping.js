@@ -1,7 +1,8 @@
+import { PARAMETERS, targetFields, targetKey } from "./mapping-parameters.js";
+
 const MAX_ITEMS = 512;
 const MAX_LITERAL = 1e6;
 const NODE_ID = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
-const CHANNEL = /^(?:In[A-D]|Out[1-8])$/;
 const NON_PRINTING = /[\p{Cc}\p{Cs}\p{Zl}\p{Zp}]/u;
 const NODE_FIELDS = {
   fader: ["min", "max", "step", "initial"],
@@ -138,15 +139,16 @@ function readNode(item, path) {
 }
 
 function readBinding(item, path) {
-  readObject(item, path, ["source", "deviceId", "channel", "parameter"]);
+  readObject(item, path, ["source", "deviceId", "channel", "parameter", "band", "input", "mode"]);
   const source = readId(item.source, `${path}.source`);
   const deviceId = readText(item.deviceId, `${path}.deviceId`, 256);
-  const channel = readText(item.channel, `${path}.channel`, 4);
-  const parameter = readChoice(item.parameter, `${path}.parameter`, ["gain", "limiter-threshold"]);
-  if (!CHANNEL.test(channel) || (parameter === "limiter-threshold" && !channel.startsWith("Out"))) {
-    throw new MappingError(`${path}.channel`, "invalid-value", "Invalid channel for this parameter.");
+  const target = targetFields(item, path, MappingError);
+  const binding = { source, deviceId, ...target };
+  if (Object.hasOwn(item, "mode")) {
+    const modes = PARAMETERS[target.parameter].kind === "number" ? ["absolute", "relative"] : ["absolute"];
+    binding.mode = readChoice(item.mode, `${path}.mode`, modes);
   }
-  return { source, deviceId, channel, parameter };
+  return binding;
 }
 
 function inferType(node, path, resolve) {
@@ -205,10 +207,11 @@ function checkGraph(nodes, bindings) {
 
   for (const [id, entry] of entries) resolve(id, entry.path);
   const targets = new Set();
-  bindings.forEach(({ source, deviceId, channel, parameter }, index) => {
+  bindings.forEach((binding, index) => {
+    const { source, deviceId, parameter } = binding;
     const path = `bindings[${index}]`;
-    resolve(source, `${path}.source`, "number");
-    const target = JSON.stringify([deviceId, channel, parameter]);
+    resolve(source, `${path}.source`, PARAMETERS[parameter].kind === "boolean" ? "boolean" : "number");
+    const target = JSON.stringify([deviceId, targetKey(binding)]);
     if (targets.has(target)) throw new MappingError(path, "duplicate-target", "Target already has a binding.");
     targets.add(target);
   });
@@ -251,7 +254,7 @@ function evaluateBindings(entries, controls, bindings, overrides) {
     return value;
   }
 
-  return bindings.map((binding) => ({ ...binding, offset: valueFor(binding.source) }));
+  return bindings.map((binding) => ({ ...binding, offset: Number(valueFor(binding.source)) }));
 }
 
 function referencedControls(entries, controls, source) {
@@ -286,6 +289,7 @@ export function compileMapping(input) {
       bindings: bindings.map((binding) => ({ ...binding })),
     },
     controls: Array.from(controls.values(), (control) => ({ ...control })),
+    typeOf: source => entries.get(source)?.type,
     controlsFor: (source) => referencedControls(entries, controls, source),
     evaluate: (values = {}) => evaluateBindings(entries, controls, bindings, values),
   };

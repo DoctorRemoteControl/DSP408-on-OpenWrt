@@ -1,4 +1,5 @@
 import { t } from "./i18n.js";
+import { PARAMETERS } from "./mapping-parameters.js";
 import { appendButton, button, element, feedback, makeField, option, status } from "./settings-fields.js";
 import { createSurfaceEditor } from "./surface-editor.js";
 import { compileSurface } from "./surface-layout.js";
@@ -78,9 +79,11 @@ function gainLimiterSurface(id, channels) {
 }
 
 function sampleReading(widget) {
-  const value = widget.type === "indicator" ? widget.source === "online" :
-    widget.type === "meter" ? -18 : widget.parameter === "limiter-threshold" ? -10 : -6;
-  return { available: true, value };
+  if (widget.type === "indicator") return { available: true, value: widget.source === "online" };
+  if (widget.type === "meter") return { available: true, value: -18 };
+  const definition = PARAMETERS[widget.parameter];
+  const sample = definition.unit === "Hz" ? 1000 : definition.unit === "dB" ? -6 : definition.min;
+  return { available: true, value: Math.max(definition.min, Math.min(definition.max, sample)) };
 }
 
 export function mountSurfaceLibrary(root, { runtime, display, subscribe, publish, getSurfacePublisher, readProfile }) {
