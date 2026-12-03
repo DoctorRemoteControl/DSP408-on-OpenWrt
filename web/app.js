@@ -1193,6 +1193,7 @@ if (host && !host.state.connected) {
 
 const consoleDevice = {
   host: host?.state,
+  getSurfacePublisher: host?.adapter?.getSurfacePublisher?.bind(host.adapter),
   get readChannels() { return host?.state.readChannels; },
   canRead(op, channel) {
     if (!host) return true;
@@ -1292,6 +1293,7 @@ else {
   bindOfflineSettings("surfaces", async panel => {
     const [{ mountSurfaceLibrary }, profiles] = await Promise.all([import("./surface-library.js"), getFaderProfiles()]);
     const library = mountSurfaceLibrary(panel, { runtime: disconnected, readProfile: () => profiles.read().profile,
+      getSurfacePublisher: consoleDevice.getSurfacePublisher,
       display: widget => ({ available: widget.source === "online", value: false }) });
     return () => library.destroy();
   });

@@ -120,6 +120,7 @@ test("native account sessions route all five roles and enforce Anna's selected o
     widgets: [{ id: "signal", type: "meter", label: "Booth level", channel: "Out8" }] };
   await page.setViewportSize({ width: 1280, height: 900 });
   await back.click();
+  await page.locator("#input-tabs [data-channel-tab]").first().waitFor({ state: "attached" });
   await page.locator("#nav-surfaces").click();
   const library = page.locator(".surface-library:visible");
   await library.locator('input[type="file"]').setInputFiles({
@@ -203,6 +204,7 @@ test("native account sessions route all five roles and enforce Anna's selected o
   await login("Pat", "/devices.html", "de");
   assert.equal(await page.getByRole("button", { name: "Benutzer", exact: true }).count(), 0);
   assert.equal((await api("account/users")).status, 403);
+  await page.locator("#input-tabs [data-channel-tab]").first().waitFor({ state: "attached" });
   await page.locator("#nav-surfaces").click();
   await page.locator('.surface-library:visible [data-edit-surface]').first().click();
   assert.equal(await page.locator("dialog:modal [data-surface-publish]:visible").count(), 0);

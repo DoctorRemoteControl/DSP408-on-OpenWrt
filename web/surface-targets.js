@@ -1,5 +1,5 @@
 import { t } from "./i18n.js";
-import { appendButton, button, element, makeField, option } from "./settings-fields.js";
+import { appendButton, button, element, makeField, option, trackUnappliedFields } from "./settings-fields.js";
 
 const parameters = { gain: "Gain", "limiter-threshold": "Limiter threshold" };
 const offlineChannels = [
@@ -89,6 +89,7 @@ export function mountSurfaceTargets(parent, { compiled, getWidget, accept, getEn
   const channel = makeField({ label: t("Target channel"), choices: [] });
   const parameter = makeField({ label: t("Target parameter"), choices: [] });
   const submit = button(t("Add DSP target"), "submit", "link");
+  const targetEdits = trackUnappliedFields(submit);
   const conflict = element("div", "surface-target-conflict");
   const message = element("p");
   message.setAttribute("role", "status");
@@ -164,6 +165,9 @@ export function mountSurfaceTargets(parent, { compiled, getWidget, accept, getEn
   });
 
   return {
+    pendingAction() {
+      if (!panel.hidden) return conflict.hidden ? targetEdits.pendingAction() : addOffsets;
+    },
     update() {
       const widget = getWidget();
       panel.hidden = widget?.type !== "fader";
@@ -187,6 +191,7 @@ export function mountSurfaceTargets(parent, { compiled, getWidget, accept, getEn
       channel.field.replaceChildren(...channels.map(({ id, label }) => option(id, label)));
       if (channels.some(({ id }) => id === preferred)) channel.field.value = preferred;
       resetParameters(previousParameter);
+      targetEdits.reset();
       empty.hidden = bindings.length !== 0;
       list.replaceChildren(...bindings.map(binding => drawBinding(current, widget, binding)));
       form.hidden = channels.length === 0;

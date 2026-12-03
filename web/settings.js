@@ -308,7 +308,7 @@ export function mountSettings(device) {
           },
         });
         const library = mountSurfaceLibrary(surfaceControls, {
-          runtime, readProfile: () => profiles.read().profile,
+          runtime, readProfile: () => profiles.read().profile, getSurfacePublisher: device.getSurfacePublisher,
           display(widget) {
             if (applicationChannels !== device.channels) gainRows = applicationChannels = device.channels;
             if (widget.type === "value") {

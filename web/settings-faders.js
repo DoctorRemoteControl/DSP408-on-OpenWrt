@@ -1,7 +1,7 @@
 import { createFaderProfileStore } from "./assistant-faders.js";
 import { compileMapping, MappingError } from "./fader-mapping.js";
 import { locale, t } from "./i18n.js";
-import { appendButton, button, element, feedback, makeField, numberField, option, status } from "./settings-fields.js";
+import { appendButton, button, element, feedback, makeField, numberField, option, status, trackUnappliedFields } from "./settings-fields.js";
 
 const selected = "@selected";
 const gain = "gain";
@@ -259,6 +259,7 @@ export function createMappingEditor(parent, { getProfile, getEnvironment, accept
   const nodeInputs = element("div", "fader-fields");
   nodeFields.append(type.label, label.label, nodeInputs);
   const saveNode = button(t("Add node"), "submit");
+  const nodeEdits = trackUnappliedFields(saveNode);
   const nodeActions = actions(saveNode);
   const cancelNode = appendButton(nodeActions, t("Cancel"), () => {
     configureNode();
@@ -282,6 +283,7 @@ export function createMappingEditor(parent, { getProfile, getEnvironment, accept
     saveNode.textContent = t(nodeId ? "Save node" : "Add node");
     cancelNode.hidden = !nodeId;
     showNodeFields(node);
+    nodeEdits.reset();
     feedback(nodeResult, "", "");
   }
 
@@ -312,6 +314,7 @@ export function createMappingEditor(parent, { getProfile, getEnvironment, accept
   const bindingFields = element("div", "fader-fields");
   bindingFields.append(source.label, device.label, channel.label, parameter.label);
   const saveBinding = button(t("Add binding"), "submit");
+  const bindingEdits = trackUnappliedFields(saveBinding);
   const bindingActions = actions(saveBinding);
   const cancelBinding = appendButton(bindingActions, t("Cancel"), () => {
     configureBinding();
@@ -331,6 +334,7 @@ export function createMappingEditor(parent, { getProfile, getEnvironment, accept
     saveBinding.textContent = t(binding ? "Save binding" : "Add binding");
     saveBinding.disabled = !source.field.value;
     cancelBinding.hidden = !binding;
+    bindingEdits.reset();
     feedback(bindingResult, "", "");
   }
 
@@ -421,7 +425,7 @@ export function createMappingEditor(parent, { getProfile, getEnvironment, accept
     configureBinding();
   }
 
-  return { render, updateBindingEnvironment };
+  return { render, updateBindingEnvironment, pendingAction: () => nodeEdits.pendingAction() ?? bindingEdits.pendingAction() };
 }
 
 function createJsonEditor(parent, { getProfile, getRevision, accept }) {

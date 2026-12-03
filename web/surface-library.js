@@ -83,7 +83,7 @@ function sampleReading(widget) {
   return { available: true, value };
 }
 
-export function mountSurfaceLibrary(root, { runtime, display, subscribe, publish, readProfile }) {
+export function mountSurfaceLibrary(root, { runtime, display, subscribe, publish, getSurfacePublisher, readProfile }) {
   const library = element("section", "surface-library");
   const heading = element("header", "surface-library-header");
   const actions = element("div", "settings-actions");
@@ -124,6 +124,9 @@ export function mountSurfaceLibrary(root, { runtime, display, subscribe, publish
   const editorActions = element("div", "settings-actions surface-editor-toolbar");
   const save = appendButton(editorActions, t("Save surface"), saveDraft, "save");
   save.dataset.surfaceSave = "";
+  const share = appendButton(editorActions, t("Share"), publishSurface, "account");
+  share.dataset.surfacePublish = "";
+  share.hidden = true;
   const closeEditorButton = appendButton(editorActions, t("Close UI editor"), () => closeEditor(), "close");
   closeEditorButton.classList.add("icon-only");
   closeEditorButton.title = closeEditorButton.textContent;
@@ -146,8 +149,6 @@ export function mountSurfaceLibrary(root, { runtime, display, subscribe, publish
     if (!editor?.hasDraft() || window.confirm(t("Discard the unapplied fader profile JSON edits?"))) loadDraftJson();
   });
   appendButton(jsonActions, t("Download JSON"), () => download(draft.surface));
-  const publishButton = publish ? appendButton(jsonActions, t("Publish surface"), publishSurface) : undefined;
-  if (publishButton) publishButton.dataset.surfacePublish = "";
   fileContent.append(textarea, jsonActions);
   fileMenu.append(fileContent);
   editorShell.append(fileMenu);
@@ -161,7 +162,7 @@ export function mountSurfaceLibrary(root, { runtime, display, subscribe, publish
   let editor;
   let closed = false;
   let reference = "";
-  let publishing = false;
+  let publisher;
   let profiles = new Map();
   const hasDraft = () => textarea.hasAttribute("data-surface-draft");
   const markDraft = () => textarea.toggleAttribute("data-surface-draft", textarea.value !== reference);
@@ -280,6 +281,21 @@ export function mountSurfaceLibrary(root, { runtime, display, subscribe, publish
       mountPreview: (root, options) => mountSurfacePlayer(root, { ...options, display: sampleReading }) });
     renderEditor();
     editorWindow.showModal();
+    save.disabled = share.disabled = false;
+    publisher = publish;
+    share.hidden = !publisher;
+    if (getSurfacePublisher) void loadPublisher(editor);
+  }
+
+  async function loadPublisher(openedEditor) {
+    try {
+      const action = await getSurfacePublisher();
+      if (editor !== openedEditor) return;
+      publisher = action;
+      share.hidden = typeof publisher !== "function";
+    } catch (error) {
+      if (editor === openedEditor) report("error", error.message);
+    }
   }
 
   function closeEditor({ confirmDraft = true } = {}) {
@@ -318,7 +334,7 @@ export function mountSurfaceLibrary(root, { runtime, display, subscribe, publish
   }
 
   function saveDraft() {
-    if (!draft || publishing) return;
+    if (!draft || save.disabled) return;
     if (hasUnappliedJson()) {
       report("error", t("Apply the JSON changes before saving."));
       return;
@@ -341,6 +357,7 @@ export function mountSurfaceLibrary(root, { runtime, display, subscribe, publish
       draftReference = reference;
       editorWindow.removeAttribute("data-surface-draft");
       report("success", t("Surface saved in this browser"));
+      return draftOrigin;
     } catch {
       report("error", t("Could not save this surface in the browser. Download the JSON to keep it."));
     }
@@ -444,22 +461,24 @@ export function mountSurfaceLibrary(root, { runtime, display, subscribe, publish
   }
 
   async function publishSurface() {
-    if (!draftOrigin || editorDirty() || hasUnappliedJson()) {
-      report("error", t("Save the surface before publishing."));
+    if (!editor || !publisher || share.disabled) return;
+    const pending = editor.unappliedAction();
+    if (pending) {
+      report("error", t("Apply the pending edits with “{0}” before sharing.", pending.textContent));
+      pending.focus();
       return;
     }
-    if (publishing) return;
-    publishing = true;
-    save.disabled = true;
-    publishButton.disabled = true;
+    const saved = saveDraft();
+    if (!saved) return;
+    const openedEditor = editor;
+    save.disabled = share.disabled = true;
     try {
-      await publish(draftOrigin);
+      const shared = await publisher(saved);
+      if (editor === openedEditor && shared !== false) report("success", t("Surface shared"));
     } catch (error) {
-      if (!closed) report("error", error.message);
+      if (editor === openedEditor && error.name !== "AbortError") report("error", error.message);
     } finally {
-      publishing = false;
-      save.disabled = false;
-      publishButton.disabled = false;
+      if (editor === openedEditor) save.disabled = share.disabled = false;
     }
   }
 

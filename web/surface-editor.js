@@ -1,5 +1,5 @@
 import { t } from "./i18n.js";
-import { appendButton, button, element, makeField, numberField, option } from "./settings-fields.js";
+import { appendButton, button, element, makeField, numberField, option, trackUnappliedFields } from "./settings-fields.js";
 import { createMappingEditor } from "./settings-faders.js";
 import { compileSurface, surfaceIconLabels } from "./surface-layout.js";
 import { disconnectSurfaceTarget, mountSurfaceTargets } from "./surface-targets.js";
@@ -113,7 +113,10 @@ export function createSurfaceEditor(parent, { compiled, accept, readProfile, mou
   });
   const advancedDetails = advanced.parentElement;
   advancedDetails.addEventListener("toggle", () => {
-    if (advancedDetails.open && section.isConnected) mapping.render();
+    if (advancedDetails.open && section.isConnected && advanced.hidden) {
+      mapping.render();
+      advanced.hidden = false;
+    }
   });
   const bindings = details(advanced, "Fader profile JSON");
   const profileJson = element("textarea", "surface-json");
@@ -371,6 +374,7 @@ export function createSurfaceEditor(parent, { compiled, accept, readProfile, mou
   const sceneFields = element("div", "surface-scene-fields");
   sceneForm.append(sceneName.label, sceneFields);
   const sceneSave = button(t("Add scene"), "submit");
+  const sceneEdits = trackUnappliedFields(sceneSave);
   let sceneId;
   let sceneValues = [];
   submitForm(sceneForm, () => {
@@ -407,6 +411,7 @@ export function createSurfaceEditor(parent, { compiled, accept, readProfile, mou
       sceneFields.append(group);
       sceneValues.push({ id: node.id, include: included.field, field: position.field });
     }
+    sceneEdits.reset();
     sceneSave.disabled = !sceneValues.length;
     if (!sceneValues.length) sceneFields.append(element("p", "surface-device", t("Add virtual controls to build a scene.")));
   }
@@ -453,6 +458,7 @@ export function createSurfaceEditor(parent, { compiled, accept, readProfile, mou
       showWidget(current.widgets.find(widget => widget.id === widgetId));
       targets.update();
       if (advancedDetails.open) mapping.render();
+      advanced.hidden = !advancedDetails.open;
       showScene();
       drawScenes();
       drawPreview(current);
@@ -466,6 +472,9 @@ export function createSurfaceEditor(parent, { compiled, accept, readProfile, mou
       if (widgetSection.hidden) return saveLayout();
       widgetName.field.setCustomValidity(widgetName.field.value.trim() ? "" : t("Enter a name."));
       return widgetForm.reportValidity() && saveWidget() && saveLayout();
+    },
+    unappliedAction() {
+      return targets.pendingAction() ?? mapping.pendingAction() ?? sceneEdits.pendingAction();
     },
     hasPendingFields() {
       const { surface } = compiled();

@@ -68,6 +68,17 @@ export function button(label, type = "button", icon) {
   return node;
 }
 
+// These forms apply their fields only when the user submits the corresponding action.
+export function trackUnappliedFields(submit) {
+  let baseline;
+  const values = () => JSON.stringify(Array.from(submit.form.querySelectorAll("input, select, textarea"),
+    field => field.type === "checkbox" ? field.checked : field.value));
+  return {
+    reset() { baseline = values(); },
+    pendingAction() { return baseline !== undefined && baseline !== values() ? submit : undefined; },
+  };
+}
+
 export function submitOnChange(form, fields, options) {
   fields.addEventListener("change", () => {
     if (!fields.disabled && form.checkValidity()) form.requestSubmit();
