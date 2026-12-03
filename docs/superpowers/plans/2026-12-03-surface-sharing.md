@@ -6,7 +6,7 @@
 
 [Design](../specs/2026-12-03-surface-sharing.md)
 
-- [ ] Exercise the editor action with and without a publishing host, including offline editing.
-- [ ] Extend the surface store with an atomic publication and conditional grant updates. Test rollback, previously assigned widgets and stale edits.
-- [ ] Reuse the whole-surface and element selection in both C50 entry points. Test multiple accounts and explicit grants after revision.
-- [ ] Connect the adapter, verify the normal account navigation, export the shared revision and run the project suites.
+- [x] Exercise the editor action with and without a publishing host, including offline editing.
+- [x] Extend the surface store with an atomic publication and conditional grant updates. Test rollback, previously assigned widgets and stale edits.
+- [x] Reuse the whole-surface and element selection in both C50 entry points. Test multiple accounts and explicit grants after revision.
+- [x] Connect the adapter, verify the normal account navigation, export the shared revision and run the project suites.

@@ -191,11 +191,20 @@ test("native account sessions route all five roles and enforce Anna's selected o
   const session = (await api("account/session")).data;
   assert.equal(session.area.max_gain, -6);
   assert.equal((await api("account/users")).status, 403);
-  const snapshot = (await api("devices/default/cached-status")).data;
+  const ready = await page.waitForFunction(async () => {
+    const response = await fetch("/cgi-bin/dsp/v1/devices/default/cached-status", {
+      headers: { "X-HTTP-Method-Override": "GET" }, cache: "no-store",
+    });
+    if (!response.ok) return false;
+    const snapshot = await response.json();
+    return snapshot.state === "ready" && snapshot.settings_version ? snapshot : false;
+  }, null, { polling: 150, timeout: 10000 });
+  const snapshot = await ready.jsonValue();
   const gain = { channel: "Out8", value: "-5", settings_version: snapshot.settings_version, readback: "1" };
   assert.equal((await api("devices/default/gain", gain)).status, 403);
   assert.equal((await api("devices/default/gain", { ...gain, channel: "Out7", value: "-6" })).status, 403);
-  assert.equal((await api("devices/default/gain", { ...gain, value: "-6" })).status, 200);
+  const permitted = await api("devices/default/gain", { ...gain, value: "-6" });
+  assert.equal(permitted.status, 200, JSON.stringify(permitted.data));
   await page.getByRole("button", { name: "Refresh", exact: true }).click();
   await page.locator("#operator-channels .channel-gain").getByText("−6.0 dB", { exact: true }).waitFor();
   assert.equal(await page.locator("#operator-channels .gain-up").getAttribute("aria-disabled"), "true");

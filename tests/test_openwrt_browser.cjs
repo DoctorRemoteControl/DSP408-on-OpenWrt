@@ -15,7 +15,9 @@ const devicesPage = execFileSync("python3", ["-c", [
 async function serveConsole(route, file, url) {
   const isPage = file === "devices.html";
   if (/\.(?:js|css)$/.test(file)) assert.match(url.searchParams.get("v") ?? "", /^[0-9a-f]{12}$/);
-  const body = isPage ? devicesPage : await readFile(path.join(web, file));
+  // Account assets are installed beside the shared console on the C50.
+  const source = ["accounts.css", "accounts-surfaces.js"].includes(file) ? path.join(web, "accounts", file) : path.join(web, file);
+  const body = isPage ? devicesPage : await readFile(source);
   await route.fulfill({ body, contentType: isPage ? "text/html" : file.endsWith(".css") ? "text/css" :
     file.endsWith(".svg") ? "image/svg+xml" : "text/javascript" });
 }
