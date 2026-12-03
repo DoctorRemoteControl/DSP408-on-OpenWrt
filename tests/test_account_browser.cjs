@@ -23,8 +23,8 @@ test("native account sessions route all five roles and enforce Anna's selected o
   page.on("pageerror", error => errors.push(error.message));
   const password = "browser-fixture-password";
 
-  async function login(username, landing, lang = "en") {
-    await page.goto(origin + "/?lang=" + lang);
+  async function login(username, landing, lang = "en", entry = "/") {
+    await page.goto(origin + entry + "?lang=" + lang);
     const form = page.locator("#login");
     await form.getByLabel(lang === "de" ? "Benutzername" : "Username", { exact: true }).fill(username);
     await form.getByLabel(lang === "de" ? "Passwort" : "Password", { exact: true }).fill(password);
@@ -55,6 +55,12 @@ test("native account sessions route all five roles and enforce Anna's selected o
     assert.equal(response.status, 200, JSON.stringify(response.data));
   }
 
+  await login("admin", "/accounts.html", "de", "/accounts.html");
+  await page.locator("#accounts-admin:visible").waitFor();
+  const legacy = await page.goto(origin + "/login.html?view=menu&lang=de");
+  assert.equal(legacy.request().redirectedFrom()?.url(), origin + "/login.html?view=menu&lang=de");
+  await page.locator("#accounts-admin:visible").waitFor();
+  await logout("admin", "de");
   await login("admin", "/devices.html");
   await page.getByRole("button", { name: "Users", exact: true }).click();
   await page.waitForURL(url => url.pathname === "/accounts.html");
@@ -119,7 +125,7 @@ test("native account sessions route all five roles and enforce Anna's selected o
   assert.equal(await user.locator("#user-max").innerText(), "−6.0 dB");
   await logout("admin");
 
-  await login("Anna", "/operator.html");
+  await login("Anna", "/operator.html", "en", "/accounts.html");
   await page.locator("#operator-channels .channel-id").getByText("Out8", { exact: true }).waitFor();
   assert.deepEqual(await page.locator("#operator-channels .channel-id").allTextContents(), ["Out8"]);
   assert.match(await page.locator("#operator-limits").innerText(), /−30\.0 dB.*−6\.0 dB/);

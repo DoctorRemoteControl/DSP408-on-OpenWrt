@@ -16,6 +16,14 @@ from web_mock import make_server
 
 
 class Handler(BaseHTTPRequestHandler):
+    def cgi_response(self, reply):
+        headers, body = reply.split(b"\r\n\r\n", 1)
+        fields = dict(line.split(": ", 1) for line in headers.decode().splitlines())
+        self.send_response(int(fields.pop("Status", "200 OK").split()[0]))
+        for name, value in fields.items():
+            self.send_header(name, value)
+        return body
+
     def respond(self):
         path = urlsplit(self.path)
         if path.path.startswith("/cgi-bin/dsp/"):
@@ -27,18 +35,20 @@ class Handler(BaseHTTPRequestHandler):
                        CONTENT_LENGTH=str(size))
             reply = subprocess.run(["sh", self.server.cgi], input=self.rfile.read(size), env=env,
                                    stdout=subprocess.PIPE, timeout=15, check=True).stdout
-            headers, body = reply.split(b"\r\n\r\n", 1)
-            fields = dict(line.split(": ", 1) for line in headers.decode().splitlines())
-            self.send_response(int(fields.pop("Status").split()[0]))
-            for name, value in fields.items():
-                self.send_header(name, value)
+            body = self.cgi_response(reply)
         else:
             name = "www" + ("/login.html" if path.path == "/" else path.path)
             if self.command != "GET" or name not in self.server.assets:
                 return self.send_error(404)
-            body = self.server.assets[name][0]
-            self.send_response(200)
-            self.send_header("Content-Type", mimetypes.guess_type(name)[0] or "application/octet-stream")
+            if name.endswith(".html"):
+                page = self.server.docroot / Path(name).name
+                env = {"DOCUMENT_ROOT": str(self.server.docroot), "REQUEST_METHOD": self.command,
+                       "QUERY_STRING": path.query}
+                body = self.cgi_response(subprocess.check_output([PROJECT / "dsp408-page", page], env=env))
+            else:
+                body = self.server.assets[name][0]
+                self.send_response(200)
+                self.send_header("Content-Type", mimetypes.guess_type(name)[0] or "application/octet-stream")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
@@ -79,6 +89,11 @@ def serve():
         server = stack.enter_context(ThreadingHTTPServer((host, 0), Handler))
         server.socket = tls.wrap_socket(server.socket, server_side=True)
         server.assets = console_files(b"browser fixture", server.server_port)
+        server.docroot = base / "www"
+        server.docroot.mkdir()
+        for name, (body, _) in server.assets.items():
+            if name.endswith(".html"):
+                (server.docroot / Path(name).name).write_bytes(body)
         server.cgi = base / "cgi"
         server.cgi.write_text(cgi_wrapper(str(base), host, dsp_port, host, 8080, server.server_port))
         Thread(target=server.serve_forever, daemon=True).start()

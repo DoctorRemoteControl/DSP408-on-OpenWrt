@@ -192,9 +192,9 @@ start_service
         original = b'<!doctype html>\n$(exit 1)\n'
         page.write_bytes(original)
 
-        def request(path, method="GET", path_info=""):
+        def request(path, method="GET", path_info="", query=""):
             env = dict(os.environ, DOCUMENT_ROOT=str(root), REQUEST_METHOD=method,
-                       PATH_INFO=path_info, QUERY_STRING="view=menu",
+                       PATH_INFO=path_info, QUERY_STRING=query,
                        HTTP_IF_MODIFIED_SINCE="Thu, 31 Dec 2037 23:59:59 GMT")
             data = subprocess.check_output([program, path], env=env)
             headers, body = data.split(b"\r\n\r\n", 1)
@@ -213,6 +213,20 @@ start_service
         for path in (root / "app.js", root / "missing.html", program, alias):
             self.assertIn(b"Status: 404", request(path)[0])
         self.assertIn(b"Status: 404", request(page, path_info="/extra")[0])
+        for query, target in (("view=menu", "/accounts.html"),
+                              ("lang=de&view=menu", "/accounts.html?lang=de"),
+                              ("view=menu&lang=en&next=elsewhere", "/accounts.html?lang=en")):
+            for method in ("GET", "HEAD"):
+                with self.subTest(query=query, method=method):
+                    headers, body = request(page, method, query=query)
+                    self.assertIn(b"Status: 302", headers)
+                    self.assertIn(f"Location: {target}".encode(), headers.split(b"\r\n"))
+                    self.assertEqual(body, b"")
+        for query in ("view=accounts", "preview=menu", "view=menubar"):
+            self.assertEqual(request(page, query=query)[1], b"new")
+        accounts = root / "accounts.html"
+        accounts.write_bytes(b"users")
+        self.assertEqual(request(accounts, query="view=menu")[1], b"users")
 
     def test_real_cgi_writes_and_meter_content_remain_scoped_to_each_broker(self):
         self.binary.unlink()

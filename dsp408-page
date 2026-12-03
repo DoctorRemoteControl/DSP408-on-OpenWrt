@@ -16,6 +16,22 @@ if [ -z "${DOCUMENT_ROOT-}" ] || [ "$page" != "$DOCUMENT_ROOT/${page##*/}" ] ||
     exit 0
 fi
 
+# Older consoles linked their account button to a menu that has been removed.
+if [ "${page##*/}" = login.html ]; then
+    query="&${QUERY_STRING-}&"
+    case "$query" in
+        *'&view=menu&'*)
+            target=/accounts.html
+            case "$query" in
+                *'&lang=de&'*) target='/accounts.html?lang=de' ;;
+                *'&lang=en&'*) target='/accounts.html?lang=en' ;;
+            esac
+            printf 'Status: 302 Found\r\nLocation: %s\r\nCache-Control: no-store\r\n\r\n' "$target"
+            exit 0
+            ;;
+    esac
+fi
+
 printf 'Content-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\n\r\n'
 if [ "$REQUEST_METHOD" = GET ]; then
     exec cat "$page"

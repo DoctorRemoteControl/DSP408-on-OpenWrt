@@ -267,8 +267,11 @@ An existing account named `admin` keeps its own password. In that case,
 the built-in administrator signs in as `dsp`. The maintenance listener
 at port 8443 continues to use the device-specific `dsp` credentials.
 
-Administrators and technicians land in the DSP console after signing in.
-Administrators can open **Users** in the navigation. Select **New account** or
+Administrators and technicians land in the DSP console when signing in at the
+router's home page. Administrators can open **Users** in the navigation or
+bookmark `/accounts.html`. The old `/login.html?view=menu` link also opens
+**Users**. If the session has expired, administrators return to **Users**
+after signing in. Select **New account** or
 click a person's row to edit their access in place. For a volume account,
 select **Volume only**, then choose an area or create one with the desired
 outputs and gain limits. For example, assign Out8 with a maximum of −6 dB for

@@ -128,13 +128,17 @@ const tr = (message, ...values) => formatMessage(language === "de" ? messages[me
 const go = href => location.replace(languageLink(href));
 const feedback = document.querySelector("[data-account-status]");
 
+function openLogin() {
+  go(document.body.dataset.accountPage === "accounts" ? "./login.html?view=accounts" : "./");
+}
+
 function show(message = "", error = false) {
   feedback.textContent = tr(message);
   feedback.dataset.state = error ? "error" : "";
 }
 
 function problem(error, message) {
-  if (error.httpStatus === 401) go("./");
+  if (error.httpStatus === 401) openLogin();
   else if (Object.hasOwn(messages, error.message)) show(error.message, true);
   else show(error.httpStatus === 403 ? "This action is outside your account permissions." : message, true);
 }
@@ -178,8 +182,8 @@ async function session() {
   return result;
 }
 
-function routeSession(current) {
-  go(sessionHome(current.role));
+function routeSession(current, requestedView) {
+  go(current.role === "admin" && requestedView === "accounts" ? "./accounts.html" : sessionHome(current.role));
 }
 
 function activeUser(current) {
@@ -190,9 +194,10 @@ async function login() {
   const form = byId("login");
   const fields = form.querySelector("fieldset");
   const entered = form.elements;
+  const requestedView = new URLSearchParams(location.search).get("view");
   show("Checking sign-in …");
   try {
-    routeSession(await session());
+    routeSession(await session(), requestedView);
     return;
   } catch (error) {
     show(error.httpStatus === 401 ? "" : "Could not check the sign-in.", error.httpStatus !== 401);
@@ -207,7 +212,7 @@ async function login() {
       const current = validSession(result) ? result : await session();
       rememberLoginName(current, body.username);
       form.reset();
-      routeSession(current);
+      routeSession(current, requestedView);
     } catch (error) {
       if (error.httpStatus === 401) show("Invalid username or password.", true);
       else problem(error, "Could not sign in.");
@@ -252,7 +257,7 @@ async function operator(current) {
     root.hidden = false;
     activeUser(current);
     show();
-    await mountSurfaceOperator(root, { api, onUnauthorized: () => go("./"),
+    await mountSurfaceOperator(root, { api, onUnauthorized: openLogin,
       heading: byId("operator-title") });
     return;
   }
@@ -450,7 +455,7 @@ async function operator(current) {
         const levels = new Map(sample.channels.map(channel => [channel.id, channel.level_db]));
         for (const [id, card] of cards) updateLevel(card, levels.get(id));
       } catch (error) {
-        if (error.httpStatus === 401) return go("./");
+        if (error.httpStatus === 401) return openLogin();
         if (error.httpStatus === 404) return;
         for (const card of cards.values()) updateLevel(card, undefined);
       }
@@ -521,7 +526,7 @@ async function admin(current) {
   byId("new-user-slot").append(editorSlot);
   const { mountUserGrants, mountSurfaceAdmin } = await import("./accounts-surfaces.js");
   const grants = mountUserGrants(byId("user-surface-field"));
-  const catalog = mountSurfaceAdmin(byId("surface-admin"), { account, openLogin: () => go("./"), reloadCatalog });
+  const catalog = mountSurfaceAdmin(byId("surface-admin"), { account, openLogin, reloadCatalog });
   const rows = new Map();
   let users = [], areas = [], devices = [];
   let editing = null, busy = false;
@@ -864,7 +869,7 @@ async function admin(current) {
         try {
           await account("surface-grants", body);
         } catch (error) {
-          if (error.httpStatus === 401) go("./");
+          if (error.httpStatus === 401) openLogin();
           else show("Account saved. Its surface permissions still need to be saved.", true);
           return;
         }
