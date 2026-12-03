@@ -13,7 +13,7 @@ const messages = {
   "Disabled": "Deaktiviert",
   "Cancel": "Abbrechen",
   "Saving …": "Wird gespeichert …",
-  "The surface or its permissions changed. Reopen sharing to review the current settings.": "Die Oberfläche oder ihre Freigaben haben sich geändert. Öffne die Freigabe erneut, um die aktuellen Einstellungen zu prüfen.",
+  "The surface, area or account has changed. Reopen sharing to review the current permissions.": "Die Oberfläche, der Bereich oder das Konto hat sich geändert. Öffne die Freigabe erneut und prüfe die aktuellen Berechtigungen.",
   "Select a surface account and valid widget IDs.": "Wähle ein Oberflächenkonto und gültige Element-IDs aus.",
   "Select a configured area.": "Wähle einen eingerichteten Bereich aus.",
   "The surface grant limit has been reached.": "Die maximale Anzahl an Oberflächenfreigaben ist erreicht.",
@@ -227,6 +227,7 @@ export async function openSurfaceSharing(compiled, account, deviceId) {
   dialog.append(title, form);
   (document.fullscreenElement ?? document.body).append(dialog);
   let revision, recipients;
+  const scopeRevisions = new Map();
 
   async function load() {
     const [{ areas }, { users }, { surfaces }, { grants }] = await Promise.all(
@@ -238,6 +239,7 @@ export async function openSurfaceSharing(compiled, account, deviceId) {
     revision = record?.revision ?? "new";
     const compatible = areas.filter(area => (!deviceId || deviceId === area.device) &&
       (!compiled.requiredDevice || compiled.requiredDevice === area.device) && includesChannels(area, compiled));
+    for (const scope of compatible) scopeRevisions.set(scope.id, scope.scope_revision);
     const selectedArea = compatible.find(item => item.id === record?.area) ?? (compatible.length === 1 && compatible[0]);
     options(area, "Choose an area", compatible.map(item => [item.id, item.name]), selectedArea?.id);
     fields.append(labelled("Area", area));
@@ -251,7 +253,8 @@ export async function openSurfaceSharing(compiled, account, deviceId) {
       if (user.enabled === false) choices.group.querySelector("legend").append(el("small", "Disabled"));
       accounts.append(choices.group);
       // The store prunes vanished elements. Send the original grant when the remaining selection is edited.
-      return { username: user.username, previous, initial: choices.selection(), selection: choices.selection };
+      return { username: user.username, revision: user.recipient_revision,
+        previous, initial: choices.selection(), selection: choices.selection };
     });
     if (!recipients.length) accounts.append(el("small", "No surface accounts. Create one under Users to grant access."));
     fields.append(accounts);
@@ -274,14 +277,18 @@ export async function openSurfaceSharing(compiled, account, deviceId) {
         feedback.textContent = tr("Saving …");
         feedback.dataset.state = "";
         try {
+          const scope = scopeRevisions.get(area.value);
+          if (!scope) throw new Error("Could not load control surfaces.");
           const changes = [];
           for (const recipient of recipients) {
             const widgets = recipient.selection();
             if (!sameWidgets(widgets, recipient.initial)) {
-              changes.push([recipient.username, recipient.previous.join(","), widgets.join(",")].join(":"));
+              if (!recipient.revision) throw new Error("Could not load control surfaces.");
+              changes.push([recipient.username, recipient.revision, recipient.previous.join(","), widgets.join(",")].join(":"));
             }
           }
-          await account("surfaces", { action: "share", ...publication(compiled, area.value), revision, grants: changes.join("\n") });
+          await account("surfaces", { action: "share", ...publication(compiled, area.value),
+            revision, scope_revision: scope, grants: changes.join("\n") });
           dialog.close("shared");
         } catch (error) {
           if (error.httpStatus === 401 || error.httpStatus === 403) {
@@ -290,7 +297,7 @@ export async function openSurfaceSharing(compiled, account, deviceId) {
           }
           fields.disabled = save.disabled = cancel.disabled = false;
           const fallback = error.httpStatus === 409
-            ? "The surface or its permissions changed. Reopen sharing to review the current settings."
+            ? "The surface, area or account has changed. Reopen sharing to review the current permissions."
             : "Could not update the surface.";
           feedback.textContent = tr(Object.hasOwn(messages, error.message) ? error.message : fallback);
           feedback.dataset.state = "error";

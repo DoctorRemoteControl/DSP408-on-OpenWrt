@@ -88,6 +88,7 @@ const messages = {
   "Could not load accounts and areas.": "Konten und Bereiche konnten nicht geladen werden.",
   "Saving …": "Wird gespeichert …",
   "Account saved.": "Konto gespeichert.",
+  "The selected account has changed. Reload and try again.": "Das gewählte Konto hat sich geändert. Aktualisiere die Liste und versuche es erneut.",
   "Reload to review the current surface permissions before saving again.": "Aktualisiere die Liste und prüfe die aktuellen Oberflächenfreigaben, bevor du erneut speicherst.",
   "Account saved. Its surface permissions still need to be saved.": "Konto gespeichert. Seine Oberflächenfreigaben müssen noch gespeichert werden.",
   "Area saved.": "Bereich gespeichert.",
@@ -736,7 +737,10 @@ async function admin(current) {
     users = userData.users;
     areas = areaData.areas;
     devices = registry.devices;
-    if (editing && !users.some(user => user.username === editing.username)) closeUser();
+    if (editing) {
+      const current = users.find(user => user.username === editing.username);
+      if (!current || current.recipient_revision !== editing.recipient_revision) closeUser();
+    }
     userAreas();
     areaDevices();
     renderAreas();
@@ -847,8 +851,9 @@ async function admin(current) {
     show("Saving …");
     try {
       if (payload) {
-        await account("users", payload);
-        const record = { username, role, area, enabled };
+        if (editing?.recipient_revision) payload.recipient_revision = editing.recipient_revision;
+        const saved = await account("users", payload);
+        const record = { username, role, area, enabled, recipient_revision: saved.recipient_revision };
         if (!editing) {
           editing = record;
           users.push(record);
@@ -870,13 +875,14 @@ async function admin(current) {
           body.revision = change.revision;
           body.previous = change.previous.join(",");
         }
+        if (editing?.recipient_revision) body.recipient_revision = editing.recipient_revision;
         if (change.widgets.length) body.widgets = change.widgets.join(",");
         try {
           await account("surface-grants", body);
         } catch (error) {
           if (error.httpStatus === 401) openLogin();
           else if (error.httpStatus === 409 && ["The published surface has changed. Reload and try again.",
-            "The surface grant has changed. Reload and try again."].includes(error.message)) {
+            "The surface grant has changed. Reload and try again.", "The selected account has changed. Reload and try again."].includes(error.message)) {
             show("Reload to review the current surface permissions before saving again.", true);
           } else show("Account saved. Its surface permissions still need to be saved.", true);
           return;
@@ -957,7 +963,9 @@ async function admin(current) {
   });
   byId("delete-user").addEventListener("click", () => {
     if (!busy && editing && editing.username !== current.username && confirm(tr("Delete account {0}?", editing.username))) {
-      void mutate("users", { action: "delete", username: editing.username }, "Account deleted.", "Could not delete the account.");
+      const payload = { action: "delete", username: editing.username };
+      if (editing.recipient_revision) payload.recipient_revision = editing.recipient_revision;
+      void mutate("users", payload, "Account deleted.", "Could not delete the account.");
     }
   });
   reload.addEventListener("click", refresh);

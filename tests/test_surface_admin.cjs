@@ -7,6 +7,8 @@ const { chromium } = require("playwright-core");
 const routerWeb = path.resolve(__dirname, "../web");
 const assets = process.env.DSP408_SURFACE_ASSETS ?? routerWeb;
 const origin = "https://c50.test";
+const operatorRevision = "1".repeat(64);
+const newRecipientRevision = "f".repeat(64);
 
 function surface(id, name) {
   return { version: 1, id, name, columns: 2, scenes: [], profile: {
@@ -25,8 +27,9 @@ async function openAdmin(t, { published = [], granted = [], staff = [], otherAre
   page.setDefaultTimeout(7500);
   const grantWrites = [], changes = [];
   const users = [{ username: "dsp", role: "admin", enabled: true, bootstrap: true },
-    { username: "operator", role: "surface", enabled: true, area: "" }, ...staff.map(username => ({ username, role: "surface", enabled: true, area: "" }))];
-  const area = { id: "stage", device: "rack", name: "Stage rack", channels: "Out1", min_gain: -40, max_gain: 0 };
+    { username: "operator", role: "surface", enabled: true, area: "", recipient_revision: operatorRevision },
+    ...staff.map((username, index) => ({ username, role: "surface", enabled: true, area: "", recipient_revision: String(index + 2).repeat(64) }))];
+  const area = { id: "stage", scope_revision: "c".repeat(64), device: "rack", name: "Stage rack", channels: "Out1", min_gain: -40, max_gain: 0 };
   const areas = [area, ...otherAreas];
   if (session) users.push({ ...session, enabled: true, area: "" });
   await page.route(origin + "/**", async route => {
@@ -43,12 +46,18 @@ async function openAdmin(t, { published = [], granted = [], staff = [], otherAre
             rejectGrantOnce = undefined;
             return route.fulfill({ status: 409, json: { error: "Could not set the grant." } });
           }
+          if (body.recipient_revision && users.find(user => user.username === body.username)?.recipient_revision !== body.recipient_revision) {
+            return route.fulfill({ status: 409, json: { error: "The selected account has changed. Reload and try again." } });
+          }
           const index = granted.findIndex(grant => grant.username === body.username && grant.surface === body.id);
           if (index >= 0) granted.splice(index, 1);
           if (body.action === "save") granted.push({ username: body.username, surface: body.id, widgets: body.widgets.split(",") });
         } else if (op === "users") {
           changes.push(body);
           const user = users.find(item => item.username === body.username);
+          if (body.recipient_revision && user?.recipient_revision !== body.recipient_revision) {
+            return route.fulfill({ status: 409, json: { error: "The selected account has changed. Reload and try again." } });
+          }
           if (body.action === "create" && user) return route.fulfill({ status: 409 });
           if (body.action === "create" || body.action === "save") {
             const enabled = body.enabled === undefined ? user.enabled : body.enabled === "1";
@@ -58,6 +67,11 @@ async function openAdmin(t, { published = [], granted = [], staff = [], otherAre
           } else if (body.action === "enabled" && user) user.enabled = body.enabled === "1";
           else if (body.action === "delete" && user) users.splice(users.indexOf(user), 1);
           else if (body.action !== "password") return route.fulfill({ status: 400 });
+          const saved = users.find(user => user.username === body.username);
+          if (saved?.role === "surface") {
+            saved.recipient_revision = newRecipientRevision;
+            return route.fulfill({ json: { ok: true, recipient_revision: newRecipientRevision } });
+          }
         } else if (op === "areas") {
           const index = areas.findIndex(area => area.id === body.id);
           if (body.action === "create" && index >= 0) return route.fulfill({ status: 409 });
@@ -84,7 +98,7 @@ async function openAdmin(t, { published = [], granted = [], staff = [], otherAre
   const panel = page.locator("#surface-admin");
   await page.getByRole("button", { name: "Edit operator", exact: true }).waitFor().catch(async error => assert.fail([error.message, ...errors,
     await page.locator("[data-account-status]").textContent()].join("\n")));
-  return { page, panel, published, granted, grantWrites, changes, errors };
+  return { page, panel, published, granted, grantWrites, changes, users, errors };
 }
 
 test("an administrator publishes surfaces and grants selected widgets to an existing account inline", async t => {
@@ -246,7 +260,50 @@ test("an account grant update uses the revision and the explicit selection the a
   await page.getByRole("button", { name: "Save account" }).click();
   await page.locator("#user-form").waitFor({ state: "hidden" });
   assert.deepEqual(grantWrites, [{ id: "stage", action: "save", username: "operator", previous: "meter",
-    revision: "a".repeat(64), widgets: "master,meter" }]);
+    revision: "a".repeat(64), recipient_revision: operatorRevision, widgets: "master,meter" }]);
+});
+
+test("the password and grant edits use their corresponding recipient revisions", async t => {
+  const { page, changes, grantWrites } = await openAdmin(t, {
+    published: [{ id: "stage", area: "stage", revision: "a".repeat(64), surface: surface("stage", "Stage") }],
+  });
+  await page.getByRole("button", { name: "Edit operator" }).click();
+  const user = page.locator("#user-form");
+  await user.getByLabel("New password").fill("changed-surface-password");
+  await user.getByRole("checkbox", { name: "Stage", exact: true }).check();
+  await user.getByRole("button", { name: "Save account" }).click();
+  await user.waitFor({ state: "hidden" });
+  assert.equal(changes[0].recipient_revision, operatorRevision);
+  assert.equal(grantWrites[0].recipient_revision, newRecipientRevision);
+});
+
+test("refreshing after an account is replaced discards its stale grant draft", async t => {
+  const { page, users, granted } = await openAdmin(t, {
+    published: [{ id: "stage", area: "stage", revision: "a".repeat(64), surface: surface("stage", "Stage") }],
+  });
+  const edit = page.getByRole("button", { name: "Edit operator" });
+  await edit.click();
+  const user = page.locator("#user-form");
+  await user.getByRole("checkbox", { name: "Stage", exact: true }).check();
+  users.find(user => user.username === "operator").recipient_revision = newRecipientRevision;
+  await user.getByRole("button", { name: "Save account" }).click();
+  await page.getByRole("status").getByText(/Reload to review/).waitFor();
+  assert.deepEqual(granted, []);
+  await page.getByRole("button", { name: "Refresh" }).click();
+  await user.waitFor({ state: "hidden" });
+  await edit.click();
+  assert.equal(await user.getByRole("checkbox", { name: "Stage", exact: true }).isChecked(), false);
+});
+
+test("deleting an opened surface account cannot remove a replacement with the same username", async t => {
+  const { page, users } = await openAdmin(t);
+  await page.getByRole("button", { name: "Edit operator" }).click();
+  users.find(user => user.username === "operator").recipient_revision = newRecipientRevision;
+  page.once("dialog", dialog => dialog.accept());
+  const removal = page.waitForResponse(response => response.url().endsWith("/account/users") && response.request().method() === "POST");
+  await page.getByRole("button", { name: "Delete operator" }).click();
+  assert.equal((await removal).status(), 409);
+  assert.ok(users.some(user => user.username === "operator"));
 });
 
 async function launchSharing(page, draft) {
@@ -278,7 +335,8 @@ test("sharing an edited surface submits one conditional publication for several 
     granted: [{ username: "operator", surface: "stage", widgets: ["master", "retired"] },
       { username: "monitor", surface: "stage", widgets: ["meter"] }],
     otherAreas: [{ id: "wrong-channel", device: "rack", name: "Monitor", channels: "Out2" },
-      { id: "other-rack", device: "rack2", name: "Other rack", channels: "*" }],
+      { id: "other-rack", device: "rack2", name: "Other rack", channels: "*" },
+      { id: "backup", device: "rack", name: "Backup stage", channels: "*", scope_revision: "d".repeat(64) }],
   });
   const writes = [];
   let reject = true;
@@ -295,8 +353,9 @@ test("sharing an edited surface submits one conditional publication for several 
   const modal = await launchSharing(page, draft);
   const area = modal.getByLabel("Area", { exact: true });
   await area.waitFor();
-  assert.deepEqual(await area.locator("option").evaluateAll(options => options.map(option => option.value).filter(Boolean)), ["stage"]);
+  assert.deepEqual(await area.locator("option").evaluateAll(options => options.map(option => option.value).filter(Boolean)), ["stage", "backup"]);
   assert.equal(await area.inputValue(), "stage");
+  await area.selectOption("backup");
   assert.equal(await modal.getByRole("checkbox", { name: "dsp", exact: true }).count(), 0);
   const operator = modal.getByRole("group", { name: "operator", exact: true });
   const helper = modal.getByRole("group", { name: "helper", exact: true });
@@ -318,8 +377,9 @@ test("sharing an edited surface submits one conditional publication for several 
   assert.deepEqual(writes[1], writes[0]);
   const { json, ...posted } = writes[1];
   assert.deepEqual(JSON.parse(json).widgets.map(w => w.id), ["master", "meter", "new-meter"]);
-  assert.deepEqual(posted, { action: "share", area: "stage", id: "stage", revision: "b".repeat(64),
-    policy: "master,gain,Out1,-60,12", grants: "operator:master,retired:master,meter\nhelper::master,meter,new-meter" });
+  assert.deepEqual(posted, { action: "share", area: "backup", scope_revision: "d".repeat(64), id: "stage", revision: "b".repeat(64),
+    policy: "master,gain,Out1,-60,12",
+    grants: `operator:${operatorRevision}:master,retired:master,meter\nhelper:${"3".repeat(64)}::master,meter,new-meter` });
   await launchSharing(page, draft);
   await page.keyboard.press("Escape");
   assert.equal(await page.evaluate(() => window.shareResult), false);
