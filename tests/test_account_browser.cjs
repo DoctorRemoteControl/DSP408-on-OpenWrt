@@ -7,6 +7,7 @@ const path = require("node:path");
 const { createInterface } = require("node:readline");
 const test = require("node:test");
 const tls = require("node:tls");
+const { setTimeout: delay } = require("node:timers/promises");
 const { chromium } = require("playwright-core");
 
 test("native account sessions route all five roles and enforce Anna's selected outputs and −6 dB ceiling", async t => {
@@ -191,16 +192,19 @@ test("native account sessions route all five roles and enforce Anna's selected o
   const session = (await api("account/session")).data;
   assert.equal(session.area.max_gain, -6);
   assert.equal((await api("account/users")).status, 403);
-  const ready = await page.waitForFunction(async () => {
-    const response = await fetch("/cgi-bin/dsp/v1/devices/default/cached-status", {
-      headers: { "X-HTTP-Method-Override": "GET" }, cache: "no-store",
-    });
-    if (!response.ok) return false;
-    const snapshot = await response.json();
-    return snapshot.state === "ready" && snapshot.settings_version ? snapshot : false;
-  }, null, { polling: 150, timeout: 10000 });
-  const snapshot = await ready.jsonValue();
-  const gain = { channel: "Out8", value: "-5", settings_version: snapshot.settings_version, readback: "1" };
+  // Await each real CGI response while the fixture's broker synchronizes.
+  const deadline = Date.now() + 10000;
+  let revision;
+  do {
+    const { status, data } = await api("devices/default/cached-status");
+    if (status === 200 && data.state === "ready" && typeof data.settings_version === "string") {
+      revision = data.settings_version;
+      break;
+    }
+    await delay(150);
+  } while (Date.now() < deadline);
+  assert.match(revision ?? "", /^[1-9][0-9]{0,18}$/, "The broker must supply a ready settings revision");
+  const gain = { channel: "Out8", value: "-5", settings_version: revision, readback: "1" };
   assert.equal((await api("devices/default/gain", gain)).status, 403);
   assert.equal((await api("devices/default/gain", { ...gain, channel: "Out7", value: "-6" })).status, 403);
   const permitted = await api("devices/default/gain", { ...gain, value: "-6" });
