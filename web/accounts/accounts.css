@@ -451,8 +451,9 @@ main.operator-content {
   gap: .2rem .55rem;
 }
 
-#user-surface-field .user-grant-group {
-  padding: .35rem .65rem;
+.account-card .user-grant-group {
+  display: block;
+  padding: .2rem .65rem .45rem;
   border: 1px solid var(--line);
 }
 
@@ -460,6 +461,58 @@ main.operator-content {
   margin: 0;
   padding: 0 .25rem;
   overflow-wrap: anywhere;
+}
+
+.user-grant-group legend .account-check {
+  display: inline-flex;
+  vertical-align: middle;
+}
+
+.user-grant-group code, .user-grant-group legend small {
+  color: var(--muted);
+  font-size: .83em;
+  font-weight: normal;
+  overflow-wrap: anywhere;
+}
+
+.user-grant-group legend :is(code, small) {
+  margin-inline-start: .55rem;
+}
+
+.user-grant-group summary {
+  padding: .4rem 0;
+  cursor: pointer;
+}
+
+.surface-grant-elements .account-check span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.surface-grant-elements code {
+  display: block;
+}
+
+dialog.surface-sharing {
+  color: var(--text);
+  width: min(32rem, calc(100% - 1rem));
+  max-width: 100%;
+  max-height: calc(100dvh - 1rem);
+  box-sizing: border-box;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.surface-sharing::backdrop {
+  background: var(--dialog-shadow);
+}
+
+.surface-sharing h2 {
+  overflow-wrap: anywhere;
+}
+
+.surface-recipients > legend {
+  margin-bottom: .35rem;
 }
 
 #delete-user {

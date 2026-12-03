@@ -2,6 +2,21 @@ import { formatMessage, language } from "./i18n.js";
 import { compileSurface } from "./surface-layout.js";
 
 const messages = {
+  "Choose elements": "Elemente auswählen",
+  "Loading …": "Wird geladen …",
+  "No elements.": "Keine Elemente.",
+  "Share surface": "Oberfläche freigeben",
+  "Share {0}": "{0} freigeben",
+  "Surface accounts": "Oberflächenkonten",
+  "No surface accounts. Create one under Users to grant access.": "Keine Oberflächenkonten vorhanden. Erstelle unter Benutzer ein Konto für die Freigabe.",
+  "No compatible area. Check the device and channels under Users.": "Kein passender Bereich vorhanden. Prüfe Gerät und Kanäle unter Benutzer.",
+  "Disabled": "Deaktiviert",
+  "Cancel": "Abbrechen",
+  "Saving …": "Wird gespeichert …",
+  "The surface or its permissions changed. Reopen sharing to review the current settings.": "Die Oberfläche oder ihre Freigaben haben sich geändert. Öffne die Freigabe erneut, um die aktuellen Einstellungen zu prüfen.",
+  "Select a surface account and valid widget IDs.": "Wähle ein Oberflächenkonto und gültige Element-IDs aus.",
+  "Select a configured area.": "Wähle einen eingerichteten Bereich aus.",
+  "The surface grant limit has been reached.": "Die maximale Anzahl an Oberflächenfreigaben ist erreicht.",
   "New published surface": "Neue veröffentlichte Oberfläche",
   "Select a published surface": "Veröffentlichte Oberfläche auswählen",
   "Publish surface": "Oberfläche veröffentlichen",
@@ -59,19 +74,64 @@ function options(select, placeholder, items, selected = select.value) {
   select.value = items.some(([value]) => value === selected) ? selected : "";
 }
 
-function widgetChoices(checks, record, selected = []) {
-  const allowed = new Set(selected);
-  checks.replaceChildren(...(record?.surface.widgets ?? []).map(widget => {
-    const checkbox = el("input");
-    checkbox.type = "checkbox";
-    checkbox.value = widget.id;
-    checkbox.checked = allowed.has(widget.id);
-    const label = el("label", undefined, "account-check");
-    const text = el("span");
-    text.textContent = widget.label;
-    label.append(checkbox, text);
-    return label;
-  }));
+function sameWidgets(first, second) {
+  const ids = new Set(second);
+  return first.length === ids.size && first.every(id => ids.has(id));
+}
+
+function choiceCaption(name, id, duplicate) {
+  const caption = el("span");
+  caption.textContent = name;
+  caption.title = id;
+  if (duplicate) {
+    const code = el("code");
+    code.textContent = id;
+    caption.append(" ", code);
+  }
+  return caption;
+}
+
+// Used for both a surface in the account form and a recipient in the sharing dialog.
+function grantChoices(title, widgets, selected, id = title, duplicate = false) {
+  const group = el("fieldset", undefined, "user-grant-group");
+  group.setAttribute("aria-label", duplicate ? title + " " + id : title);
+  const legend = el("legend");
+  const whole = el("input");
+  whole.type = "checkbox";
+  whole.value = id;
+  whole.disabled = !widgets.length;
+  const label = el("label", undefined, "account-check");
+  label.append(whole, choiceCaption(title, id, duplicate));
+  legend.append(label);
+
+  const details = el("details");
+  const summary = el("summary", "Choose elements");
+  const list = el("div", undefined, "surface-grant-elements");
+  const inputs = widgets.map(widget => {
+    const input = el("input");
+    input.type = "checkbox";
+    input.value = widget.id;
+    input.checked = selected.includes(widget.id);
+    const duplicateLabel = widgets.some(other => other !== widget && other.label === widget.label);
+    const choice = el("label", undefined, "account-check");
+    choice.append(input, choiceCaption(widget.label, widget.id, duplicateLabel));
+    list.append(choice);
+    return input;
+  });
+  const selection = () => inputs.filter(input => input.checked).map(input => input.value);
+  function updateWhole() {
+    const count = selection().length;
+    whole.checked = count > 0 && count === inputs.length;
+    whole.indeterminate = count > 0 && count < inputs.length;
+  }
+  whole.addEventListener("change", () => {
+    for (const input of inputs) input.checked = whole.checked;
+  });
+  list.addEventListener("change", updateWhole);
+  updateWhole();
+  details.append(summary, list);
+  group.append(legend, widgets.length ? details : el("small", "No elements."));
+  return { group, selection };
 }
 
 // A change is one user's complete widget selection for one published surface.
@@ -85,12 +145,10 @@ export function mountUserGrants(root) {
 
   function changes() {
     const changed = [];
-    for (const [id, checks] of groups) {
-      const saved = new Set(savedWidgets(id));
-      const inputs = [...checks.querySelectorAll("input")];
-      if (inputs.some(input => input.checked !== saved.has(input.value))) {
-        changed.push({ id, widgets: inputs.filter(input => input.checked).map(input => input.value) });
-      }
+    for (const { id, revision } of records ?? []) {
+      const previous = savedWidgets(id);
+      const widgets = groups.get(id).selection();
+      if (!sameWidgets(previous, widgets)) changed.push({ id, revision, previous, widgets });
     }
     return changed;
   }
@@ -103,14 +161,15 @@ export function mountUserGrants(root) {
       return;
     }
     for (const record of records) {
-      const group = el("fieldset", undefined, "user-grant-group");
-      const legend = el("legend");
-      legend.textContent = record.surface.name;
-      const checks = el("div", undefined, "surface-grant-elements");
-      widgetChoices(checks, record, draft.find(change => change.id === record.id)?.widgets ?? savedWidgets(record.id));
-      group.append(legend, checks);
-      root.append(group);
-      groups.set(record.id, checks);
+      const pending = draft.find(change => change.id === record.id);
+      const saved = savedWidgets(record.id);
+      // Restore an unsaved draft only if the publication and its saved grant still match.
+      const current = pending && pending.revision === record.revision && sameWidgets(pending.previous, saved);
+      const { name, widgets } = record.surface;
+      const duplicate = records.some(other => other !== record && other.surface.name === name);
+      const choices = grantChoices(name, widgets, current ? pending.widgets : saved, record.id, duplicate);
+      root.append(choices.group);
+      groups.set(record.id, choices);
     }
   }
 
@@ -133,6 +192,116 @@ export function mountUserGrants(root) {
       return [...new Set((records ?? []).filter(record => ids.includes(record.id)).map(record => record.area))];
     },
   };
+}
+
+function publication(compiled, area) {
+  const json = JSON.stringify(compiled.surface);
+  if (new TextEncoder().encode(json).length > 65536) throw new Error("The JSON file is larger than 64 KiB.");
+  const policy = compiled.policy.map(rule => [rule.widget, rule.operation, rule.channel, rule.min, rule.max].join(",")).join("\n");
+  return { id: compiled.surface.id, area, json, policy };
+}
+
+function includesChannels(area, compiled) {
+  const channels = area.channels.split(",");
+  return channels.includes("*") || compiled.channels.every(channel => channels.includes(channel));
+}
+
+export async function openSurfaceSharing(compiled, account, deviceId) {
+  const { surface } = compiled;
+  const dialog = el("dialog", undefined, "account-card surface-sharing");
+  const title = el("h2");
+  title.textContent = tr("Share {0}", surface.name);
+  dialog.setAttribute("aria-label", title.textContent);
+  const form = el("form");
+  const fields = el("fieldset");
+  const area = el("select");
+  area.required = true;
+  const feedback = el("p", "Loading …", "account-feedback");
+  feedback.setAttribute("role", "status");
+  const buttons = el("div", undefined, "account-actions");
+  const save = action("Share surface", "submit");
+  save.disabled = true;
+  const cancel = action("Cancel");
+  buttons.append(save, cancel);
+  form.append(fields, feedback, buttons);
+  dialog.append(title, form);
+  (document.fullscreenElement ?? document.body).append(dialog);
+  let revision, recipients;
+
+  async function load() {
+    const [{ areas }, { users }, { surfaces }, { grants }] = await Promise.all(
+      ["areas", "users", "surfaces", "surface-grants"].map(resource => account(resource)));
+    if (!dialog.open) return;
+    if (![areas, users, surfaces, grants].every(Array.isArray)) throw new Error(tr("Could not load control surfaces."));
+
+    const record = surfaces.find(item => item.id === surface.id);
+    revision = record?.revision ?? "new";
+    const compatible = areas.filter(area => (!deviceId || deviceId === area.device) &&
+      (!compiled.requiredDevice || compiled.requiredDevice === area.device) && includesChannels(area, compiled));
+    const selectedArea = compatible.find(item => item.id === record?.area) ?? (compatible.length === 1 && compatible[0]);
+    options(area, "Choose an area", compatible.map(item => [item.id, item.name]), selectedArea?.id);
+    fields.append(labelled("Area", area));
+    if (!compatible.length) fields.append(el("small", "No compatible area. Check the device and channels under Users."));
+
+    const accounts = el("fieldset", undefined, "surface-recipients");
+    accounts.append(el("legend", "Surface accounts"));
+    recipients = users.filter(user => user.role === "surface").map(user => {
+      const previous = grants.find(grant => grant.surface === surface.id && grant.username === user.username)?.widgets ?? [];
+      const choices = grantChoices(user.username, surface.widgets, previous);
+      if (user.enabled === false) choices.group.querySelector("legend").append(el("small", "Disabled"));
+      accounts.append(choices.group);
+      // The store prunes vanished elements. Send the original grant when the remaining selection is edited.
+      return { username: user.username, previous, initial: choices.selection(), selection: choices.selection };
+    });
+    if (!recipients.length) accounts.append(el("small", "No surface accounts. Create one under Users to grant access."));
+    fields.append(accounts);
+    feedback.textContent = "";
+    save.disabled = !compatible.length;
+    area.focus();
+  }
+
+  try {
+    dialog.showModal();
+    return await new Promise((resolve, reject) => {
+      dialog.addEventListener("close", () => resolve(dialog.returnValue === "shared"), { once: true });
+      cancel.addEventListener("click", () => dialog.close());
+      dialog.addEventListener("cancel", event => { if (fields.disabled) event.preventDefault(); });
+      void load().catch(error => { if (dialog.open) reject(error); });
+      form.addEventListener("submit", async event => {
+        event.preventDefault();
+        if (save.disabled || !area.value) return;
+        fields.disabled = save.disabled = cancel.disabled = true;
+        feedback.textContent = tr("Saving …");
+        feedback.dataset.state = "";
+        try {
+          const changes = [];
+          for (const recipient of recipients) {
+            const widgets = recipient.selection();
+            if (!sameWidgets(widgets, recipient.initial)) {
+              changes.push([recipient.username, recipient.previous.join(","), widgets.join(",")].join(":"));
+            }
+          }
+          await account("surfaces", { action: "share", ...publication(compiled, area.value), revision, grants: changes.join("\n") });
+          dialog.close("shared");
+        } catch (error) {
+          if (error.httpStatus === 401 || error.httpStatus === 403) {
+            reject(error);
+            return;
+          }
+          fields.disabled = save.disabled = cancel.disabled = false;
+          const fallback = error.httpStatus === 409
+            ? "The surface or its permissions changed. Reopen sharing to review the current settings."
+            : "Could not update the surface.";
+          feedback.textContent = tr(Object.hasOwn(messages, error.message) ? error.message : fallback);
+          feedback.dataset.state = "error";
+          save.focus();
+        }
+      });
+    });
+  } finally {
+    if (dialog.open) dialog.close();
+    dialog.remove();
+  }
 }
 
 export function mountSurfaceAdmin(root, { account, openLogin, reloadCatalog }) {
@@ -202,17 +371,13 @@ export function mountSurfaceAdmin(root, { account, openLogin, reloadCatalog }) {
       const compiled = compileSurface(JSON.parse(input.value));
       const scope = areas.find(item => item.id === area.value);
       if (!scope) throw new Error("Choose an area");
-      const channels = scope.channels.split(",");
-      if (!channels.includes("*") && compiled.channels.some(channel => !channels.includes(channel)))
+      if (!includesChannels(scope, compiled))
         throw new Error("The selected area does not include every DSP channel used by the surface.");
       if (compiled.requiredDevice && compiled.requiredDevice !== scope.device) throw new Error("The surface is bound to another DSP.");
       const { id } = compiled.surface;
-      const json = JSON.stringify(compiled.surface);
-      if (new TextEncoder().encode(json).length > 65536) throw new Error("The JSON file is larger than 64 KiB.");
       if (records.some(record => record.id === id) &&
           !confirm(tr("Replace the published surface {0}? Existing grants for matching elements still apply.", compiled.surface.name))) return;
-      const policy = compiled.policy.map(rule => [rule.widget, rule.operation, rule.channel, rule.min, rule.max].join(",")).join("\n");
-      await account("surfaces", { action: "save", id, area: scope.id, json, policy });
+      await account("surfaces", { action: "save", ...publication(compiled, scope.id) });
       await reloadCatalog();
       published.value = id;
       editPublished();

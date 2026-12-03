@@ -88,6 +88,7 @@ const messages = {
   "Could not load accounts and areas.": "Konten und Bereiche konnten nicht geladen werden.",
   "Saving …": "Wird gespeichert …",
   "Account saved.": "Konto gespeichert.",
+  "Reload to review the current surface permissions before saving again.": "Aktualisiere die Liste und prüfe die aktuellen Oberflächenfreigaben, bevor du erneut speicherst.",
   "Account saved. Its surface permissions still need to be saved.": "Konto gespeichert. Seine Oberflächenfreigaben müssen noch gespeichert werden.",
   "Area saved.": "Bereich gespeichert.",
   "Account deleted.": "Konto gelöscht.",
@@ -865,12 +866,19 @@ async function admin(current) {
       }
       for (const change of draft) {
         const body = { action: change.widgets.length ? "save" : "delete", username, id: change.id };
+        if (change.revision) {
+          body.revision = change.revision;
+          body.previous = change.previous.join(",");
+        }
         if (change.widgets.length) body.widgets = change.widgets.join(",");
         try {
           await account("surface-grants", body);
         } catch (error) {
           if (error.httpStatus === 401) openLogin();
-          else show("Account saved. Its surface permissions still need to be saved.", true);
+          else if (error.httpStatus === 409 && ["The published surface has changed. Reload and try again.",
+            "The surface grant has changed. Reload and try again."].includes(error.message)) {
+            show("Reload to review the current surface permissions before saving again.", true);
+          } else show("Account saved. Its surface permissions still need to be saved.", true);
           return;
         }
         grants.saved(username, change);

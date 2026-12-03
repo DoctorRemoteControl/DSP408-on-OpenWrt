@@ -16,18 +16,18 @@ function surface(id, name) {
     { id: "meter", type: "meter", channel: "Out1", label: "Level" }] };
 }
 
-async function openAdmin(t, { published = [], rejectGrantOnce, session } = {}) {
+async function openAdmin(t, { published = [], granted = [], staff = [], otherAreas = [], rejectGrantOnce, session } = {}) {
   const chrome = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
   t.after(() => chrome.close());
   const page = await chrome.newPage({ viewport: { width: 390, height: 800 } });
   const errors = [];
   page.on("pageerror", error => errors.push(error.message));
   page.setDefaultTimeout(7500);
-  const granted = [], grantWrites = [], changes = [];
+  const grantWrites = [], changes = [];
   const users = [{ username: "dsp", role: "admin", enabled: true, bootstrap: true },
-    { username: "operator", role: "surface", enabled: true, area: "" }];
+    { username: "operator", role: "surface", enabled: true, area: "" }, ...staff.map(username => ({ username, role: "surface", enabled: true, area: "" }))];
   const area = { id: "stage", device: "rack", name: "Stage rack", channels: "Out1", min_gain: -40, max_gain: 0 };
-  const areas = [area];
+  const areas = [area, ...otherAreas];
   if (session) users.push({ ...session, enabled: true, area: "" });
   await page.route(origin + "/**", async route => {
     const request = route.request();
@@ -38,7 +38,7 @@ async function openAdmin(t, { published = [], rejectGrantOnce, session } = {}) {
         const body = Object.fromEntries(new URLSearchParams(request.postData()));
         if (op === "surfaces") published.push({ id: body.id, area: body.area, surface: JSON.parse(body.json), policy: body.policy });
         else if (op === "surface-grants") {
-          grantWrites.push(body.id);
+          grantWrites.push(body);
           if (body.id === rejectGrantOnce) {
             rejectGrantOnce = undefined;
             return route.fulfill({ status: 409, json: { error: "Could not set the grant." } });
@@ -106,7 +106,14 @@ test("an administrator publishes surfaces and grants selected widgets to an exis
   const user = page.locator("#user-form");
   const stage = user.getByRole("group", { name: "Stage", exact: true });
   const bar = user.getByRole("group", { name: "Bar", exact: true });
-  await stage.getByRole("checkbox", { name: "Master", exact: true }).check();
+  const wholeStage = stage.getByRole("checkbox", { name: "Stage", exact: true });
+  assert.equal(await stage.locator("details").getAttribute("open"), null);
+  await wholeStage.check();
+  await stage.locator("summary").click();
+  assert.ok(await stage.getByRole("checkbox", { name: "Master", exact: true }).isChecked());
+  await stage.getByRole("checkbox", { name: "Level", exact: true }).uncheck();
+  assert.ok(await wholeStage.evaluate(input => input.indeterminate));
+  await bar.locator("summary").click();
   await bar.getByRole("checkbox", { name: "Level", exact: true }).check();
   const save = user.getByRole("button", { name: "Save account", exact: true });
   await save.click();
@@ -116,6 +123,8 @@ test("an administrator publishes surfaces and grants selected widgets to an exis
     { username: "operator", surface: "bar", widgets: ["meter"] },
   ]);
   await edit.click();
+  assert.equal(await stage.locator("details").getAttribute("open"), null);
+  await stage.locator("summary").click();
   assert.ok(await stage.getByRole("checkbox", { name: "Master", exact: true }).isChecked());
   assert.equal(await stage.getByRole("checkbox", { name: "Level", exact: true }).isChecked(), false);
   await stage.getByRole("checkbox", { name: "Master", exact: true }).uncheck();
@@ -190,8 +199,10 @@ test("a failed grant leaves the new account editable and retries only outstandin
   await user.getByLabel("Password", { exact: true }).fill("staff-password");
   await user.getByLabel("Permissions", { exact: true }).selectOption("surface");
   const choice = user.getByRole("group", { name: "Stage", exact: true }).getByRole("checkbox", { name: "Master", exact: true });
+  await user.getByRole("group", { name: "Stage", exact: true }).locator("summary").click();
   await choice.check();
   const barLevel = user.getByRole("group", { name: "Bar", exact: true }).getByRole("checkbox", { name: "Level", exact: true });
+  await user.getByRole("group", { name: "Bar", exact: true }).locator("summary").click();
   await barLevel.check();
   const save = user.getByRole("button", { name: "Save account", exact: true });
   const rejection = page.waitForResponse(response => response.url().includes("/surface-grants") && response.status() === 409);
@@ -202,7 +213,7 @@ test("a failed grant leaves the new account editable and retries only outstandin
   await save.click();
   await user.waitFor({ state: "hidden" });
   assert.equal(changes.length, 1);
-  assert.deepEqual(grantWrites, ["stage", "bar", "bar"]);
+  assert.deepEqual(grantWrites.map(write => write.id), ["stage", "bar", "bar"]);
   assert.deepEqual(granted, [{ username: "staff", surface: "stage", widgets: ["master"] },
     { username: "staff", surface: "bar", widgets: ["meter"] }]);
   assert.deepEqual(errors, []);
@@ -220,4 +231,130 @@ test("administrators can edit their own password while retaining access to admin
   await editor.getByRole("button", { name: "Save account", exact: true }).click();
   await editor.waitFor({ state: "hidden" });
   assert.deepEqual(changes, [{ action: "password", username: "another-admin", password: "replacement-admin-password" }]);
+});
+
+test("an account grant update uses the revision and the explicit selection the administrator opened", async t => {
+  const { page, grantWrites } = await openAdmin(t, {
+    published: [{ id: "stage", area: "stage", revision: "a".repeat(64), surface: surface("stage", "Stage") }],
+    granted: [{ username: "operator", surface: "stage", widgets: ["meter"] }],
+  });
+  await page.getByRole("button", { name: "Edit operator" }).click();
+  const group = page.getByRole("group", { name: "Stage", exact: true });
+  const whole = group.getByRole("checkbox", { name: "Stage", exact: true });
+  assert.ok(await whole.evaluate(input => input.indeterminate));
+  await whole.check();
+  await page.getByRole("button", { name: "Save account" }).click();
+  await page.locator("#user-form").waitFor({ state: "hidden" });
+  assert.deepEqual(grantWrites, [{ id: "stage", action: "save", username: "operator", previous: "meter",
+    revision: "a".repeat(64), widgets: "master,meter" }]);
+});
+
+async function launchSharing(page, draft) {
+  await page.evaluate(async draft => {
+    const { openSurfaceSharing } = await import("./accounts-surfaces.js");
+    const { compileSurface } = await import("./surface-layout.js");
+    const account = async (op, body) => {
+      const response = await fetch("./cgi-bin/dsp/v1/account/" + op,
+        body === undefined ? {} : { method: "POST", body: new URLSearchParams(body) });
+      const data = await response.json();
+      if (!response.ok) throw Object.assign(new Error(data.error), { httpStatus: response.status });
+      return data;
+    };
+    window.shareResult = openSurfaceSharing(compileSurface(draft), account, "rack");
+  }, draft);
+  const dialog = page.getByRole("dialog");
+  await dialog.waitFor();
+  return dialog;
+}
+
+test("sharing an edited surface submits one conditional publication for several accounts", async t => {
+  const old = surface("stage", "Stage");
+  old.widgets.push({ id: "retired", type: "meter", channel: "Out1", label: "Old" });
+  const draft = surface("stage", "Stage");
+  draft.widgets.push({ id: "new-meter", type: "meter", channel: "Out1", label: "Level" });
+  const { page, errors } = await openAdmin(t, {
+    published: [{ id: "stage", area: "stage", revision: "b".repeat(64), surface: old }],
+    staff: ["monitor", "helper"],
+    granted: [{ username: "operator", surface: "stage", widgets: ["master", "retired"] },
+      { username: "monitor", surface: "stage", widgets: ["meter"] }],
+    otherAreas: [{ id: "wrong-channel", device: "rack", name: "Monitor", channels: "Out2" },
+      { id: "other-rack", device: "rack2", name: "Other rack", channels: "*" }],
+  });
+  const writes = [];
+  let reject = true;
+  await page.route("**/account/surfaces", async route => {
+    if (route.request().method() === "GET") return route.fallback();
+    writes.push(Object.fromEntries(new URLSearchParams(route.request().postData())));
+    if (reject) {
+      reject = false;
+      return route.fulfill({ status: 409, json: { error: "Conflict" } });
+    }
+    await route.fulfill({ json: { ok: true } });
+  });
+
+  const modal = await launchSharing(page, draft);
+  const area = modal.getByLabel("Area", { exact: true });
+  await area.waitFor();
+  assert.deepEqual(await area.locator("option").evaluateAll(options => options.map(option => option.value).filter(Boolean)), ["stage"]);
+  assert.equal(await area.inputValue(), "stage");
+  assert.equal(await modal.getByRole("checkbox", { name: "dsp", exact: true }).count(), 0);
+  const operator = modal.getByRole("group", { name: "operator", exact: true });
+  const helper = modal.getByRole("group", { name: "helper", exact: true });
+  assert.ok(await operator.getByRole("checkbox", { name: "operator", exact: true }).evaluate(input => input.indeterminate));
+  assert.equal(await operator.locator("details").getAttribute("open"), null);
+  await operator.locator("summary").click();
+  assert.ok(await operator.getByRole("checkbox", { name: "Master", exact: true }).isChecked());
+  assert.equal(await operator.getByRole("checkbox", { name: "Level new-meter", exact: true }).isChecked(), false);
+  await operator.getByRole("checkbox", { name: "Level meter", exact: true }).check();
+  await helper.getByRole("checkbox", { name: "helper", exact: true }).check();
+  const save = modal.getByRole("button", { name: "Share surface", exact: true });
+  await save.click();
+  await modal.getByRole("status").getByText(/changed|update/i).waitFor();
+  assert.ok(await helper.getByRole("checkbox", { name: "helper", exact: true }).isChecked());
+  await save.click();
+  assert.equal(await page.evaluate(() => window.shareResult), true);
+  assert.equal(await modal.count(), 0);
+  assert.equal(writes.length, 2);
+  assert.deepEqual(writes[1], writes[0]);
+  const { json, ...posted } = writes[1];
+  assert.deepEqual(JSON.parse(json).widgets.map(w => w.id), ["master", "meter", "new-meter"]);
+  assert.deepEqual(posted, { action: "share", area: "stage", id: "stage", revision: "b".repeat(64),
+    policy: "master,gain,Out1,-60,12", grants: "operator:master,retired:master,meter\nhelper::master,meter,new-meter" });
+  await launchSharing(page, draft);
+  await page.keyboard.press("Escape");
+  assert.equal(await page.evaluate(() => window.shareResult), false);
+  assert.equal(writes.length, 2);
+  assert.deepEqual(errors, []);
+});
+
+test("cancelling while the sharing catalog loads leaves the editor open", async t => {
+  const { page, errors } = await openAdmin(t);
+  let release;
+  const delayed = new Promise(resolve => { release = resolve; });
+  await page.route("**/account/surfaces", async route => {
+    await delayed;
+    await route.fallback();
+  });
+  const result = await page.evaluate(async draft => {
+    const { openSurfaceSharing } = await import("./accounts-surfaces.js");
+    const { compileSurface } = await import("./surface-layout.js");
+    const account = async op => (await fetch("./cgi-bin/dsp/v1/account/" + op)).json();
+    const editor = document.createElement("dialog");
+    editor.setAttribute("aria-label", "Example editor");
+    document.body.append(editor);
+    editor.showModal();
+    window.shareResult = openSurfaceSharing(compileSurface(draft), account, "rack");
+    return document.querySelectorAll("dialog:modal").length;
+  }, surface("stage", "Stage"));
+  try {
+    assert.equal(result, 2);
+    await page.keyboard.press("Escape");
+    assert.equal(await page.evaluate(() => window.shareResult), false);
+  } finally {
+    release();
+  }
+  await page.waitForLoadState("networkidle");
+  assert.equal(await page.getByRole("dialog").count(), 1);
+  assert.ok(await page.getByRole("dialog", { name: "Example editor" }).isVisible());
+  assert.deepEqual(errors, []);
 });
