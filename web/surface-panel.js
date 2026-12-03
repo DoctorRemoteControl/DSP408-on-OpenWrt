@@ -1,6 +1,7 @@
 import { bindingMode, mappingOutputs, policyOperation } from "./mapping-parameters.js";
 import { controlValueFormatter, formatTargetValue, targetLabel } from "./surface-targets.js";
 import { locale, t } from "./i18n.js";
+import { faderPrecision } from "./fader-precision.js";
 import { rangeControl } from "./settings-faders.js";
 import { appendButton, displayDecimal, element, feedback, status } from "./settings-fields.js";
 
@@ -83,19 +84,8 @@ export function mountSurfacePlayer(root, { compiled, runtime, allowedWidgets, di
   const deviceLabel = element("p", "surface-device");
   headline.append(name, deviceLabel);
   const availability = element("span", "surface-device");
-  const enable = appendButton(toolbar, t("Enable live"), enableLive);
-  enable.classList.add("button-primary");
+  const retry = appendButton(toolbar, t("Read DSP values"), readSession, "refresh");
   toolbar.append(availability, menu);
-  const disable = appendButton(toolbar, t("Disable live"), () => {
-    const restoreFocus = document.activeElement === disable;
-    reset(positions);
-    feedback(result, "", "");
-    results.replaceChildren();
-    if (restoreFocus) menuToggle.focus();
-  });
-  disable.classList.add("surface-live-stop");
-  enable.dataset.surfaceEnable = "";
-  disable.dataset.surfaceDisable = "";
   menuBody.append(headline);
   if (tools) menuBody.append(tools);
   if (fullscreenToggle) {
@@ -129,6 +119,7 @@ export function mountSurfacePlayer(root, { compiled, runtime, allowedWidgets, di
   const renderReadings = [];
   const selections = new Map();
   const previewCards = new Map();
+  const precisionControls = new Map();
   for (const widget of shown) {
     const card = element("div", "surface-widget");
     card.dataset.surfaceWidget = widget.id;
@@ -176,11 +167,15 @@ export function mountSurfacePlayer(root, { compiled, runtime, allowedWidgets, di
       };
       const slider = rangeControl(definition, showPosition, () =>
         change(widget, { [widget.control]: slider.valueAsNumber }), {
-        positions: scenes.flatMap(({ values }) => Object.hasOwn(values, widget.control) ? [values[widget.control]] : []),
+        positions: [...(definition.min <= 0 && definition.max >= 0 ? [0] : []),
+          ...scenes.flatMap(({ values }) => Object.hasOwn(values, widget.control) ? [values[widget.control]] : [])],
       });
       slider.setAttribute("aria-label", widget.label);
       output.setAttribute("aria-hidden", "true");
-      card.append(slider);
+      const precision = faderPrecision(slider, { label: widget.label, step: definition.step, zeroLabel: format(0) });
+      precisionControls.set(widget.id, precision);
+      slider.addEventListener("input", precision.sync);
+      card.append(slider, precision.group);
       const modes = new Set(bindings.filter(binding => rules.get(widget.id).some(rule =>
         policyKey(rule) === bindingKey(binding))).map(bindingMode));
       if (modes.size) {
@@ -193,6 +188,7 @@ export function mountSurfacePlayer(root, { compiled, runtime, allowedWidgets, di
         slider.disabled = locked();
         slider.value = positions[widget.control];
         showPosition(positions[widget.control]);
+        precision.sync();
       });
       continue;
     }
@@ -231,6 +227,7 @@ export function mountSurfacePlayer(root, { compiled, runtime, allowedWidgets, di
       }
       const title = card.querySelector(widget.type === "button" ? "button:not(.surface-widget-edit)" : ".surface-widget-label");
       renderTileLabel(title, widget);
+      precisionControls.get(widget.id)?.rename(widget.label);
       card.querySelector("input[type=range],meter")?.setAttribute("aria-label", widget.label);
     }
   }
@@ -242,9 +239,7 @@ export function mountSurfacePlayer(root, { compiled, runtime, allowedWidgets, di
       t("Select DSP {0} for this surface.", requiredDevice) : device.label ?? t("No DSP selected");
     availability.hidden = ready || !bindings.length;
     availability.textContent = requiredDevice && requiredDevice !== device.deviceId ? deviceLabel.textContent : t("No DSP connected");
-    enable.hidden = !bindings.length || phase === "live";
-    enable.disabled = busy || !ready;
-    disable.hidden = phase !== "live";
+    retry.hidden = phase !== "error" || !ready;
     for (const draw of renderControls) draw();
   }
 
@@ -266,27 +261,23 @@ export function mountSurfacePlayer(root, { compiled, runtime, allowedWidgets, di
       });
   }
 
-  function reset(nextPositions = initial) {
+  function reset(nextPhase = "idle") {
     generation++;
     if (phase !== "idle" || busy) runtime.disarm();
-    phase = "idle";
+    phase = nextPhase;
     busy = false;
     capturedTargets = undefined;
-    positions = { ...nextPositions };
+    positions = { ...initial };
     renderState();
   }
 
-  function enableLive() {
-    sync();
-    if (!enable.disabled) void readSession(true);
-  }
-
-  async function readSession(activate) {
+  async function readSession() {
+    if (preview || destroyed || phase === "live" || busy || !bindings.length ||
+        !device.deviceId || device.identity == null || (requiredDevice && device.deviceId !== requiredDevice)) return;
     const saved = previousPosition();
-    if (preview || destroyed || phase === "live" || busy || !bindings.length || (!activate && !saved)) return;
+    phase = "reading";
     busy = true;
     const token = ++generation;
-    const keepFocus = document.activeElement === enable;
     const isCurrent = () => !destroyed && generation === token;
     results.replaceChildren();
     feedback(result, "pending", t("Reading DSP values…"));
@@ -303,21 +294,19 @@ export function mountSurfacePlayer(root, { compiled, runtime, allowedWidgets, di
       }));
       positions = matches ? { ...saved.positions } : { ...initial };
       if (saved && !matches) lastConfirmed.delete(memoryKey());
-      if (activate) {
-        runtime.preview(outputsFor(positions));
-        phase = "live";
-      } else runtime.disarm();
+      runtime.preview(outputsFor(positions));
+      phase = "live";
       if (saved && !matches) feedback(result, "notice", t("DSP values changed. Fader positions were reset."));
-      else feedback(result, "", activate ? t("Live control enabled") : "");
+      else feedback(result, "", "");
     } catch (error) {
       if (!isCurrent()) return;
+      phase = "error";
       runtime.disarm();
       feedback(result, "error", error.message);
     } finally {
       if (isCurrent()) {
         busy = false;
         renderState();
-        if (keepFocus && document.activeElement === document.body) (phase === "live" ? disable : enable).focus();
       }
     }
   }
@@ -345,10 +334,6 @@ export function mountSurfacePlayer(root, { compiled, runtime, allowedWidgets, di
       renderState();
       return;
     }
-    if (Object.entries(values).every(([id, value]) => positions[id] === value)) {
-      renderState();
-      return;
-    }
     const token = generation;
     const focused = document.activeElement;
     const targets = new Set(targetLimits.map(policyKey));
@@ -361,7 +346,7 @@ export function mountSurfacePlayer(root, { compiled, runtime, allowedWidgets, di
       const response = await runtime.apply(outputs, { widgetId: widget.id, targetLimits });
       if (destroyed || token !== generation) return;
       if (response.suspended) {
-        reset();
+        reset("error");
         feedback(result, "error", t("Live control suspended. {0}", response.error || t("Read the DSP values again to resume.")));
       } else {
         if (!response.error) {
@@ -377,7 +362,7 @@ export function mountSurfacePlayer(root, { compiled, runtime, allowedWidgets, di
       showResults(response.entries);
     } catch (error) {
       if (destroyed || token !== generation) return;
-      reset();
+      reset("error");
       feedback(result, "error", t("Live control suspended. {0}", error.message));
     } finally {
       if (!destroyed && grid.contains(focused) && document.activeElement === document.body) {
@@ -394,18 +379,17 @@ export function mountSurfacePlayer(root, { compiled, runtime, allowedWidgets, di
     const labelChanged = device.label !== next.label;
     device = next;
     if (changed) {
-      const active = phase !== "idle" || busy;
       reset();
       results.replaceChildren();
-      feedback(result, active ? "error" : "", active ? t("DSP changed. Read its values again to enable live control.") : "");
-      if (device.identity != null) void readSession(false);
+      feedback(result, "", "");
+      void readSession();
     } else if (labelChanged) renderState();
     for (const draw of renderReadings) draw();
   }
 
   renderState();
   sync();
-  if (device.identity != null) void readSession(false);
+  void readSession();
   const unsubscribe = subscribe?.(sync);
   const unsubscribeRuntime = runtime.subscribe && runtime.subscribe !== subscribe ? runtime.subscribe(sync) : undefined;
   return {

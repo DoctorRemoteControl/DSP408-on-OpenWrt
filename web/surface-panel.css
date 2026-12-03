@@ -125,7 +125,7 @@
 }
 
 .surface-tools-toggle,
-.surface-toolbar > :is(.surface-live-stop, .surface-close-workspace, [data-surface-close-workspace]) {
+.surface-toolbar > :is(.surface-close-workspace, [data-surface-close-workspace]) {
   display: inline-flex;
   justify-content: center;
   align-items: center;
@@ -170,18 +170,6 @@
   border-radius: .65rem;
   background: var(--surface);
   box-shadow: 0 .65rem 2rem var(--dialog-shadow);
-}
-
-.surface-toolbar > .surface-live-stop {
-  border-color: var(--warning-border);
-  background: var(--warning-bg);
-  color: var(--amber);
-  overflow-wrap: anywhere;
-}
-
-.surface-toolbar > .surface-live-stop:enabled:hover {
-  border-color: var(--amber);
-  background: var(--warning-bg);
 }
 
 .surface-title { min-width: 0; overflow-wrap: anywhere; }
@@ -314,6 +302,7 @@
   font-size: .8rem;
 }
 
+.surface-widget > .fader-precision { grid-column: 1 / -1; }
 .surface-widget input[type="range"] { accent-color: var(--accent); }
 
 .surface-widget meter {

@@ -1,4 +1,7 @@
 export default {
+  "Value for {0}": "Wert für {0}",
+  "Decrease {0}": "{0} verringern",
+  "Increase {0}": "{0} erhöhen",
   "Absolute": "Absolut",
   "Absolute target": "Absoluter Zielwert",
   "Relative adjustment": "Relative Änderung",

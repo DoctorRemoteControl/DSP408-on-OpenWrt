@@ -115,12 +115,9 @@ test("staff switches scoped surfaces and writes only through the live widget wit
   await assertVisibleNotice(stageWindow, "Some assigned surfaces are unavailable.");
   assert.equal(await stageWindow.locator('[data-surface-widget="meter"]').count(), 0);
   const scene = stageWindow.getByRole("button", { name: "Quiet scene" });
-  assert.ok(await scene.isDisabled());
+  await scene.click({ trial: true });
   assert.ok(await stageWindow.getByRole("group", { name: "Surface", exact: true }).isVisible());
-  assert.equal(linkReads, 0);
-  assert.deepEqual(writes, []);
-  await stageWindow.getByRole("button", { name: "Enable live" }).click();
-  await stageWindow.getByRole("button", { name: "Disable live" }).waitFor();
+  assert.equal(await stageWindow.getByRole("button", { name: /Enable live|Disable live/ }).count(), 0);
   assert.ok(linkReads > 0);
   assert.deepEqual(writes, []);
   const written = page.waitForResponse(response => response.url().endsWith("/gain"));
@@ -147,8 +144,7 @@ test("staff switches scoped surfaces and writes only through the live widget wit
   await page.waitForFunction(() => !document.fullscreenElement);
   await foyerWindow.getByRole("group", { name: "Surface", exact: true }).getByRole("button", { name: "Stage", exact: true }).click();
   await stageWindow.waitFor();
-  assert.equal(await stageWindow.locator("[data-surface-disable]").isVisible(), false);
-  assert.ok(await scene.isDisabled());
+  await scene.click({ trial: true });
   assert.equal(writes.length, 1);
 
   assert.equal(await page.getByRole("dialog").count(), 0);
@@ -156,7 +152,6 @@ test("staff switches scoped surfaces and writes only through the live widget wit
   await page.getByRole("button", { name: "staff · Sign out", exact: true }).waitFor();
 
   await stageWindow.locator('[data-surface-widget="band"]').getByText("3 dB").waitFor();
-  await stageWindow.getByRole("button", { name: "Enable live" }).click();
   const muteResponse = page.waitForResponse(response => response.url().endsWith("/mute"));
   await stageWindow.getByRole("button", { name: /Silence/ }).click();
   await muteResponse;

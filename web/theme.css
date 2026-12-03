@@ -225,3 +225,24 @@ input[type="checkbox"], input[type="radio"] {
   background: var(--surface-selected);
   color: var(--accent);
 }
+
+.fader-precision {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .25rem;
+  margin-block-start: .4rem;
+}
+.fader-precision button, .fader-precision input[type="number"] {
+  min-height: var(--control-size);
+  border-radius: .4rem;
+  font-variant-numeric: tabular-nums;
+}
+.fader-precision button { min-width: var(--control-size); padding-inline: .5rem; }
+.fader-precision input[type="number"] {
+  width: 7ch;
+  min-width: 0;
+  text-align: center;
+  appearance: textfield;
+}
+.fader-precision input::-webkit-inner-spin-button { appearance: none; }

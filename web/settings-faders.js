@@ -551,7 +551,7 @@ export function rangeControl(node, onInput, onChange, { positions = [] } = {}) {
   input.step = useNativeStep ? node.step : "any";
   input.addEventListener("input", () => {
     let value = input.valueAsNumber;
-    if (canSnap && !useNativeStep && value > node.min && value < node.max && value !== node.initial) {
+    if (canSnap && !useNativeStep && value > node.min && value < node.max && value !== node.initial && !positions.includes(value)) {
       value = Math.max(node.min, Math.min(node.max, node.min + Math.round(stepsFromMin(value)) * node.step));
       input.value = value;
     }

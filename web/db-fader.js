@@ -1,5 +1,5 @@
 import { t } from "./i18n.js";
-import { displayDecimal, element, gainAtPosition, gainPosition, makeField } from "./settings-fields.js";
+import { addGainPrecision, displayDecimal, element, gainAtPosition, gainPosition, makeField } from "./settings-fields.js";
 
 function addFaderTrack(control, field, ticks, positionForDb, dbForPosition, version) {
   const min = Number(field.min), max = Number(field.max), step = Number(field.step);
@@ -72,6 +72,7 @@ export function gainFader(spec, version) {
   const control = element("div", "field strip-fader-field");
   control.append(...label.children);
   addFaderTrack(control, field, [-60, -20, -12, 0, 12], gainPosition, gainAtPosition, version);
+  addGainPrecision(control, field, spec.label);
   return { label: control, field };
 }
 

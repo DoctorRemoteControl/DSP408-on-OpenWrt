@@ -4,7 +4,7 @@ import { createMeterIndicators } from "./meter-indicators.js";
 import { createLevelLeds, displayedMeterLevel } from "./level-leds.js";
 import { mountSurfaceShortcuts } from "./surface-shortcuts.js";
 import { mountSettings } from "./settings.js";
-import { configureGainSlider, gainAtPosition, gainPosition, gainRange, submitOnChange } from "./settings-fields.js";
+import { addGainPrecision, configureGainSlider, gainAtPosition, gainPosition, gainRange, submitOnChange } from "./settings-fields.js";
 import { showWorkspaceDialog } from "./workspace-fullscreen.js";
 
 async function openOfflineFirPainter() {
@@ -149,6 +149,7 @@ function createChannel(id, container) {
   });
   configureGainSlider(card.slider);
   card.slider.setAttribute("aria-label", t("Target gain for {0}", id));
+  card.precision = addGainPrecision(card.form, card.slider, t("Target gain for {0}", id));
   card.mute.setAttribute("aria-label", t("Mute {0}", id));
 
   card.slider.addEventListener("input", () => {
@@ -268,6 +269,7 @@ function renderControls(card) {
     const position = gainPosition(nextGain);
     if (card.slider.valueAsNumber !== position) card.slider.valueAsNumber = position;
   }
+  card.precision.sync();
   card.gainDraft.textContent = formatDb(validDraft ? nextGain : undefined);
   card.slider.setAttribute("aria-valuetext", card.gainDraft.textContent);
 

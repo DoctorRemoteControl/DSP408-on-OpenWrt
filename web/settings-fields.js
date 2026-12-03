@@ -1,6 +1,8 @@
+import { faderPrecision } from "./fader-precision.js";
 import { dbInRange } from "./db-steps.js";
 import { locale, t } from "./i18n.js";
 let fieldId = 0;
+const gainPrecision = new WeakMap();
 const dbPreviews = new WeakMap();
 const decimalSeparator = new Intl.NumberFormat(locale).formatToParts(1.1).find(({ type }) => type === "decimal").value;
 
@@ -32,9 +34,18 @@ export function configureGainSlider(slider) {
   slider.dataset.gainSlider = "";
 }
 
+export function addGainPrecision(parent, slider, label) {
+  const precision = faderPrecision(slider, { label, step: 1, zeroLabel: "0 dB",
+    valueAt: gainAtPosition, positionFor: gainPosition });
+  parent.append(precision.group);
+  gainPrecision.set(slider, precision);
+  return precision;
+}
+
 export function showGainSliderValue(slider) {
   const value = displayDecimal(gainAtPosition(Number(slider.value)).toFixed(1)) + " dB";
   slider.setAttribute("aria-valuetext", value);
+  gainPrecision.get(slider)?.sync();
   if (slider.parentElement?.classList.contains("strip-fader-field")) {
     slider.parentElement.style.setProperty("--fader-position", 100 * slider.value / slider.max + "%");
   }
