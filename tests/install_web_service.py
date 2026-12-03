@@ -53,11 +53,12 @@ trap 'exit 1' HUP INT TERM
 (
     cd "$stage"
     tar -xf -
-    chmod 755 www www/cgi-bin www/cgi-bin/dsp init.dsp408
+    chmod 755 www www/cgi-bin www/cgi-bin/dsp init.dsp408 dsp408-page
     find www -maxdepth 1 -type f -exec chmod 644 {{}} +
-    find www -maxdepth 1 -type f -name '*.html' -exec touch -m {{}} +
+    find www -maxdepth 1 -type f -exec touch -m {{}} +
     chmod 600 httpd.auth server.key
     sh -n init.dsp408
+    sh -n dsp408-page
     sh -n www/cgi-bin/dsp
     ./dsp408-info --capabilities >/dev/null
     if [ -f usb-required ] && ! ./dsp408-info --help | grep -q -- '--cgi --usb-device'; then
@@ -76,7 +77,7 @@ trap - EXIT HUP INT TERM
 """
 
 
-def fetch(path, *, context=None, authorization=None, method="GET", limit=128 * 1024,
+def fetch(path, *, context=None, authorization=None, method="GET", limit=128 * 1024, require_no_store=False,
           listen=LISTEN, http_port=HTTP_PORT, https_port=HTTPS_PORT):
     port = https_port if context is not None else http_port
     headers = {"Host": f"{listen}:{port}"}
@@ -89,6 +90,10 @@ def fetch(path, *, context=None, authorization=None, method="GET", limit=128 * 1
     try:
         connection.request(method, path, headers=headers)
         response = connection.getresponse()
+        if require_no_store:
+            policy = response.getheader("Cache-Control", "").lower().split(",")
+            if "no-store" not in (directive.strip() for directive in policy):
+                raise ValueError(f"Missing Cache-Control: no-store for {path}")
         return response.status, response.read(limit)
     finally:
         connection.close()

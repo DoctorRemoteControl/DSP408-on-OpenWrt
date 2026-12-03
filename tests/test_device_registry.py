@@ -174,6 +174,46 @@ start_service
             with self.subTest(asset=name):
                 self.assertEqual(files[f"www/{name}"][1], 0o644)
 
+    def test_html_entry_points_always_serve_current_page_without_storage(self):
+        files = console_files(b"binary", 8443)
+        handler, mode = files["dsp408-page"]
+        program = self.base / "dsp408-page"
+        program.write_bytes(handler)
+        self.assertEqual(mode, 0o755)
+        program.chmod(mode)
+        args = (str(self.base), "192.0.2.1", 8080, 8443, "192.0.2.8", 9761)
+        option = ' -i ".html=$base/dsp408-page"'
+        self.assertIn(option, procd_script(*args))
+        self.assertNotIn(option, procd_script(*args, page_handler=False))
+
+        root = self.base / "www"
+        root.mkdir()
+        page = root / "login.html"
+        original = b'<!doctype html>\n$(exit 1)\n'
+        page.write_bytes(original)
+
+        def request(path, method="GET", path_info=""):
+            env = dict(os.environ, DOCUMENT_ROOT=str(root), REQUEST_METHOD=method,
+                       PATH_INFO=path_info, QUERY_STRING="view=menu",
+                       HTTP_IF_MODIFIED_SINCE="Thu, 31 Dec 2037 23:59:59 GMT")
+            data = subprocess.check_output([program, path], env=env)
+            headers, body = data.split(b"\r\n\r\n", 1)
+            self.assertIn(b"Cache-Control: no-store", headers.split(b"\r\n"))
+            return headers, body
+
+        headers, body = request(page)
+        self.assertIn(b"Content-Type: text/html; charset=utf-8", headers)
+        self.assertEqual(body, original)
+        page.write_bytes(b"new")
+        self.assertEqual(request(page)[1], b"new")
+        self.assertEqual(request(page, "HEAD")[1], b"")
+        self.assertIn(b"Status: 405", request(page, "POST")[0])
+        alias = root / "private.html"
+        alias.symlink_to(program)
+        for path in (root / "app.js", root / "missing.html", program, alias):
+            self.assertIn(b"Status: 404", request(path)[0])
+        self.assertIn(b"Status: 404", request(page, path_info="/extra")[0])
+
     def test_real_cgi_writes_and_meter_content_remain_scoped_to_each_broker(self):
         self.binary.unlink()
         self.binary.symlink_to(Path(RUNNER[0]).resolve())

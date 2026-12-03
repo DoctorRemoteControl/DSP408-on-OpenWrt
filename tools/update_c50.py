@@ -29,10 +29,14 @@ from run_web_service import (CONTROL_COMMAND, SERVICE_BASE, STAGE_BASE, cgi_wrap
 
 UPLOAD_PATH = re.compile(r"/tmp/dsp408-update\.[A-Za-z0-9]{8}")
 PUBLIC_FILE = re.compile(r"www/[a-zA-Z0-9][a-zA-Z0-9._-]*")
-ROOT_FILES = {"dsp408-info", "dsp408-wlan.sh", "dspctl"}
+ROOT_FILES = {"dsp408-info", "dsp408-wlan.sh", "dsp408-page", "dspctl"}
 CGI_PATH = "www/cgi-bin/dsp"
 CONFIG_FILES = {"init.dsp408", CGI_PATH, "usb-required"}
 CGI_SIZE_LIMIT = 128 * 1024
+INIT_SIZE_LIMIT = 128 * 1024
+LISTENER_COMMAND = (b'    procd_open_instance "$instance"\n'
+                    b'    procd_set_param command /usr/sbin/uhttpd -f -D -S -x /cgi-bin')
+PAGE_OPTION = b' -i ".html=$base/dsp408-page"'
 # The generated route shares the same body in both versions.
 CGI_LEGACY_ROUTE = b'''    /v1/devices/*)
         route=${PATH_INFO#/v1/devices/}
@@ -91,7 +95,7 @@ def release_with_manifest(revision, files):
     return Release(revision, files)
 
 
-def device_configuration(base, listen, http_port, https_port, instances, devices):
+def device_configuration(base, listen, http_port, https_port, instances, devices, *, page_handler=True):
     command = instances.get("meterd", {}).get("command", [])
     lock, socket = meter_paths(base)
     if (not isinstance(command, list) or command[:2] != [f"{base}/dsp408-info", "--meterd"] or
@@ -105,7 +109,7 @@ def device_configuration(base, listen, http_port, https_port, instances, devices
     address = unicast_address(address)
     wrapper = cgi_wrapper(base, address, port, listen, http_port, https_port, devices=devices)
     init = procd_script(base, listen, http_port, https_port, address, port,
-                        meters_only=bool(command[6:]), devices=devices)
+                        meters_only=bool(command[6:]), devices=devices, page_handler=page_handler)
     usb = any(device["transport"] == "usb" for device in devices)
     return {"init.dsp408": (init.encode(), 0o755), CGI_PATH: (wrapper.encode(), 0o755),
             "usb-required": (b"1\n" if usb else b"0\n", 0o600)}
@@ -134,6 +138,32 @@ def surface_cgi_update(setup, base):
     if surface_count:
         return None
     return installed.replace(CGI_LEGACY_ROUTE, CGI_SURFACE_ROUTE, 1), sha256(installed).hexdigest()
+
+
+def page_listener_update(setup, init, page_handler):
+    read_init = " && ".join(shlex.join(command) for command in (
+        ["test", "-f", init], ["test", "!", "-L", init],
+        ["head", "-c", str(INIT_SIZE_LIMIT + 1), "--", init],
+    ))
+    try:
+        installed = subprocess.check_output([*setup, read_init], timeout=8)
+    except subprocess.CalledProcessError as exc:
+        raise ValueError("Could not read the installed listener init script") from exc
+    if len(installed) > INIT_SIZE_LIMIT:
+        raise ValueError("The installed listener init script exceeds the size limit")
+    if not page_handler and PAGE_OPTION not in installed:
+        return None
+    continuation = b" \\\n"
+    legacy = LISTENER_COMMAND + continuation
+    current = LISTENER_COMMAND + PAGE_OPTION + continuation
+    if (not installed.startswith(b"#!/bin/sh /etc/rc.common\n") or b"\nstart_listener() {\n" not in installed or
+            installed.count(legacy) + installed.count(current) != 1):
+        raise ValueError("The installed listener is not recognized. Use --devices with the complete existing "
+                         "additional device list to regenerate it.")
+    before, after = (legacy, current) if page_handler else (current, legacy)
+    if after in installed:
+        return None
+    return installed.replace(before, after, 1), sha256(installed).hexdigest()
 
 
 def package_release(files):
@@ -206,10 +236,11 @@ def run_update(command, verify):
 
 
 def verify_web_files(files, get):
+    page_handler = "dsp408-page" in files
     for name, (data, _) in files.items():
         if PUBLIC_FILE.fullmatch(name):
             path = "/" + name.removeprefix("www/")
-            if get(path, limit=len(data) + 1) != (200, data):
+            if get(path, limit=len(data) + 1, require_no_store=page_handler and name.endswith(".html")) != (200, data):
                 raise ValueError(f"Unexpected content served for {name}")
 
 
@@ -247,31 +278,39 @@ def apply_release(args, release, *, devices=None):
 
     if not args.stage_dir:
         subprocess.run([*setup, shlex.join([INIT, "enabled"])], check=True, timeout=10)
-    expected_cgi = None
+    page_handler = "dsp408-page" in release.files
+    expected_cgi = expected_init = ""
+    config = {}
     if devices is not None:
-        config = device_configuration(base, args.listen, args.http_port, args.https_port, service_instances(), devices)
+        config = device_configuration(base, args.listen, args.http_port, args.https_port, service_instances(),
+                                      devices, page_handler=page_handler)
         if config["usb-required"][0] == b"1\n" and not args.usb:
             raise ValueError("The configured USB devices require --usb")
-        release = release_with_manifest(release.revision, release.files | config)
-    elif accounts and "www/surface-operator.js" in release.files:
-        migration = surface_cgi_update(setup, base)
+    else:
+        migration = page_listener_update(setup, init, page_handler)
         if migration is not None:
-            wrapper, expected_cgi = migration
-            release = release_with_manifest(release.revision, release.files | {CGI_PATH: (wrapper, 0o755)})
+            launcher, expected_init = migration
+            config["init.dsp408"] = (launcher, 0o755)
+        if accounts and "www/surface-operator.js" in release.files:
+            migration = surface_cgi_update(setup, base)
+            if migration is not None:
+                wrapper, expected_cgi = migration
+                config[CGI_PATH] = (wrapper, 0o755)
+    if config:
+        release = release_with_manifest(release.revision, release.files | config)
     package = package_release(release.files)
     upload = subprocess.check_output(
         [*setup, "umask 077; mktemp -d /tmp/dsp408-update.XXXXXXXX"], text=True, timeout=12).strip()
     if not UPLOAD_PATH.fullmatch(upload):
         raise ValueError("The router returned an invalid upload path")
+    archive = f"{upload}/release.tar"
+    script = f"{upload}/update.sh"
     try:
-        archive = f"{upload}/release.tar"
-        subprocess.run([*setup, f"cat > {shlex.quote(archive)}"], input=package, check=True, timeout=20)
-        script = (PROJECT / "tools/update_c50.sh").read_text()
+        for path, data in ((archive, package), (script, (PROJECT / "tools/update_c50.sh").read_bytes())):
+            subprocess.run([*setup, f"umask 077; cat > {shlex.quote(path)}"], input=data, check=True, timeout=20)
         cli_path = f"{base}/dspctl" if args.stage_dir else CONTROL_COMMAND
-        transaction = ["sh", "-c", script, "dsp408-update", base, init, lock, archive,
-                       "" if args.stage_dir else cli_path]
-        if expected_cgi:
-            transaction.append(expected_cgi)
+        transaction = ["sh", script, base, init, lock, archive,
+                       "" if args.stage_dir else cli_path, expected_cgi, expected_init]
         command = [*setup, shlex.join(transaction)]
 
         def verify():
@@ -300,7 +339,7 @@ def apply_release(args, release, *, devices=None):
     finally:
         try:
             subprocess.run(
-                [*setup, f"rm -f -- {shlex.quote(upload + '/release.tar')} && rmdir -- {shlex.quote(upload)}"],
+                [*setup, shlex.join(["rm", "-f", "--", archive, script]) + " && " + shlex.join(["rmdir", "--", upload])],
                 check=True, timeout=10)
         except (OSError, subprocess.SubprocessError):
             print(f"Temporary update files are still present at {upload}.", file=sys.stderr)

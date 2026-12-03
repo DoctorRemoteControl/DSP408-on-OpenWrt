@@ -8,6 +8,7 @@ lock=$3
 archive=$4
 cli_link=${5-}
 expected_cgi=${6-}
+expected_init=${7-}
 cli_target="$base/dspctl"
 
 [ -d "$base/www" ] && [ ! -L "$base" ] && [ ! -L "$base/www" ] && [ -x "$init" ]
@@ -138,7 +139,7 @@ while IFS= read -r file; do
             sh -n "$unpacked/$file"
             ;;
         www/*/*|www/initial-status.json|*[!a-zA-Z0-9/._-]*) exit 1 ;;
-        init.dsp408)
+        init.dsp408|dsp408-page)
             mode=755
             sh -n "$unpacked/$file"
             ;;
@@ -156,8 +157,8 @@ while IFS= read -r file; do
         fi
     fi
     chmod "$mode" "$unpacked/$file"
-    # Give changed entry pages current HTTP validators even when the archive is reproducible.
-    case "$file" in www/*.html) touch -m "$unpacked/$file" ;; esac
+    # Give changed public files current HTTP validators even when the archive is reproducible.
+    if [ "$mode" = 644 ]; then touch -m "$unpacked/$file"; fi
     printf '%s\n' "$file" >> "$unpacked/CHANGED_FILES"
 done < "$unpacked/UPDATE_FILES"
 
@@ -253,6 +254,13 @@ exec 8>>"$lock.manual"
 if ! lock_with_timeout 8; then
     printf '%s\n' 'Stopped waiting for the DSP408 settings lock.'
     exit 1
+fi
+if [ -n "$expected_init" ]; then
+    if ! { [ -f "$init" ] && [ ! -L "$init" ] &&
+           actual_init="$(sha256sum "$init")" && [ "${actual_init%% *}" = "$expected_init" ]; }; then
+        printf '%s\n' 'The installed init script changed while preparing the update. Run the updater again.'
+        exit 1
+    fi
 fi
 changed=1
 "$init" stop >&2

@@ -377,6 +377,11 @@ device configuration. Add `--usb` when the service uses USB targets.
 
 For an account-enabled installation, the updater adds control-surface routing to a recognized, generated CGI wrapper while preserving its existing devices. If the installed wrapper is customized, use `--devices` with the complete existing list of additional devices to regenerate it.
 
+The router sends `Cache-Control: no-store` on HTML pages, including the default
+login page and bookmarks with query parameters. Opening the console after an
+update loads the current HTML. Its JavaScript and stylesheet URLs include
+content hashes, so browsers can reuse assets that match the installed release.
+
 The updater applies the release over SSH. It waits up to 12 seconds for
 the settings lock before stopping the service, then up to 12 seconds for
 the DSP session lock. It restores the prior files if the service checks

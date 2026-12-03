@@ -1,0 +1,22 @@
+#!/bin/sh
+# uhttpd passes the resolved HTML filename as its interpreter argument.
+case "${REQUEST_METHOD-}" in
+    GET|HEAD) ;;
+    *)
+        printf 'Status: 405 Method Not Allowed\r\nAllow: GET, HEAD\r\nCache-Control: no-store\r\n\r\n'
+        exit 0
+        ;;
+esac
+
+page=${1-}
+if [ -z "${DOCUMENT_ROOT-}" ] || [ "$page" != "$DOCUMENT_ROOT/${page##*/}" ] ||
+   [ "${page##*.}" != html ] || [ -n "${PATH_INFO-}" ] ||
+   [ ! -f "$page" ] || [ ! -r "$page" ] || [ -L "$page" ]; then
+    printf 'Status: 404 Not Found\r\nCache-Control: no-store\r\n\r\n'
+    exit 0
+fi
+
+printf 'Content-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\n\r\n'
+if [ "$REQUEST_METHOD" = GET ]; then
+    exec cat "$page"
+fi

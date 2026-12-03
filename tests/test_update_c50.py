@@ -4,10 +4,12 @@ from io import BytesIO
 import json
 from pathlib import Path
 import re
+import shlex
 import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 from threading import Event, Thread
 from types import SimpleNamespace
 import unittest
@@ -15,7 +17,7 @@ from unittest.mock import patch
 
 from install_web_service import fetch as fetch_service, service_access, verify_service
 from run_web_preview import PROJECT
-from run_web_service import cgi_wrapper, console_files
+from run_web_service import cgi_wrapper, console_files, procd_script
 
 sys.path.insert(0, str(PROJECT / "tools"))
 import update_c50
@@ -68,8 +70,11 @@ class UpdateTest(unittest.TestCase):
         (wlan / "wlan.js").write_text("// Wi-Fi")
         launcher = project / "dspctl"
         launcher.write_text("#!/bin/sh\n")
-        subprocess.run(git + ["add", str(module), str(icons), str(launcher), str(wlan)], check=True)
+        handler = project / "dsp408-page"
+        handler.write_text("#!/bin/sh\n# committed page handler\n")
+        subprocess.run(git + ["add", str(module), str(icons), str(launcher), str(wlan), str(handler)], check=True)
         subprocess.run(git + ["commit", "-qm", "modular console"], check=True)
+        handler.write_text("uncommitted")
 
         release = build_release(project, "HEAD", self.root, 8443)
         self.assertEqual(release.files["www/wlan.html"][0], b'<body data-live-edit-port="8443">Wi-Fi</body>')
@@ -80,6 +85,7 @@ class UpdateTest(unittest.TestCase):
         self.assertEqual(release.files["www/settings-routing.js"][0], b"export const routes = [];")
         self.assertEqual(release.files["www/control-icons.svg"], (icons.read_bytes(), 0o644))
         self.assertEqual(release.files["dspctl"], (b"#!/bin/sh\n", 0o700))
+        self.assertEqual(release.files.get("dsp408-page"), (b"#!/bin/sh\n# committed page handler\n", 0o755))
 
         previous = build_release(project, revision, self.root, 8443)
         self.assertEqual(previous.files["www/app.js"], (b"app.js", 0o644))
@@ -89,6 +95,7 @@ class UpdateTest(unittest.TestCase):
         self.assertNotIn("www/settings-routing.js", previous.files)
         self.assertNotIn("www/control-icons.svg", previous.files)
         self.assertNotIn("dspctl", previous.files)
+        self.assertNotIn("dsp408-page", previous.files)
         self.assertEqual(json.loads(previous.files["www/release.json"][0])["git_commit"], revision)
 
     def test_full_console_includes_every_pinned_asset_with_router_flags_at_the_entry(self):
@@ -158,6 +165,21 @@ class UpdateTest(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "Unexpected content served for www/openapi.json"):
                         verify_web_files(files, fetch_service)
 
+    def test_update_requires_no_store_on_html_when_release_includes_page_handler(self):
+        body = b"<html>current</html>"
+        files = {"www/login.html": (body, 0o644)}
+        with patch("install_web_service.HTTPConnection") as connection:
+            response = connection.return_value.getresponse.return_value
+            response.status = 200
+            response.read.return_value = body
+            response.getheader.return_value = ""
+            verify_web_files(files, fetch_service)
+            files["dsp408-page"] = (b"#!/bin/sh", 0o755)
+            with self.assertRaisesRegex(ValueError, "no-store.*login.html"):
+                verify_web_files(files, fetch_service)
+            response.getheader.return_value = "private, no-store"
+            verify_web_files(files, fetch_service)
+
     def test_device_update_preserves_the_installed_primary_and_meter_mode(self):
         base = "/etc/dsp408"
         lock, socket = update_c50.meter_paths(base)
@@ -182,45 +204,115 @@ class UpdateTest(unittest.TestCase):
         current = cgi_wrapper(base, "192.0.2.77", 9762, "192.0.2.1", 8080, 8443, devices=additional).encode()
         return current.replace(b" || [ \"$scope\" = '@surface' ]", b"", 1), current
 
-    def prepare_account_update(self, wrapper, *, accounts=True, surfaces=True):
+    def prepare_account_update(self, wrapper, *, accounts=True, surfaces=True, init_source=b"#!/bin/sh\n",
+                               page_handler=False, devices=None, inspect_transaction=None):
         args = SimpleNamespace(credentials=self.root, listen="192.0.2.1", http_port=8080, https_port=8443,
                                router="fixture", stage_dir=str(self.root / "service"), usb=True)
         files = {"dsp408-info": (b"binary", 0o700), "www/login.html": (b"login", 0o644)}
         if surfaces:
             files["www/surface-operator.js"] = (b"operator", 0o644)
+        if page_handler:
+            files["dsp408-page"] = (b"#!/bin/sh\n", 0o755)
+        if devices is not None:
+            files["www/devices.html"] = (b"devices", 0o644)
         release = update_c50.release_with_manifest("test-commit", files)
         payload = []
         commands = []
         installed = Path(args.stage_dir) / "www/cgi-bin/dsp"
         installed.parent.mkdir(parents=True, exist_ok=True)
         installed.write_bytes(wrapper)
+        init = Path(args.stage_dir) / "init.dsp408"
+        init.write_bytes(init_source)
+        init.chmod(0o755)
         run_local = subprocess.run
+        router_upload = "/tmp/dsp408-update.AbCd1234"
+        upload = self.root / "upload"
 
         def ssh_run(command, **kwargs):
             operation = command[-1]
             if "accounts-enabled" in operation:
                 return SimpleNamespace(returncode=0 if accounts else 1)
-            if operation.startswith("cat > "):
-                payload.append(kwargs["input"])
+            if router_upload in operation:
+                local_operation = operation.replace(router_upload, shlex.quote(str(upload)))
+                return run_local(["busybox", "sh", "-c", local_operation], **kwargs)
             return SimpleNamespace(returncode=0)
 
         def ssh_output(command, **kwargs):
             operation = command[-1]
             if "head -c " in operation:
-                self.assertIn(str(installed), operation)
+                self.assertTrue(str(installed) in operation or str(init) in operation)
                 return run_local(["busybox", "sh", "-c", operation], stdout=subprocess.PIPE,
                                  check=True, timeout=5).stdout
+            if "ubus call service list" in operation:
+                lock, socket = update_c50.meter_paths(args.stage_dir)
+                command = [args.stage_dir + "/dsp408-info", "--meterd", "192.0.2.77", "9762", lock, socket]
+                return json.dumps({"init.dsp408": {"instances": {"meterd": {"command": command}}}}).encode()
             self.assertIn("mktemp -d", operation)
-            return "/tmp/dsp408-update.AbCd1234\n"
+            upload.mkdir(mode=0o700)
+            return router_upload + "\n"
+
+        def capture_transaction(command, verify):
+            payload.append((upload / "release.tar").read_bytes())
+            commands.append(command)
+            if inspect_transaction is not None:
+                inspect_transaction(command[-1], upload)
 
         with (patch("update_c50.service_access", return_value=(object(), "fixture")),
               patch("update_c50.fetch", return_value=(200, b"snapshot")),
               patch("update_c50.subprocess.run", side_effect=ssh_run),
               patch("update_c50.subprocess.check_output", side_effect=ssh_output),
-              patch("update_c50.run_update", side_effect=lambda command, verify: commands.append(command))):
-            update_c50.apply_release(args, release)
+              patch("update_c50.run_update", side_effect=capture_transaction)):
+            update_c50.apply_release(args, release, devices=devices)
         with tarfile.open(fileobj=BytesIO(payload[0])) as package:
             return {name: package.extractfile(name).read() for name in package.getnames()}, commands[0][-1]
+
+    def test_updater_stages_its_transaction_script_and_cleans_up_after_success_and_failure(self):
+        wrapper, _ = self.account_cgi()
+
+        def inspect(command, upload):
+            invocation = shlex.split(command)
+            self.assertEqual(invocation[:2], ["sh", "/tmp/dsp408-update.AbCd1234/update.sh"])
+            self.assertEqual(invocation[5], "/tmp/dsp408-update.AbCd1234/release.tar")
+            self.assertEqual((upload / "update.sh").read_bytes(), (PROJECT / "tools/update_c50.sh").read_bytes())
+
+        def reject(command, upload):
+            inspect(command, upload)
+            raise RuntimeError("interrupted update")
+
+        self.prepare_account_update(wrapper, inspect_transaction=inspect)
+        self.assertFalse((self.root / "upload").exists())
+        with self.assertRaisesRegex(RuntimeError, "interrupted update"):
+            self.prepare_account_update(wrapper, inspect_transaction=reject)
+        self.assertFalse((self.root / "upload").exists())
+
+    def test_normal_updates_toggle_only_the_generated_html_listener_option(self):
+        wrapper, _ = self.account_cgi()
+        base = str(self.root / "service")
+        devices = [{"id": "usb", "label": "USB", "transport": "usb", "device": "/dev/dsp408/usb"}]
+        mapping = b' -i ".html=$base/dsp408-page"'
+        old = procd_script(base, "192.0.2.1", 8080, 8443, "192.0.2.77", 9780,
+                           meters_only=True, devices=devices).encode().replace(mapping, b"")
+        new = old.replace(b" -x /cgi-bin", b" -x /cgi-bin" + mapping)
+        for accounts in (False, True):
+            for installed, enable, expected in ((old, True, new), (new, True, None),
+                                                (new, False, old), (old, False, None)):
+                with self.subTest(accounts=accounts, enabled=enable, changed=expected is not None):
+                    files, command = self.prepare_account_update(
+                        wrapper, accounts=accounts, init_source=installed, page_handler=enable)
+                    self.assertEqual(files.get("init.dsp408"), expected)
+                    if expected is not None:
+                        self.assertIn(sha256(installed).hexdigest(), command)
+
+    def test_normal_update_rejects_an_unrecognized_listener_before_replacing_it(self):
+        with self.assertRaisesRegex(ValueError, "listener"):
+            self.prepare_account_update(b"legacy CGI", accounts=False, page_handler=True,
+                                        init_source=b"#!/bin/sh\nexec /usr/sbin/uhttpd -x /cgi-bin\n")
+
+    def test_explicit_devices_selects_the_listener_for_the_requested_release(self):
+        for handler in (False, True):
+            with self.subTest(handler=handler):
+                files, _ = self.prepare_account_update(b"legacy CGI", page_handler=handler, devices=[])
+                self.assertEqual(b' -i ".html=$base/dsp408-page"' in files["init.dsp408"], handler)
 
     def test_surface_release_upgrades_only_the_legacy_cgi_and_preserves_every_device_route(self):
         legacy, current = self.account_cgi()
@@ -304,6 +396,55 @@ class UpdateTest(unittest.TestCase):
         self.assertFalse((base / "usb-required").exists())
         run_update(command, verify)
         verify()
+
+    def test_update_rejects_a_concurrently_changed_init_before_stopping_the_service(self):
+        base, init = self.service()
+        original = init.read_bytes()
+        init.write_bytes(original + b"# local change after update preparation\n")
+        command = [*self.transaction(base, init), "", "", sha256(original).hexdigest()]
+        with self.assertRaisesRegex(RuntimeError, "installed init script changed"):
+            run_update(command, lambda: self.fail("An outdated listener reached readiness"))
+        self.assertFalse((self.root / "events").exists())
+
+    def test_html_handler_and_listener_are_installed_and_rolled_back_together(self):
+        base, init = self.service()
+        old_init = init.read_bytes()
+        new_init = old_init + b"# updated listener\n"
+        handler = b"#!/bin/sh\n# fixture handler\n"
+        files = {"dsp408-info": (b"#!/bin/sh\n", 0o700), "dsp408-page": (handler, 0o755),
+                 "init.dsp408": (new_init, 0o755)}
+        archive = self.root / "handler.tar"
+        archive.write_bytes(package_release(files))
+        command = ["busybox", "sh", str(PROJECT / "tools/update_c50.sh"), str(base), str(init),
+                   str(self.root / "dsp.lock"), str(archive), "", "", sha256(old_init).hexdigest()]
+
+        def verify():
+            self.assertEqual(init.read_bytes(), new_init)
+            self.assertEqual((base / "dsp408-page").read_bytes(), handler)
+            self.assertEqual((base / "dsp408-page").stat().st_mode & 0o777, 0o755)
+
+        def reject():
+            verify()
+            raise ValueError("readiness failed")
+
+        with self.assertRaisesRegex(ValueError, "readiness failed"):
+            run_update(command, reject)
+        self.assertEqual(init.read_bytes(), old_init)
+        self.assertFalse((base / "dsp408-page").exists())
+        run_update(command, verify)
+        verify()
+
+    def test_changed_public_files_get_current_http_validator_times(self):
+        base, init = self.service()
+        files = {"dsp408-info": (b"#!/bin/sh\n", 0o700), "www/app.js": (b"new", 0o644)}
+        release = update_c50.release_with_manifest("test-commit", files)
+        archive = self.root / "timestamp.tar"
+        archive.write_bytes(package_release(release.files))
+        before = int(time.time())
+        run_update(["busybox", "sh", str(PROJECT / "tools/update_c50.sh"), str(base), str(init),
+                    str(self.root / "dsp.lock"), str(archive)], lambda: None)
+        for name in ("app.js", "release.json"):
+            self.assertGreaterEqual((base / "www" / name).stat().st_mtime, before)
 
     def service(self):
         base = self.root / "service"

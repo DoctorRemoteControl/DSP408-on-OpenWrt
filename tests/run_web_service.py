@@ -129,6 +129,9 @@ def console_files(binary: bytes | Path, https_port: int, project: Path = PROJECT
     )
     files = {name: (source.read_bytes() if isinstance(source, Path) else source, mode)
              for name, source, mode in contents}
+    page_handler = project / "dsp408-page"
+    if page_handler.is_file():
+        files["dsp408-page"] = (page_handler.read_bytes(), 0o755)
     adapter = web / "console-adapter.js"
     if adapter.is_file():
         files["www/console-adapter.js"] = (adapter.read_bytes(), 0o644)
@@ -356,7 +359,7 @@ exec {binary} --cgi {shlex.join(default.arguments)} "$origin" {shlex.join(defaul
 
 
 def procd_script(base: str, listen: str, http_port: int, https_port: int, address: str, dsp_port: int,
-                 *, meters_only: bool = False, devices=()) -> str:
+                 *, meters_only: bool = False, devices=(), page_handler: bool = True) -> str:
     runtime = shlex.quote(str(Path(meter_paths(base)[1]).parent))
     targets = configured_devices(address, dsp_port, devices)
     instances = []
@@ -369,6 +372,7 @@ def procd_script(base: str, listen: str, http_port: int, https_port: int, addres
         instances.append(f"    start_meter {name} {command}")
     meter_instances = "\n".join(instances)
     requests = 2 if len(targets) == 1 else min(len(targets) + 2, 20)
+    html_interpreter = ' -i ".html=$base/dsp408-page"' if page_handler else ""
     return f'''#!/bin/sh /etc/rc.common
 START=95
 USE_PROCD=1
@@ -380,7 +384,7 @@ start_listener() {{
     local script_timeout="$2"
     shift 2
     procd_open_instance "$instance"
-    procd_set_param command {UHTTPD} -f -D -S -x /cgi-bin \\
+    procd_set_param command {UHTTPD} -f -D -S -x /cgi-bin{html_interpreter} \\
         -t "$script_timeout" -T 15 -n {requests} -N 20 -h "$base/www" "$@"
     procd_set_param respawn
     procd_set_param stderr 1
