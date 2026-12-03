@@ -23,7 +23,8 @@ class UIContractTest(unittest.TestCase):
         for name in ("index.html", "settings-host.js", "settings-eq-editor.js"):
             self.assertIn(name, manifest["sha256"])
         flat_assets = {entry.name for entry in web.iterdir() if entry.is_file()}
-        self.assertEqual(flat_assets, set(manifest["sha256"]) | {"openapi.json", "console-ui.json", "console-adapter.js"})
+        host_assets = {"openapi.json", "console-ui.json", "console-adapter.js", "account-session.js"}
+        self.assertEqual(flat_assets, set(manifest["sha256"]) | host_assets)
         for name, expected in manifest["sha256"].items():
             with self.subTest(asset=name):
                 self.assertEqual(Path(name).name, name)
