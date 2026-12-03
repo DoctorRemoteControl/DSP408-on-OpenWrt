@@ -1,6 +1,6 @@
-import { formatMessage, initLanguage, language, languageLink, locale } from "./i18n.js";
+import { formatMessage, initLanguage, language, locale } from "./i18n.js";
 import { storedDbStep } from "./db-steps.js";
-import { bindSignOut, rememberLoginName, sessionHome } from "./account-session.js";
+import { accountLink, bindSignOut, rememberLoginName, sessionHome } from "./account-session.js";
 
 const messages = {
   "DSP408 · Sign in": "DSP408 · Anmelden",
@@ -125,7 +125,7 @@ const number = new Intl.NumberFormat(locale, { minimumFractionDigits: 1, maximum
 const encoder = new TextEncoder();
 const byId = id => document.getElementById(id);
 const tr = (message, ...values) => formatMessage(language === "de" ? messages[message] ?? message : message, values);
-const go = href => location.replace(languageLink(href));
+const go = href => location.replace(accountLink(href));
 const feedback = document.querySelector("[data-account-status]");
 
 function openLogin() {
@@ -961,7 +961,7 @@ async function admin(current) {
 async function start() {
   initLanguage();
   translate(document);
-  for (const link of document.querySelectorAll("[data-account-link]")) link.href = languageLink(link.href);
+  for (const link of document.querySelectorAll("[data-account-link]")) link.href = accountLink(link.href);
   const page = document.body.dataset.accountPage;
   if (page === "login") {
     await login();

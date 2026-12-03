@@ -213,20 +213,25 @@ start_service
         for path in (root / "app.js", root / "missing.html", program, alias):
             self.assertIn(b"Status: 404", request(path)[0])
         self.assertIn(b"Status: 404", request(page, path_info="/extra")[0])
-        for query, target in (("view=menu", "/accounts.html"),
-                              ("lang=de&view=menu", "/accounts.html?lang=de"),
-                              ("view=menu&lang=en&next=elsewhere", "/accounts.html?lang=en")):
+        accounts = root / "accounts.html"
+        accounts.write_bytes(files["www/accounts.html"][0])
+        version = accounts.read_text().split('name="dsp408-ui-version" content="')[1].split('"')[0]
+        page.write_bytes(files["www/login.html"][0])
+        for query, target in (("view=menu", f"/accounts.html?v={version}"),
+                              ("lang=de&view=menu", f"/accounts.html?lang=de&v={version}"),
+                              ("view=menu&lang=en&next=elsewhere", f"/accounts.html?lang=en&v={version}")):
             for method in ("GET", "HEAD"):
                 with self.subTest(query=query, method=method):
                     headers, body = request(page, method, query=query)
                     self.assertIn(b"Status: 302", headers)
                     self.assertIn(f"Location: {target}".encode(), headers.split(b"\r\n"))
                     self.assertEqual(body, b"")
+        page.write_bytes(b"new")
         for query in ("view=accounts", "preview=menu", "view=menubar"):
             self.assertEqual(request(page, query=query)[1], b"new")
-        accounts = root / "accounts.html"
         accounts.write_bytes(b"users")
         self.assertEqual(request(accounts, query="view=menu")[1], b"users")
+        self.assertIn(b"Location: /accounts.html\r\n", request(page, query="view=menu")[0])
 
     def test_real_cgi_writes_and_meter_content_remain_scoped_to_each_broker(self):
         self.binary.unlink()

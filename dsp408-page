@@ -21,12 +21,14 @@ if [ "${page##*/}" = login.html ]; then
     query="&${QUERY_STRING-}&"
     case "$query" in
         *'&view=menu&'*)
-            target=/accounts.html
+            params=
             case "$query" in
-                *'&lang=de&'*) target='/accounts.html?lang=de' ;;
-                *'&lang=en&'*) target='/accounts.html?lang=en' ;;
+                *'&lang=de&'*) params=lang=de ;;
+                *'&lang=en&'*) params=lang=en ;;
             esac
-            printf 'Status: 302 Found\r\nLocation: %s\r\nCache-Control: no-store\r\n\r\n' "$target"
+            version=$(sed -n 's/^  <meta name="dsp408-ui-version" content="\([0-9a-f]\{12\}\)">$/\1/p; /<\/head>/q' "$page")
+            if [ -n "$version" ]; then params="${params:+$params&}v=$version"; fi
+            printf 'Status: 302 Found\r\nLocation: /accounts.html%s\r\nCache-Control: no-store\r\n\r\n' "${params:+?$params}"
             exit 0
             ;;
     esac

@@ -1,5 +1,12 @@
 import { language, languageLink } from "./i18n.js";
 
+export function accountLink(href) {
+  const url = new URL(languageLink(href), location.href);
+  const version = document.querySelector('meta[name="dsp408-ui-version"]')?.content;
+  if (version) url.searchParams.set("v", version);
+  return url.href;
+}
+
 export function sessionHome(role) {
   return role === "admin" || role === "tech" ? "./devices.html?account=1" : "./operator.html";
 }
@@ -29,7 +36,7 @@ export function bindSignOut(button, session, logout, onError) {
     try {
       await logout();
       rememberLoginName(null);
-      location.replace(languageLink("./"));
+      location.replace(accountLink("./"));
     } catch (error) {
       button.disabled = false;
       onError(error);

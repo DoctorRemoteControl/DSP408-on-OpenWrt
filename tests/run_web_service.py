@@ -114,6 +114,16 @@ def version_web_pages(files):
                       lambda match: match[1] + import_map + b"\n" + match[0], page, count=1)
         files[name] = (page, mode)
 
+    # Hash the finished pages so their version includes their JS and CSS references.
+    # Account links must also bypass HTML cached before the router sent no-store.
+    account_pages = ("www/login.html", "www/devices.html", "www/accounts.html", "www/operator.html")
+    if "www/account-session.js" in files and all(name in files for name in account_pages):
+        digest = sha256(b"\0".join(files[name][0] for name in account_pages)).hexdigest()[:12]
+        meta = f'  <meta name="dsp408-ui-version" content="{digest}">\n'.encode()
+        for name in account_pages:
+            page, mode = files[name]
+            files[name] = (page.replace(b"</head>", meta + b"</head>", 1), mode)
+
 
 def console_files(binary: bytes | Path, https_port: int, project: Path = PROJECT):
     """Return the versioned program and web assets, without installation data."""

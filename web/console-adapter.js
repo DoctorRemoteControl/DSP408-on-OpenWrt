@@ -1,5 +1,5 @@
-import { language, languageLink, t } from "./i18n.js";
-import { bindSignOut, sessionHome } from "./account-session.js";
+import { language, t } from "./i18n.js";
+import { accountLink, bindSignOut, sessionHome } from "./account-session.js";
 import { button, feedback, status } from "./settings-fields.js";
 
 const endpoint = "./cgi-bin/dsp/v1";
@@ -23,7 +23,7 @@ async function api(path, { method = "GET", query, body, signal } = {}) {
   });
   const data = await response.json().catch(() => null);
   if (!response.ok || data?.error || !data) {
-    if (accountConsole && response.status === 401) location.replace(languageLink("./login.html"));
+    if (accountConsole && response.status === 401) location.replace(accountLink("./login.html"));
     const error = new Error(data?.error ? t(data.error) : `HTTP ${response.status}`);
     error.httpStatus = response.status;
     throw error;
@@ -162,13 +162,13 @@ async function mountAccountNavigation() {
     if (!session.username || !["admin", "tech", "volume", "read", "surface"].includes(session.role))
       throw new Error("Invalid account session");
     if (session.role !== "admin" && session.role !== "tech") {
-      location.replace(languageLink(sessionHome(session.role)));
+      location.replace(accountLink(sessionHome(session.role)));
       return;
     }
     if (session.role === "admin") {
       const users = button(language === "de" ? "Benutzer" : "Users", "button", "account");
       users.id = "nav-users";
-      users.addEventListener("click", () => location.assign(languageLink("./accounts.html")));
+      users.addEventListener("click", () => location.assign(accountLink("./accounts.html")));
       actions.prepend(users);
     }
   } catch {

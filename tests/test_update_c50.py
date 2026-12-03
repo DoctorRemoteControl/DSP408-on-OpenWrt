@@ -17,7 +17,7 @@ from unittest.mock import patch
 
 from install_web_service import fetch as fetch_service, service_access, verify_service
 from run_web_preview import PROJECT
-from run_web_service import cgi_wrapper, console_files, procd_script
+from run_web_service import cgi_wrapper, console_files, procd_script, version_web_pages
 
 sys.path.insert(0, str(PROJECT / "tools"))
 import update_c50
@@ -135,6 +135,27 @@ class UpdateTest(unittest.TestCase):
             imports = json.loads(mapping[1])["imports"]
             for module in ("settings-channel.js", "settings-forms.js", "console-adapter.js", "account-session.js"):
                 self.assertEqual(imports[f"./{module}"], f"./{module}?v={revision(module)}")
+
+    def test_account_links_share_a_version_that_tracks_markup_and_assets(self):
+        names = ("www/login.html", "www/devices.html", "www/accounts.html", "www/operator.html")
+
+        def revision(title=b"Users", script=b"export {};", styles=b"body{}"):
+            page = b'<head><link href="./style.css"><script type="module" src="./account-session.js"></script></head>'
+            files = {name: (page, 0o644) for name in names}
+            files["www/accounts.html"] = (page + title, 0o644)
+            files["www/account-session.js"] = (script, 0o644)
+            files["www/style.css"] = (styles, 0o644)
+            version_web_pages(files)
+            versions = {re.search(rb'<meta name="dsp408-ui-version" content="([a-f0-9]{12})">', files[name][0])[1]
+                        for name in names}
+            self.assertEqual(len(versions), 1)
+            return versions.pop()
+
+        baseline = revision()
+        self.assertEqual(baseline, revision())
+        self.assertNotEqual(baseline, revision(title=b"Updated users"))
+        self.assertNotEqual(baseline, revision(script=b"export const changed = true;"))
+        self.assertNotEqual(baseline, revision(styles=b"body{color:green}"))
 
     def test_each_installed_page_loads_the_same_versioned_theme(self):
         files = console_files(b"binary", 8443)
