@@ -13,6 +13,7 @@ const messages = {
   "Account": "Konto",
   "Administration": "Verwaltung",
   "Control panel": "Bedienkonsole",
+  "Allowed control surfaces": "Erlaubte Bedienoberflächen",
   "Control surfaces": "Bedienoberflächen",
   "DSP408 · Users": "DSP408 · Benutzer",
   "Users": "Benutzer",
@@ -37,7 +38,26 @@ const messages = {
   "Technician": "Technik",
   "Administrator": "Administration",
   "Router administrator": "Router-Administratorkonto",
-  "Permissions": "Rechte",
+  "Individual assignments": "Einzelne Freigaben",
+  "Use individual assignments": "Auf einzelne Freigaben umstellen",
+  "DSP functions": "DSP-Funktionen",
+  "Add function": "Funktion hinzufügen",
+  "Choose channels": "Kanäle auswählen",
+  "Remove function": "Funktion entfernen",
+  "Direct controls require a synchronized FIR408 V0113P connected over LAN.": "Direkte Bedienelemente erfordern einen über LAN verbundenen, synchronisierten FIR408 V0113P.",
+  "Manage accounts": "Benutzerkonten verwalten",
+  "Minimum": "Minimum",
+  "Maximum": "Maximum",
+  "{0} (unavailable)": "{0} (nicht verfügbar)",
+  "Invalid function permissions.": "Prüfe die gewählten Geräte, Funktionen, Kanäle und Wertebereiche.",
+  "Invalid account permissions.": "Die Kontoberechtigungen sind ungültig.",
+  "Only administrators can change privileged accounts.": "Nur Administratoren können privilegierte Konten ändern.",
+  "Minimum cannot exceed maximum.": "Das Minimum darf das Maximum nicht überschreiten.",
+  "Choose at least one channel.": "Wähle mindestens einen Kanal aus.",
+  "This channel already has this function.": "Diese Funktion ist dem Kanal bereits zugewiesen.",
+  "{0} DSP functions": "DSP-Funktionen: {0}",
+  "1 DSP function": "1 DSP-Funktion",
+  "Assigned controls": "Zugewiesene Bedienelemente",
   "Disabled": "Deaktiviert",
   "New account": "Neues Konto",
   "New area": "Neuer Bereich",
@@ -185,7 +205,7 @@ async function session() {
 }
 
 function routeSession(current, requestedView) {
-  go(current.role === "admin" && requestedView === "accounts" ? "./accounts.html" : sessionHome(current.role));
+  go((current.role === "admin" || current.manage_accounts === true) && requestedView === "accounts" ? "./accounts.html" : sessionHome(current.role));
 }
 
 function activeUser(current) {
@@ -250,16 +270,18 @@ function nextGain(gain, direction, min, max) {
 async function operator(current) {
   if (current.role === "surface") {
     const root = byId("operator-surfaces");
+    byId("operator-users").hidden = current.manage_accounts !== true;
     const { mountSurfaceOperator } = await import("./surface-operator.js");
-    document.title = tr("DSP408 · Control surfaces");
+    const title = tr(current.functions?.length || current.manage_accounts === true ? "Assigned controls" : "Control surfaces");
+    document.title = "DSP408 · " + title;
     byId("operator").hidden = false;
-    byId("operator-title").textContent = tr("Control surfaces");
+    byId("operator-title").textContent = title;
     byId("operator").querySelector("header").after(feedback);
     byId("operator-channels").hidden = byId("refresh").hidden = true;
     root.hidden = false;
     activeUser(current);
     show();
-    await mountSurfaceOperator(root, { api, onUnauthorized: openLogin,
+    await mountSurfaceOperator(root, { api, session: current, onUnauthorized: openLogin,
       heading: byId("operator-title") });
     return;
   }
@@ -508,7 +530,8 @@ function invalid(field, message) {
 }
 
 async function admin(current) {
-  if (current.role !== "admin") {
+  const fullAdmin = current.role === "admin";
+  if (!fullAdmin && !current.manage_accounts) {
     routeSession(current);
     return;
   }
@@ -526,18 +549,31 @@ async function admin(current) {
   editorSlot.className = "user-editor-slot";
   editorSlot.append(userForm);
   byId("new-user-slot").append(editorSlot);
-  const { mountUserGrants, mountSurfaceAdmin } = await import("./accounts-surfaces.js");
-  const grants = mountUserGrants(byId("user-surface-field"));
-  const catalog = mountSurfaceAdmin(byId("surface-admin"), { account, openLogin, reloadCatalog });
+  const { mountUserGrants, mountSurfaceAdmin, saveAccountSurface } = await import("./accounts-surfaces.js");
+  const { mountFunctions, encodeFunctions } = await import("./account-functions.js");
+  const functions = mountFunctions(byId("user-function-rows"), byId("add-function"), tr);
+  const grants = mountUserGrants(byId("user-surface-choices"));
+  const catalog = fullAdmin && mountSurfaceAdmin(byId("surface-admin"), { account, openLogin, reloadCatalog });
+  byId("surface-admin").hidden = byId("areas-admin").hidden = !fullAdmin;
+  if (!fullAdmin) {
+    const home = byId("accounts-nav").querySelector("a");
+    home.textContent = tr("Assigned controls");
+    home.href = accountLink("./operator.html");
+  }
+  const editable = user => !user.bootstrap && (fullAdmin || (user.role === "surface" && !user.manage_accounts));
   const rows = new Map();
   let users = [], areas = [], devices = [];
-  let editing = null, busy = false;
+  let editing = null, busy = false, role = "surface";
 
   function userAreas(value = userFields.area.value) {
-    const role = userFields.role.value;
     const scoped = ["read", "tech", "volume"].includes(role);
     byId("user-area-field").hidden = !scoped;
-    byId("user-surface-field").hidden = role !== "surface";
+    const assigned = role === "surface";
+    for (const id of ["user-surface-field", "user-functions"]) byId(id).hidden = byId(id).disabled = !assigned;
+    byId("user-manage-field").hidden = userFields.manage_accounts.disabled = !assigned || !fullAdmin;
+    byId("user-existing-access").hidden = assigned;
+    byId("user-existing-role").textContent = tr(roleNames[role]);
+    byId("user-individual").hidden = editing?.username === current.username;
     userFields.area.disabled = !scoped;
     userFields.area.required = scoped;
     const eligible = areas.filter(area => {
@@ -557,7 +593,7 @@ async function admin(current) {
 
   function showScope() {
     const area = areas.find(item => item.id === userFields.area.value);
-    const visible = Boolean(area && userFields.role.value === "volume");
+    const visible = Boolean(area && role === "volume");
     byId("user-volume-scope").hidden = !visible;
     if (visible) {
       byId("user-outputs").textContent = channelsIn(area).join(", ");
@@ -627,8 +663,9 @@ async function admin(current) {
     const self = user?.username === current.username;
     userFields.username.readOnly = Boolean(user);
     userFields.username.value = user?.username ?? "";
-    userFields.role.value = user?.role ?? "read";
-    userFields.role.disabled = self;
+    role = user?.role ?? "surface";
+    userFields.manage_accounts.checked = Boolean(user?.manage_accounts);
+    functions.edit(user?.functions ?? []);
     userFields.password.required = !user;
     userFields.enabled.checked = user?.enabled ?? true;
     userFields.enabled.disabled = self;
@@ -642,7 +679,7 @@ async function admin(current) {
     userAreas(user?.area ?? "");
     editorSlot.append(feedback);
     show();
-    (user ? (self ? userFields.password : userFields.role) : userFields.username).focus();
+    (user ? userFields.password : userFields.username).focus();
   }
 
   function editArea(area, inline = false) {
@@ -657,11 +694,11 @@ async function admin(current) {
     byId("area-id-field").hidden = areaFields.id.disabled = inline;
     areaFields.id.value = area?.id ?? "";
     areaFields.name.value = area?.name ?? "";
-    const role = inline ? userFields.role.value : "";
-    byId("area-outputs").hidden = role !== "volume";
-    byId("area-channel-field").hidden = areaFields.channels.disabled = role === "volume";
-    areaFields.channels.readOnly = role === "tech";
-    areaFields.channels.value = area?.channels ?? (role === "tech" ? "*" : "");
+    const volumeArea = inline && role === "volume";
+    byId("area-outputs").hidden = !volumeArea;
+    byId("area-channel-field").hidden = areaFields.channels.disabled = volumeArea;
+    areaFields.channels.readOnly = inline && role === "tech";
+    areaFields.channels.value = area?.channels ?? (areaFields.channels.readOnly ? "*" : "");
     areaFields.min_gain.value = area?.min_gain ?? "-60";
     areaFields.max_gain.value = area?.max_gain ?? "0";
     byId("area-editor-title").textContent = tr(area ? "Edit area" : "New area");
@@ -676,18 +713,22 @@ async function admin(current) {
     rows.clear();
     const items = users.map(user => {
       const row = document.createElement("li");
-      const summary = document.createElement(user.bootstrap ? "div" : "button");
+      const summary = document.createElement(editable(user) ? "button" : "div");
       summary.className = "user-summary";
       const username = document.createElement("strong");
       username.textContent = user.bootstrap && !namedAdmin ? "admin" : user.username;
       const role = document.createElement("span");
-      role.textContent = tr(user.bootstrap ? "Router administrator" : roleNames[user.role]);
+      role.textContent = tr(user.bootstrap ? "Router administrator" : user.role === "surface" ? "Individual assignments" : roleNames[user.role]);
+      if (user.manage_accounts && user.role === "surface") role.textContent += " · " + tr("Manage accounts");
       if (!user.enabled) role.textContent += " · " + tr("Disabled");
       const area = document.createElement("span");
-      const ids = user.role === "surface" ? grants.assignedAreas(user.username) : [user.area];
-      area.textContent = ids.filter(Boolean).map(id => areas.find(item => item.id === id)?.name ?? id).join(", ") || "—";
+      const summaryParts = user.role === "surface" ? grants.assignedSurfaceNames(user.username) :
+        user.area ? [areas.find(item => item.id === user.area)?.name ?? user.area] : [];
+      const count = user.functions?.length ?? 0;
+      if (count) summaryParts.unshift(count === 1 ? tr("1 DSP function") : tr("{0} DSP functions", count));
+      area.textContent = summaryParts.join(", ") || "—";
       summary.append(username, role, area);
-      if (!user.bootstrap) {
+      if (editable(user)) {
         summary.type = "button";
         summary.setAttribute("aria-label", tr("Edit {0}", user.username));
         role.id = "user-summary-role-" + user.username;
@@ -724,10 +765,10 @@ async function admin(current) {
   }
 
   async function reloadCatalog() {
-    const [surfaces, access] = await Promise.all([account("surfaces"), account("surface-grants")]);
+    const [surfaces, access] = await Promise.all([account(fullAdmin ? "surfaces" : "surface-catalog"), account("surface-grants")]);
     if (![surfaces.surfaces, access.grants].every(Array.isArray)) throw new Error("Could not load control surfaces.");
-    grants.setCatalog(surfaces.surfaces, access.grants);
-    catalog.setCatalog(surfaces.surfaces, areas);
+    grants.setCatalog(surfaces.surfaces, access.grants, devices, fullAdmin);
+    if (fullAdmin) catalog.setCatalog(surfaces.surfaces, areas);
     renderUsers();
   }
 
@@ -737,6 +778,7 @@ async function admin(current) {
     users = userData.users;
     areas = areaData.areas;
     devices = registry.devices;
+    functions.setDevices(devices);
     if (editing) {
       const current = users.find(user => user.username === editing.username);
       if (!current || current.recipient_revision !== editing.recipient_revision) closeUser();
@@ -823,7 +865,6 @@ async function admin(current) {
     if (busy || areaForm.parentNode === editorSlot) return;
     const username = userFields.username.value.trim();
     const password = userFields.password.value;
-    const role = userFields.role.value;
     const area = userFields.area.disabled ? "" : userFields.area.value;
     const enabled = userFields.enabled.checked;
     if (!usernameId.test(username)) {
@@ -836,12 +877,19 @@ async function admin(current) {
     if (editing?.username === current.username && (role !== "admin" || !enabled)) {
       return show("This action is outside your account permissions.", true);
     }
-    const rightsChanged = !editing || role !== editing.role || area !== (editing.area ?? "");
+    const entries = role === "surface" ? functions.read() : [];
+    if (!entries) return;
+    const manage = role === "surface" && fullAdmin && userFields.manage_accounts.checked;
+    const wire = encodeFunctions(entries);
+    const originalWire = encodeFunctions(editing?.functions ?? []);
+    const rightsChanged = !editing || role !== editing.role || area !== (editing.area ?? "") ||
+      wire !== originalWire || manage !== Boolean(editing.manage_accounts);
     const statusChanged = !editing || enabled !== editing.enabled;
     const draft = role === "surface" ? grants.changes() : [];
     let payload;
     if (rightsChanged || (statusChanged && password)) {
       payload = { action: editing ? "save" : "create", username, role, area };
+      if (role === "surface") Object.assign(payload, { functions: wire, manage_accounts: manage ? "1" : "0" });
       if (password) payload.password = password;
       if (statusChanged) payload.enabled = enabled ? "1" : "0";
     } else if (statusChanged) payload = { action: "enabled", username, enabled: enabled ? "1" : "0" };
@@ -853,7 +901,8 @@ async function admin(current) {
       if (payload) {
         if (editing?.recipient_revision) payload.recipient_revision = editing.recipient_revision;
         const saved = await account("users", payload);
-        const record = { username, role, area, enabled, recipient_revision: saved.recipient_revision };
+        const record = { username, role, area, enabled, functions: entries, manage_accounts: manage,
+          recipient_revision: saved.recipient_revision };
         if (!editing) {
           editing = record;
           users.push(record);
@@ -870,24 +919,19 @@ async function admin(current) {
         renderUsers();
       }
       for (const change of draft) {
-        const body = { action: change.widgets.length ? "save" : "delete", username, id: change.id };
-        if (change.revision) {
-          body.revision = change.revision;
-          body.previous = change.previous.join(",");
-        }
-        if (editing?.recipient_revision) body.recipient_revision = editing.recipient_revision;
-        if (change.widgets.length) body.widgets = change.widgets.join(",");
         try {
-          await account("surface-grants", body);
+          await saveAccountSurface(account, username, editing?.recipient_revision, change);
+          grants.saved(username, change);
+          if (change.compiled) await reloadCatalog();
         } catch (error) {
           if (error.httpStatus === 401) openLogin();
           else if (error.httpStatus === 409 && ["The published surface has changed. Reload and try again.",
-            "The surface grant has changed. Reload and try again.", "The selected account has changed. Reload and try again."].includes(error.message)) {
+            "The surface grant has changed. Reload and try again.", "The selected area has changed. Reload and try again.",
+            "The selected account has changed. Reload and try again."].includes(error.message)) {
             show("Reload to review the current surface permissions before saving again.", true);
           } else show("Account saved. Its surface permissions still need to be saved.", true);
           return;
         }
-        grants.saved(username, change);
       }
       closeUser();
       try {
@@ -945,9 +989,12 @@ async function admin(current) {
     byId("area-outputs").querySelector(".output-choices").append(label);
   }
 
-  userFields.role.addEventListener("change", () => {
+  byId("user-individual").addEventListener("click", () => {
+    if (!fullAdmin || editing?.username === current.username) return;
+    role = "surface";
     if (areaForm.parentNode === editorSlot) closeArea();
     userAreas();
+    byId("add-function").focus();
   });
   userFields.area.addEventListener("change", showScope);
   newUser.addEventListener("click", () => editUser());

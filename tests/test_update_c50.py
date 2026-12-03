@@ -223,7 +223,8 @@ class UpdateTest(unittest.TestCase):
             {"id": "usb", "label": "USB", "transport": "usb", "device": "/dev/dsp408/usb"},
         ]
         current = cgi_wrapper(base, "192.0.2.77", 9762, "192.0.2.1", 8080, 8443, devices=additional).encode()
-        return current.replace(b" || [ \"$scope\" = '@surface' ]", b"", 1), current
+        legacy = current.replace(update_c50.CGI_MANAGER_ROUTE, update_c50.CGI_LEGACY_ROUTE)
+        return legacy.replace(update_c50.CGI_MANAGER_REGISTRY, update_c50.CGI_REGISTRY), current
 
     def prepare_account_update(self, wrapper, *, accounts=True, surfaces=True, init_source=b"#!/bin/sh\n",
                                page_handler=False, devices=None, inspect_transaction=None):
@@ -232,6 +233,7 @@ class UpdateTest(unittest.TestCase):
         files = {"dsp408-info": (b"binary", 0o700), "www/login.html": (b"login", 0o644)}
         if surfaces:
             files["www/surface-operator.js"] = (b"operator", 0o644)
+            files["www/account-functions.js"] = (b"functions", 0o644)
         if page_handler:
             files["dsp408-page"] = (b"#!/bin/sh\n", 0o755)
         if devices is not None:
@@ -347,6 +349,12 @@ class UpdateTest(unittest.TestCase):
         self.assertIn(f"{sha256(current).hexdigest()}  {path}".encode(), files["SHA256SUMS"])
         self.assertEqual(json.loads(files["www/release.json"])["sha256"][path], sha256(current).hexdigest())
         self.assertIn(sha256(legacy).hexdigest(), command)
+
+    def test_manager_registry_upgrades_an_existing_surface_installation(self):
+        legacy, current = self.account_cgi()
+        previous = legacy.replace(update_c50.CGI_LEGACY_ROUTE, update_c50.CGI_SURFACE_ROUTE)
+        files, _ = self.prepare_account_update(previous)
+        self.assertEqual(files["www/cgi-bin/dsp"], current)
 
     def test_surface_release_leaves_the_current_cgi_and_older_non_account_installs_alone(self):
         legacy, current = self.account_cgi()

@@ -47,15 +47,13 @@
               <span data-account-text>Username</span>
               <input name="username" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="32" required>
             </label>
-            <div class="account-field" id="user-role-field">
-              <label for="user-role" data-account-text>Permissions</label>
-              <select id="user-role" name="role" required>
-                <option value="read" data-account-text>Read-only</option>
-                <option value="volume" data-account-text>Volume only</option>
-                <option value="tech" data-account-text>Technician</option>
-                <option value="surface" data-account-text>Control surfaces</option>
-                <option value="admin" data-account-text>Administrator</option>
-              </select>
+            <label>
+              <span id="user-password-label" data-account-text>Password</span>
+              <input name="password" type="password" autocomplete="new-password" maxlength="256" required>
+            </label>
+            <div id="user-existing-access" class="account-actions" hidden>
+              <strong id="user-existing-role"></strong>
+              <button type="button" class="button-secondary" id="user-individual" data-account-text>Use individual assignments</button>
             </div>
             <div class="account-field" id="user-area-field">
               <label for="user-area" data-account-text>Area</label>
@@ -68,10 +66,19 @@
               </dl>
               <button type="button" class="button-secondary" id="user-new-area" data-account-text hidden>New area</button>
             </div>
-            <div id="user-surface-field" class="account-field" hidden></div>
-            <label>
-              <span id="user-password-label" data-account-text>Password</span>
-              <input name="password" type="password" autocomplete="new-password" maxlength="256" required>
+            <fieldset id="user-functions" hidden disabled>
+              <legend data-account-text>DSP functions</legend>
+              <div id="user-function-rows"></div>
+              <button type="button" class="button-secondary" id="add-function" data-account-text>Add function</button>
+              <small data-account-text>Direct controls require a synchronized FIR408 V0113P connected over LAN.</small>
+            </fieldset>
+            <fieldset id="user-surface-field" hidden disabled>
+              <legend data-account-text>Allowed control surfaces</legend>
+              <div id="user-surface-choices" class="account-field"></div>
+            </fieldset>
+            <label id="user-manage-field" class="account-check" hidden>
+              <input id="user-manage-accounts" name="manage_accounts" type="checkbox">
+              <span data-account-text>Manage accounts</span>
             </label>
             <label class="account-check">
               <input name="enabled" type="checkbox" checked>

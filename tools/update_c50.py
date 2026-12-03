@@ -59,6 +59,12 @@ CGI_LEGACY_ROUTE = b'''    /v1/devices/*)
 CGI_SURFACE_ROUTE = CGI_LEGACY_ROUTE.replace(
     b''' || [ "$scope" = "$target" ]''', b''' || [ "$scope" = '@surface' ] || [ "$scope" = "$target" ]''', 1)
 
+CGI_MANAGER_ROUTE = CGI_SURFACE_ROUTE.replace(
+    b""" || [ "$scope" = '@surface' ]""", b""" || [ "$scope" = '@surface' ] || [ "$scope" = '@manager' ]""", 1)
+CGI_REGISTRY = b"""        case "$scope" in
+            '*') respond """
+CGI_MANAGER_REGISTRY = CGI_REGISTRY.replace(b"'*')", b"'*'|'@manager')")
+
 
 class Release(NamedTuple):
     revision: str
@@ -115,7 +121,7 @@ def device_configuration(base, listen, http_port, https_port, instances, devices
             "usb-required": (b"1\n" if usb else b"0\n", 0o600)}
 
 
-def surface_cgi_update(setup, base):
+def surface_cgi_update(setup, base, *, managers):
     directory = f"{base}/www/cgi-bin"
     path = f"{base}/{CGI_PATH}"
     read_wrapper = " && ".join(shlex.join(command) for command in (
@@ -130,14 +136,20 @@ def surface_cgi_update(setup, base):
         raise ValueError(f"Could not read the installed CGI wrapper. {regenerate}") from exc
     legacy_count = installed.count(CGI_LEGACY_ROUTE)
     surface_count = installed.count(CGI_SURFACE_ROUTE)
+    manager_count = installed.count(CGI_MANAGER_ROUTE)
     if (len(installed) > CGI_SIZE_LIMIT or not installed.startswith(b"#!/bin/sh\nreject() {\n") or
             b"    export DSP408_ALLOWED_DEVICES=" not in installed or b" --account-scope " not in installed or
             b'''\n[ "$scope" = '*' ] || reject '403 Forbidden'\nexec ''' not in installed or
-            legacy_count + surface_count != 1):
+            legacy_count + surface_count + manager_count != 1 or
+            installed.count(CGI_REGISTRY) != 1 - manager_count or
+            installed.count(CGI_MANAGER_REGISTRY) != manager_count):
         raise ValueError(f"The installed CGI wrapper is not a recognized account wrapper. {regenerate}")
-    if surface_count:
-        return None
-    return installed.replace(CGI_LEGACY_ROUTE, CGI_SURFACE_ROUTE, 1), sha256(installed).hexdigest()
+    target = CGI_MANAGER_ROUTE if managers else CGI_SURFACE_ROUTE
+    registry = CGI_MANAGER_REGISTRY if managers else CGI_REGISTRY
+    source = CGI_MANAGER_ROUTE if manager_count else CGI_SURFACE_ROUTE if surface_count else CGI_LEGACY_ROUTE
+    updated = installed.replace(source, target, 1).replace(
+        CGI_MANAGER_REGISTRY if manager_count else CGI_REGISTRY, registry, 1)
+    return None if installed == updated else (updated, sha256(installed).hexdigest())
 
 
 def page_listener_update(setup, init, page_handler):
@@ -292,7 +304,7 @@ def apply_release(args, release, *, devices=None):
             launcher, expected_init = migration
             config["init.dsp408"] = (launcher, 0o755)
         if accounts and "www/surface-operator.js" in release.files:
-            migration = surface_cgi_update(setup, base)
+            migration = surface_cgi_update(setup, base, managers="www/account-functions.js" in release.files)
             if migration is not None:
                 wrapper, expected_cgi = migration
                 config[CGI_PATH] = (wrapper, 0o755)

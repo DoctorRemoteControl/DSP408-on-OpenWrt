@@ -7,8 +7,8 @@ const messages = {
   "No elements.": "Keine Elemente.",
   "Share surface": "Oberfläche freigeben",
   "Share {0}": "{0} freigeben",
-  "Surface accounts": "Oberflächenkonten",
-  "No surface accounts. Create one under Users to grant access.": "Keine Oberflächenkonten vorhanden. Erstelle unter Benutzer ein Konto für die Freigabe.",
+  "User accounts": "Benutzerkonten",
+  "Create a user under Users to share this surface.": "Lege unter Benutzer ein Konto an, um diese Oberfläche freizugeben.",
   "No compatible area. Check the device and channels under Users.": "Kein passender Bereich vorhanden. Prüfe Gerät und Kanäle unter Benutzer.",
   "Disabled": "Deaktiviert",
   "Cancel": "Abbrechen",
@@ -28,7 +28,18 @@ const messages = {
   "Delete surface {0} and its grants?": "Oberfläche {0} und ihre Freigaben löschen?",
   "Replace the published surface {0}? Existing grants for matching elements still apply.": "Veröffentlichte Oberfläche {0} ersetzen? Freigaben für Elemente mit derselben ID gelten weiterhin.",
   "Could not load control surfaces.": "Die Bedienoberflächen konnten nicht geladen werden.",
-  "Publish a surface to grant access to this account.": "Veröffentliche eine Oberfläche, um sie für dieses Konto freizugeben.",
+  "Save a surface in the control panel or import its JSON file here.": "Speichere eine Bedienoberfläche im Control Panel oder importiere hier ihre JSON-Datei.",
+  "Import surface JSON": "Oberfläche aus JSON importieren",
+  "Could not read the saved surface.": "Die gespeicherte Oberfläche konnte nicht gelesen werden.",
+  "This ID is already published. Update the layout under Published control surfaces before assigning the new version.":
+    "Diese ID ist bereits veröffentlicht. Aktualisiere das Layout unter Veröffentlichte Bedienoberflächen, bevor du die neue Version zuweist.",
+  "The published layout differs from the local draft.": "Das veröffentlichte Layout unterscheidet sich vom lokalen Entwurf.",
+  "Saved in this browser": "In diesem Browser gespeichert",
+  "DSP for {0}": "DSP für {0}",
+  "Choose a DSP": "DSP auswählen",
+  "Status channel": "Kanal für Statusanzeige",
+  "Choose a status channel": "Statuskanal auswählen",
+  "No control surfaces have been published.": "Es wurden noch keine Bedienoberflächen veröffentlicht.",
   "The selected area does not include every DSP channel used by the surface.": "Der gewählte Bereich umfasst nicht alle DSP-Kanäle der Oberfläche.",
   "The surface is bound to another DSP.": "Die Bedienoberfläche ist an einen anderen DSP gebunden.",
   "Surface published.": "Oberfläche veröffentlicht.",
@@ -134,10 +145,32 @@ function grantChoices(title, widgets, selected, id = title, duplicate = false) {
   return { group, selection };
 }
 
-// A change is one user's complete widget selection for one published surface.
+// The editor stores version 1 surfaces at this origin. A local draft is published
+// to the router only when an administrator saves a selection for an account.
+function browserSurfaces() {
+  const local = new Map();
+  let unreadable = false;
+  try {
+    const library = JSON.parse(localStorage.getItem("dsp408.ui.surfaceLibrary.v1") ?? "{}");
+    for (const item of library.surfaces ?? []) {
+      try {
+        const compiled = compileSurface(item);
+        local.set(compiled.surface.id, compiled);
+      } catch { unreadable = true; }
+    }
+  } catch { unreadable = true; }
+  return { local, unreadable };
+}
+
+function sameLayout(compiled, published) {
+  try {
+    return JSON.stringify(compiled.surface) === JSON.stringify(compileSurface(published).surface);
+  } catch { return false; }
+}
+
 export function mountUserGrants(root) {
-  let records = null, grants = [], username = "";
-  const groups = new Map();
+  let records = null, grants = [], devices = [], canPublish = false, username = "";
+  const groups = new Map(), imported = new Map();
 
   function savedWidgets(id) {
     return grants.find(grant => grant.username === username && grant.surface === id)?.widgets ?? [];
@@ -145,10 +178,13 @@ export function mountUserGrants(root) {
 
   function changes() {
     const changed = [];
-    for (const { id, revision } of records ?? []) {
+    for (const [id, group] of groups) {
       const previous = savedWidgets(id);
-      const widgets = groups.get(id).selection();
-      if (!sameWidgets(previous, widgets)) changed.push({ id, revision, previous, widgets });
+      const widgets = group.selection();
+      if (!sameWidgets(previous, widgets)) changed.push({
+        id, revision: group.revision, previous, widgets, compiled: group.compiled,
+        device: group.device?.value, statusChannel: group.statusChannel?.value,
+      });
     }
     return changed;
   }
@@ -156,29 +192,99 @@ export function mountUserGrants(root) {
   function render(draft = []) {
     groups.clear();
     root.replaceChildren();
-    if (!records?.length) {
-      root.append(el("small", records ? "Publish a surface to grant access to this account." : "Could not load control surfaces."));
+    if (!records) {
+      root.append(el("small", "Could not load control surfaces."));
       return;
     }
-    for (const record of records) {
-      const pending = draft.find(change => change.id === record.id);
-      const saved = savedWidgets(record.id);
-      // Restore an unsaved draft only if the publication and its saved grant still match.
-      const current = pending && pending.revision === record.revision && sameWidgets(pending.previous, saved);
-      const { name, widgets } = record.surface;
-      const duplicate = records.some(other => other !== record && other.surface.name === name);
-      const choices = grantChoices(name, widgets, current ? pending.widgets : saved, record.id, duplicate);
-      root.append(choices.group);
-      groups.set(record.id, choices);
+    const { local, unreadable } = canPublish ? browserSurfaces() : { local: new Map() };
+    for (const [id, compiled] of imported) local.set(id, compiled);
+    const entries = records.map(record => ({ surface: record.surface, revision: record.revision }));
+    for (const [id, compiled] of local) {
+      if (!records.some(record => record.id === id)) entries.push({ surface: compiled.surface, revision: "new", compiled });
     }
+    for (const { surface, revision, compiled } of entries) {
+      const { id, name, widgets } = surface;
+      const saved = savedWidgets(id);
+      const pending = draft.find(change => change.id === id && change.revision === revision &&
+        sameWidgets(change.previous, saved) && (!compiled || JSON.stringify(compiled.surface) === JSON.stringify(change.compiled?.surface)));
+      const duplicate = entries.some(entry => entry.surface.id !== id && entry.surface.name === name);
+      const choices = grantChoices(name, widgets, pending?.widgets ?? saved, id, duplicate);
+      if (local.has(id) && !compiled && !sameLayout(local.get(id), surface)) {
+        choices.group.append(el("small", "The published layout differs from the local draft."));
+      }
+      if (compiled) {
+        const eligible = devices.filter(item => !compiled.requiredDevice || item.id === compiled.requiredDevice);
+        const device = el("select");
+        options(device, "Choose a DSP", eligible.map(item => [item.id, item.label]),
+          pending?.device ?? (eligible.length === 1 ? eligible[0].id : ""));
+        const label = labelled("Choose a DSP", device);
+        device.setAttribute("aria-label", tr("DSP for {0}", name));
+        const statusChannel = compiled.channels.length ? null : statusChannelPicker(pending?.statusChannel);
+        choices.group.querySelector("legend").append(el("small", "Saved in this browser"));
+        choices.group.append(label);
+        if (statusChannel) choices.group.append(labelled("Status channel", statusChannel));
+        const updateScope = () => {
+          const selected = choices.selection().length > 0;
+          label.hidden = !selected || eligible.length === 1;
+          device.disabled = !selected;
+          device.required = selected;
+          if (statusChannel) {
+            statusChannel.parentNode.hidden = !selected;
+            statusChannel.required = selected;
+            statusChannel.disabled = !selected;
+          }
+        };
+        choices.group.addEventListener("change", updateScope);
+        updateScope();
+        choices.device = device;
+        choices.statusChannel = statusChannel;
+      }
+      root.append(choices.group);
+      groups.set(id, { ...choices, compiled, revision });
+    }
+    if (!canPublish) {
+      if (!entries.length) root.append(el("small", "No control surfaces have been published."));
+      return;
+    }
+    if (!entries.length) root.append(el("small", "Save a surface in the control panel or import its JSON file here."));
+    const feedback = el("small", unreadable ? "Could not read the saved surface." : "");
+    feedback.setAttribute("role", "status");
+    const file = el("input");
+    file.type = "file";
+    file.accept = ".json,application/json";
+    file.hidden = true;
+    const pick = action("Import surface JSON");
+    pick.addEventListener("click", () => file.click());
+    file.addEventListener("change", async () => {
+      const selected = file.files[0];
+      if (!selected) return;
+      try {
+        if (selected.size > 65536) throw new Error("The JSON file is larger than 64 KiB.");
+        const compiled = compileSurface(JSON.parse(await selected.text()));
+        if (!root.contains(file)) return;
+        const record = records.find(item => item.id === compiled.surface.id);
+        if (record && !sameLayout(compiled, record.surface)) {
+          throw new Error("This ID is already published. Update the layout under Published control surfaces before assigning the new version.");
+        }
+        imported.set(compiled.surface.id, compiled);
+        render(changes());
+        groups.get(compiled.surface.id)?.group.querySelector("legend input")?.focus();
+      } catch (error) {
+        feedback.textContent = tr(Object.hasOwn(messages, error.message) ? error.message : "Could not read the saved surface.");
+        file.value = "";
+      }
+    });
+    root.append(file, pick, feedback);
   }
 
   return {
     edit(name) { username = name; render(); },
-    setCatalog(surfaces, access) {
+    setCatalog(surfaces, access, configuredDevices, publish = true) {
       const draft = changes();
       records = surfaces;
       grants = access;
+      devices = configuredDevices;
+      canPublish = publish;
       render(draft);
     },
     changes,
@@ -187,11 +293,27 @@ export function mountUserGrants(root) {
       grants = grants.filter(grant => grant.username !== name || grant.surface !== id);
       if (widgets.length) grants.push({ username: name, surface: id, widgets });
     },
-    assignedAreas(name) {
+    assignedSurfaceNames(name) {
       const ids = grants.filter(grant => grant.username === name).map(grant => grant.surface);
-      return [...new Set((records ?? []).filter(record => ids.includes(record.id)).map(record => record.area))];
+      return (records ?? []).filter(record => ids.includes(record.id)).map(record => record.surface.name);
     },
   };
+}
+
+export async function saveAccountSurface(account, username, recipientRevision, change) {
+  const { id, compiled, widgets, revision, previous } = change;
+  if (compiled) {
+    if (!recipientRevision) throw new Error("Could not load control surfaces.");
+    const scope = await publicationScope(account, compiled, change.device, change.statusChannel);
+    await account("surfaces", { action: "share", ...publication(compiled, scope.id), revision: "new",
+      scope_revision: scope.scope_revision, grants: [username, recipientRevision, "", widgets.join(",")].join(":") });
+    return;
+  }
+  const body = { action: widgets.length ? "save" : "delete", username, id };
+  if (widgets.length) body.widgets = widgets.join(",");
+  if (revision) Object.assign(body, { revision, previous: previous.join(",") });
+  if (recipientRevision) body.recipient_revision = recipientRevision;
+  await account("surface-grants", body);
 }
 
 function publication(compiled, area) {
@@ -204,6 +326,49 @@ function publication(compiled, area) {
 function includesChannels(area, compiled) {
   const channels = area.channels.split(",");
   return channels.includes("*") || compiled.channels.every(channel => channels.includes(channel));
+}
+
+const channelIds = ["InA", "InB", "InC", "InD", "Out1", "Out2", "Out3", "Out4", "Out5", "Out6", "Out7", "Out8"];
+
+function statusChannelPicker(selected) {
+  const select = el("select");
+  options(select, "Choose a status channel", channelIds.map(id => [id, id]), selected);
+  select.required = true;
+  return select;
+}
+
+// Local layouts have no router scope yet. Reuse an exact channel scope without
+// attaching a new publication to a broader area or modifying existing limits.
+async function publicationScope(account, compiled, device, statusChannel) {
+  if (!device || (compiled.requiredDevice && compiled.requiredDevice !== device)) {
+    throw new Error("Choose a DSP");
+  }
+  const channels = channelIds.filter(id => compiled.channels.length ? compiled.channels.includes(id) : id === statusChannel);
+  if (!channels.length) throw new Error("Choose a status channel");
+  const csv = channels.join(",");
+  const caption = channels.length > 3 ? channels[0] + " +" + (channels.length - 1) : channels.join(", ");
+  let { areas } = await account("areas");
+  // A concurrent publication may have taken the proposed ID for a different scope.
+  // Never overwrite an area, including one subsequently edited by its administrator.
+  for (let attempt = 0; attempt < 32; attempt++) {
+    const existing = areas.find(item => /^surface-[1-9]\d*$/.test(item.id) && item.device === device &&
+      item.channels === csv && item.scope_revision);
+    if (existing) return existing;
+    const ids = new Set(areas.map(item => item.id));
+    let number = 1;
+    while (ids.has("surface-" + number)) number++;
+    const id = "surface-" + number;
+    try {
+      await account("areas", { action: "create", id, name: device + " · " + caption,
+        device, channels: csv, min_gain: "-60", max_gain: "12" });
+    } catch (error) {
+      if (error.httpStatus !== 409 || error.message !== "This area ID is already in use.") throw error;
+    }
+    ({ areas } = await account("areas"));
+    const created = areas.find(item => item.id === id && item.device === device && item.channels === csv && item.scope_revision);
+    if (created) return created;
+  }
+  throw new Error("The selected area has changed. Reload and try again.");
 }
 
 export async function openSurfaceSharing(compiled, account, deviceId) {
@@ -226,7 +391,7 @@ export async function openSurfaceSharing(compiled, account, deviceId) {
   form.append(fields, feedback, buttons);
   dialog.append(title, form);
   (document.fullscreenElement ?? document.body).append(dialog);
-  let revision, recipients;
+  let revision, recipients, autoDevice, statusChannel;
   const scopeRevisions = new Map();
 
   async function load() {
@@ -242,11 +407,19 @@ export async function openSurfaceSharing(compiled, account, deviceId) {
     for (const scope of compatible) scopeRevisions.set(scope.id, scope.scope_revision);
     const selectedArea = compatible.find(item => item.id === record?.area) ?? (compatible.length === 1 && compatible[0]);
     options(area, "Choose an area", compatible.map(item => [item.id, item.name]), selectedArea?.id);
-    fields.append(labelled("Area", area));
-    if (!compatible.length) fields.append(el("small", "No compatible area. Check the device and channels under Users."));
+    if (!record && !compatible.length) autoDevice = compiled.requiredDevice ?? deviceId;
+    if (autoDevice) {
+      if (!compiled.channels.length) {
+        statusChannel = statusChannelPicker();
+        fields.append(labelled("Status channel", statusChannel));
+      }
+    } else {
+      fields.append(labelled("Area", area));
+      if (!compatible.length) fields.append(el("small", "No compatible area. Check the device and channels under Users."));
+    }
 
     const accounts = el("fieldset", undefined, "surface-recipients");
-    accounts.append(el("legend", "Surface accounts"));
+    accounts.append(el("legend", "User accounts"));
     recipients = users.filter(user => user.role === "surface").map(user => {
       const previous = grants.find(grant => grant.surface === surface.id && grant.username === user.username)?.widgets ?? [];
       const choices = grantChoices(user.username, surface.widgets, previous);
@@ -256,11 +429,11 @@ export async function openSurfaceSharing(compiled, account, deviceId) {
       return { username: user.username, revision: user.recipient_revision,
         previous, initial: choices.selection(), selection: choices.selection };
     });
-    if (!recipients.length) accounts.append(el("small", "No surface accounts. Create one under Users to grant access."));
+    if (!recipients.length) accounts.append(el("small", "Create a user under Users to share this surface."));
     fields.append(accounts);
     feedback.textContent = "";
-    save.disabled = !compatible.length;
-    area.focus();
+    save.disabled = !compatible.length && !autoDevice;
+    (fields.querySelector("select, input") ?? cancel).focus();
   }
 
   try {
@@ -272,13 +445,14 @@ export async function openSurfaceSharing(compiled, account, deviceId) {
       void load().catch(error => { if (dialog.open) reject(error); });
       form.addEventListener("submit", async event => {
         event.preventDefault();
-        if (save.disabled || !area.value) return;
+        if (save.disabled || (!area.value && !autoDevice)) return;
         fields.disabled = save.disabled = cancel.disabled = true;
         feedback.textContent = tr("Saving …");
         feedback.dataset.state = "";
         try {
-          const scope = scopeRevisions.get(area.value);
-          if (!scope) throw new Error("Could not load control surfaces.");
+          const scope = autoDevice ? await publicationScope(account, compiled, autoDevice, statusChannel?.value) :
+            { id: area.value, scope_revision: scopeRevisions.get(area.value) };
+          if (!scope.scope_revision) throw new Error("Could not load control surfaces.");
           const changes = [];
           for (const recipient of recipients) {
             const widgets = recipient.selection();
@@ -287,8 +461,8 @@ export async function openSurfaceSharing(compiled, account, deviceId) {
               changes.push([recipient.username, recipient.revision, recipient.previous.join(","), widgets.join(",")].join(":"));
             }
           }
-          await account("surfaces", { action: "share", ...publication(compiled, area.value),
-            revision, scope_revision: scope, grants: changes.join("\n") });
+          await account("surfaces", { action: "share", ...publication(compiled, scope.id),
+            revision, scope_revision: scope.scope_revision, grants: changes.join("\n") });
           dialog.close("shared");
         } catch (error) {
           if (error.httpStatus === 401 || error.httpStatus === 403) {

@@ -600,7 +600,9 @@ int run_dsp_command(int argc, char **argv, const struct dsp_loan *loan, struct d
         struct dsp_account account;
         if (argc != 4 || !dsp_account_session(argv[2], argv[3], getenv("HTTP_COOKIE"), &account))
             return 1;
-        return puts(account.role == DSP_ROLE_ADMIN ? "*" : account.role == DSP_ROLE_SURFACE ? "@surface" : account.device) < 0;
+        if (account.role == DSP_ROLE_SURFACE)
+            return puts(account.manage_accounts ? "@manager" : "@surface") < 0;
+        return puts(account.role == DSP_ROLE_ADMIN ? "*" : account.device) < 0;
     }
     if (strcmp(option, "--control") == 0) {
         if (argc < 5) {

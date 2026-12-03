@@ -154,6 +154,10 @@ def console_files(binary: bytes | Path, https_port: int, project: Path = PROJECT
         for name in ("login.html", "operator.html", "accounts.html", "accounts.js", "accounts-surfaces.js",
                      "surface-operator.js", "accounts.css"):
             files[f"www/{name}"] = ((account_assets / name).read_bytes(), 0o644)
+        for name in ("account-functions.js", "operator-functions.js"):
+            module = account_assets / name
+            if module.is_file():
+                files[f"www/{name}"] = (module.read_bytes(), 0o644)
         if "www/devices.html" in files:
             panel, mode = files["www/devices.html"]
             panel = panel.replace(b"</head>", b'  <link rel="stylesheet" href="./accounts.css">\n</head>', 1)
@@ -340,7 +344,7 @@ case "${{PATH_INFO-}}" in
         [ "$method" = GET ] || reject '405 Method Not Allowed' GET
         [ -z "${{QUERY_STRING-}}" ] || reject '400 Bad Request'
         case "$scope" in
-            '*') respond {listing(items)} ;;
+            '*'|'@manager') respond {listing(items)} ;;
 {scoped_listings}
             *) reject '403 Forbidden' ;;
         esac
@@ -348,7 +352,7 @@ case "${{PATH_INFO-}}" in
     /v1/devices/*)
         route=${{PATH_INFO#/v1/devices/}}
         target=${{route%%/*}}
-        [ "$scope" = '*' ] || [ "$scope" = '@surface' ] || [ "$scope" = "$target" ] || reject '403 Forbidden'
+        [ "$scope" = '*' ] || [ "$scope" = '@surface' ] || [ "$scope" = '@manager' ] || [ "$scope" = "$target" ] || reject '403 Forbidden'
         case "$route" in
             */wlan-*) reject '404 Not Found' ;;
             */*) PATH_INFO="/v1/${{route#*/}}" ;;

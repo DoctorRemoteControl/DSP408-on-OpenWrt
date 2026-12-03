@@ -368,6 +368,43 @@ class DspCacheTest(unittest.TestCase):
         request(base + "cached-status", cookie=staff, scope=stage, status=403)
         self.assertEqual([item["id"] for item in request("account/surfaces", cookie=staff)["surfaces"]], ["limit"])
 
+        direct = dict(action="save", username="staff", role="surface",
+                      functions="default|gain|Out8|-20|-5\ndefault|matrix-gain-InA|Out6|-40|0\n"
+                                "default|mute|InA,InB,InC,InD,Out1,Out2,Out3,Out4,Out5,Out6,Out7,Out8|0|1")
+        revision = request("account/users", direct, admin)["recipient_revision"]
+        request("account/session", cookie=staff, status=401)
+        staff = request("account/login", {"username": "staff", "password": password}, login=True)
+        scope = {"id": "@function-0", "revision": revision}
+        matrix_scope = scope | {"id": "@function-1"}
+        mapped = request(base + "cached-status", cookie=staff, scope=matrix_scope)
+        self.assertEqual([row["id"] for row in mapped["status"]["channels"]], ["InA", "Out6"])
+        snapshot = request(base + "cached-status", cookie=staff, scope=scope)
+        self.assertEqual([row["id"] for row in snapshot["status"]["channels"]], ["Out8"])
+        for op in ("peq-json?channel=Out8", "limiters-json", "matrix-json", "gates-json", "input-compressors-json"):
+            request(base + op, cookie=staff, scope=scope, status=403)
+        self.assertEqual([row["channel"] for row in request(base + "links-json", cookie=staff, scope=scope)["outputs"]],
+                         ["Out8"])
+        self.assertEqual([row["channel"] for row in request(base + "matrix-json", cookie=staff, scope=matrix_scope)["outputs"]],
+                         ["Out6"])
+        request(base + "peq-json?channel=InA", cookie=staff, scope=matrix_scope, status=403)
+        all_channels = request(base + "cached-status", cookie=staff, scope=scope | {"id": "@function-2"})["status"]
+        self.assertEqual(len(all_channels["channels"]), 12)
+        self.assertEqual(set(all_channels), {"firmware", "channels"})
+        allowed = gain | {"settings_version": snapshot["settings_version"], "value": "-12"}
+        before = len(self.dsp.commands)
+        for id in ("@function-3", "@function-00", "@function-x"):
+            request(base + "cached-status", cookie=staff, scope=scope | {"id": id}, status=403)
+        request(base + "gain", allowed, staff, scope=scope, widget="out7", status=403)
+        request(base + "gain", allowed | {"value": "-4.9"}, staff, scope=scope, widget="out8", status=403)
+        request(base + "gain", allowed | {"channel": "InA"}, staff, scope=matrix_scope, widget="ina", status=403)
+        request(base + "mute", allowed | {"value": "on"}, staff, scope=scope, widget="out8", status=403)
+        self.assertEqual(self.dsp.commands[before:], [])
+        self.assertEqual(request(base + "gain", allowed, staff, scope=scope, widget="out8")["readback"]["gain_db"], -12)
+        request("account/users", direct | {"functions": "", "recipient_revision": revision}, admin)
+        request(base + "cached-status", cookie=staff, scope=scope, status=401)
+        staff = request("account/login", {"username": "staff", "password": password}, login=True)
+        request(base + "cached-status", cookie=staff, scope=scope, status=403)
+
     def dspctl(self, *args, input=None):
         launcher = Path(__file__).resolve().parents[1] / "dspctl"
         # Run the installed shell entry point with the same binary and paths as CGI.

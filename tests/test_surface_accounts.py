@@ -78,6 +78,132 @@ class SurfaceAccountTest(unittest.TestCase):
             "HTTP_COOKIE": staff, "TEST_SURFACE": surface["id"], "TEST_REVISION": surface["revision"],
         }).returncode
 
+    def test_direct_functions_persist_preserve_and_revoke_with_the_account(self):
+        admin, _ = self.login()
+        rows = "rack-a|gain|Out1,Out3|-40|-6\nrack-b|matrix-route-InA|Out8|0|1"
+        create = dict(action="create", username="sound", role="surface", enabled="1", password=PASSWORD,
+                      functions=rows, manage_accounts="0")
+        status, _, created = self.invoke("users", create, admin)
+        self.assertEqual(status, 200, created)
+        revision = created["recipient_revision"]
+        expected = [dict(device="rack-a", operation="gain", channels=["Out1", "Out3"], min=-40, max=-6),
+                    dict(device="rack-b", operation="matrix-route-InA", channels=["Out8"], min=0, max=1)]
+        cookie, session = self.login("sound", PASSWORD)
+        self.assertEqual((session["functions"], session["manage_accounts"], session["recipient_revision"]),
+                         (expected, False, revision))
+        roster = self.invoke("users", cookie=admin)[2]["users"][1]
+        self.assertEqual((roster["functions"], roster["manage_accounts"]), (expected, False))
+        update = dict(action="save", username="sound", role="surface", recipient_revision=revision)
+        self.assertEqual(self.invoke("users", update, admin)[2]["recipient_revision"], revision)
+        self.assertEqual(self.invoke("session", cookie=cookie)[2], session)
+        self.assertEqual(self.invoke("users", update | {"functions": ""}, admin)[0], 200)
+        self.assertEqual(self.invoke("users", update | {"manage_accounts": "1"}, admin)[0], 409)
+        self.assertEqual(self.invoke("session", cookie=cookie)[0], 401)
+        self.assertEqual(self.login("sound", PASSWORD)[1]["functions"], [])
+
+    def test_removed_device_permissions_can_be_kept_or_removed_during_other_edits(self):
+        admin = self.prepare_sharing("sound")
+        save = dict(action="save", username="sound", role="surface")
+        dormant = "old-rack|gain|Out1,Out3|-30|-6"
+        self.assertEqual(self.invoke("users", save | {"functions": dormant}, admin, allowed_devices="old-rack,rack-a")[0], 200)
+
+        def edit(*rows):
+            return self.invoke("users", save | {"functions": "\n".join(rows)}, admin, allowed_devices="rack-a")[0]
+
+        active = "rack-a|mute|Out8|0|1"
+        self.assertEqual(edit(active, "old-rack|gain|Out3,Out1|-30.0|-6.00"), 200)
+        cookie, kept = self.login("sound", PASSWORD)
+        self.assertEqual(kept["functions"][1], dict(device="old-rack", operation="gain", channels=["Out1", "Out3"],
+                                                    min=-30, max=-6))
+        for changed in ("old-rack|gain|Out1|-30|-6", "old-rack|gain|Out1,Out3|-40|-6",
+                        "old-rack|gain|Out1,Out3|-30|-7", "old-rack|mute|Out1|0|1"):
+            with self.subTest(changed=changed):
+                self.assertEqual(edit(active, changed), 400)
+        self.assertEqual(edit(active, dormant, "old-rack|gain|Out5|-30|-6"), 400)
+        self.assertEqual(self.invoke("session", cookie=cookie)[2], kept)
+        self.assertEqual(edit(active), 200)
+        self.assertEqual(edit(active, dormant), 400)
+
+    def test_direct_function_validation_is_atomic(self):
+        admin = self.prepare_sharing("sound")
+        save = dict(action="save", username="sound", role="surface")
+        original = "rack-a|limiter|Out3|-30|-12"
+        self.assertEqual(self.invoke("users", save | {"functions": original}, admin)[0], 200)
+        staff, session = self.login("sound", PASSWORD)
+        for row in ("rack-b|gain|Out1|-30|0", "rack-a|unknown|Out2|0|1", "rack-a|gain|*|-60|0",
+                    "rack-a|gain|Out2,Out2|-30|0", "rack-a|gain|Out2|-70|0", "rack-a|gain|Out2|0|-1",
+                    "rack-a|limiter|InA|-30|-10", "rack-a|matrix-gain-InE|Out2|-30|0",
+                    "rack-a|peq-gain-9|InA|-2|2", "rack-a|gate-attack|Out2|3|5", "rack-a|gain|Out2|nan|0",
+                    "rack-a|gain|Out2|-10|1\nrack-a|gain|Out2,Out3|-5|3",
+                    "\n".join(f"d{n}|gain|Out1|-20|0" for n in range(129))):
+            with self.subTest(row=row):
+                devices = ",".join(f"d{n}" for n in range(129)) if row.startswith("d0|") else "rack-a"
+                self.assertEqual(self.invoke("users", save | {"functions": row}, admin, allowed_devices=devices)[0], 400)
+        for bad in ({"manage_accounts": "true"}, {"manage_accounts": "1", "role": "admin"},
+                    {"functions": original, "role": "admin"}):
+            self.assertEqual(self.invoke("users", save | bad, admin)[0], 400)
+        self.assertEqual(self.invoke("session", cookie=staff)[2], session)
+        path = self.base / "accounts.tsv"
+        path.write_text(path.read_text().replace("limiter", "unknown-leaf"))
+        self.assertEqual(self.invoke("session", cookie=staff)[0], 503)
+
+    def test_concurrent_function_and_management_edits_compare_the_reviewed_account(self):
+        admin = self.prepare_sharing("sound")
+        reviewed = self.recipients["sound"]
+        base = dict(action="save", username="sound", role="surface", recipient_revision=reviewed)
+        edits = [{"functions": "rack-a|gain|Out3|-21|-6"}, {"manage_accounts": "1"}]
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            statuses = list(pool.map(lambda edit: self.invoke("users", base | edit, admin)[0], edits))
+        self.assertEqual(sorted(statuses), [200, 409])
+        _, session = self.login("sound", PASSWORD)
+        self.assertEqual((len(session["functions"]), session["manage_accounts"]),
+                         (1, False) if statuses[0] == 200 else (0, True))
+
+    def test_failed_permissions_save_keeps_existing_sessions_and_assignments(self):
+        admin = self.prepare_sharing("sound")
+        staff, session = self.login("sound", PASSWORD)
+        (self.base / ".accounts.tmp").mkdir()
+        update = dict(action="save", username="sound", role="surface", recipient_revision=session["recipient_revision"],
+                      functions="rack-a|mute|Out1|0|1", manage_accounts="1")
+        self.assertEqual(self.invoke("users", update, admin)[0], 503)
+        self.assertEqual(self.invoke("session", cookie=staff)[2], session)
+        self.assertEqual(self.invoke("users", cookie=staff)[0], 403)
+
+    def test_account_manager_administers_only_ordinary_recipients(self):
+        admin = self.prepare_sharing("manager", "other-manager", "crew")
+        self.assertEqual(self.save_user(admin, role="admin", area="", username="super", password=PASSWORD)[0], 200)
+        self.assertEqual(self.save_user(admin, username="legacy", password=PASSWORD)[0], 200)
+        for name in ("manager", "other-manager"):
+            self.assertEqual(self.invoke("users", dict(action="save", username=name, role="surface",
+                                                       manage_accounts="1"), admin)[0], 200)
+        manager, session = self.login("manager", PASSWORD)
+        self.assertIs(session["manage_accounts"], True)
+        self.assertEqual(self.publish(admin)[0], 200)
+        self.assertEqual(self.invoke("surfaces", cookie=manager)[2]["surfaces"], [])
+        self.assertEqual(self.invoke("surface-catalog", cookie=manager)[2]["surfaces"][0]["widgets"], ["level", "meter"])
+        self.assertEqual(self.invoke("surface-grants", cookie=manager)[0], 200)
+        self.assertEqual(self.invoke("areas", cookie=manager)[0], 200)
+        self.assertEqual(self.save_area(manager, id="stage")[0], 403)
+        self.assertEqual(self.publish(manager)[0], 403)
+        self.assertEqual(self.invoke("users", cookie=manager)[0], 200)
+        new_user = dict(action="create", username="support", role="surface", enabled="1", password=PASSWORD)
+        self.assertEqual(self.invoke("users", new_user, manager)[0], 200)
+        self.assertEqual(self.grant(manager, username="support")[0], 200)
+        self.assertEqual(self.grant(manager, username="support", action="delete")[0], 200)
+        self.assertEqual(self.invoke("users", new_user | {"role": "admin", "username": "x"}, manager)[0], 403)
+        self.assertEqual(self.invoke("users", new_user | {"manage_accounts": "1", "username": "x"}, manager)[0], 403)
+        for name in ("dsp", "super", "manager", "other-manager", "legacy"):
+            for action in ("delete", "password", "enabled", "save"):
+                with self.subTest(name=name, action=action):
+                    self.assertEqual(self.invoke("users", new_user | {"username": name, "action": action}, manager)[0], 403)
+            self.assertEqual(self.grant(manager, username=name)[0], 403)
+        self.assertEqual(self.invoke("users", dict(action="save", username="support", role="surface",
+                                                   functions="rack-a|mute|Out1|0|1"), manager)[0], 200)
+        self.assertEqual(self.invoke("users", dict(action="delete", username="support"), manager)[0], 200)
+        self.assertEqual(self.invoke("users", dict(action="save", username="manager", role="surface",
+                                                   manage_accounts="0"), admin)[0], 200)
+        self.assertEqual(self.invoke("users", cookie=manager)[0], 401)
+
     def test_new_publication_requires_the_reviewed_target_area(self):
         admin, _ = self.login()
         self.assertEqual(self.save_area(admin)[0], 200)
@@ -254,7 +380,8 @@ class SurfaceAccountTest(unittest.TestCase):
         self.assertEqual(self.save_area(admin, id="stage", device="rack-b", channels="*")[0], 200)
         self.assertEqual(self.save_user(admin, role="surface", area="", password=PASSWORD)[0], 200)
         staff, session = self.login("sound", PASSWORD)
-        self.assertEqual(session, {"username": "sound", "role": "surface", "area": None})
+        self.assertEqual(session, {"username": "sound", "role": "surface", "area": None, "manage_accounts": False,
+                                   "functions": [], "recipient_revision": session["recipient_revision"]})
         self.assertEqual(self.invoke("surfaces", cookie=staff)[2], {"surfaces": []})
 
         self.assertEqual(self.publish(admin)[0], 200)

@@ -32,6 +32,7 @@ class DeviceRegistryTest(unittest.TestCase):
 if [ "$1" = --account-scope ]; then
     case "$HTTP_COOKIE" in
         fixture-amp) printf 'amp\\n' ;;
+        fixture-manager) echo @manager ;;
         fixture-admin) printf '*\\n' ;;
         *) exit 1 ;;
     esac
@@ -115,6 +116,13 @@ printf '%s\\n' "$PATH_INFO" "$@"
         self.assertEqual(self.request(path + "/mini/status", **member)[0], 403)
         self.assertEqual(self.request("/v1/status", **member)[0], 403)
         self.assertEqual(self.request(path, **secure, cookie="fixture-admin")[0], 200)
+        manager = dict(**secure, cookie="fixture-manager")
+        status, listing = self.request(path, **manager)
+        self.assertEqual(status, 200)
+        self.assertEqual([device["id"] for device in json.loads(listing)["devices"]], ["default", "amp", "mini"])
+        self.assertEqual(self.request("/v1/wlan-status", **manager)[0], 403)
+        self.assertEqual(self.request("/v1/devices/mini/wlan-status", **manager)[0], 404)
+
         self.assertEqual(self.request(path, https=True, host="dsp.lan:8443")[0], 200)
 
     def test_duplicate_endpoints_and_ids_are_rejected_before_generating_the_service(self):

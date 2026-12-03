@@ -271,37 +271,46 @@ Administrators and technicians land in the DSP console when signing in at the
 router's home page. Administrators can open **Users** in the navigation or
 bookmark `/accounts.html`. The old `/login.html?view=menu` link also opens
 **Users**. If the session has expired, administrators return to **Users**
-after signing in. Select **New account** or
-click a person's row to edit their access in place. For a volume account,
-select **Volume only**, then choose an area or create one with the desired
-outputs and gain limits. For example, assign Out8 with a maximum of −6 dB for
-a staff member who controls the hall level. Read-only and volume users go
-straight to their assigned channels. Use **New password** on an existing user
-to change their password. Changing a password or disabling an account
-invalidates its active sessions.
+after signing in. Under **Users**, create an account with a username and password.
+Add any combination of the following permissions, then save the account.
 
-| Role | Access |
-| --- | --- |
-| Administrator | All registered DSPs, accounts and areas. |
-| Technician | The assigned DSP and its supported operations. Assign an area with all channels. |
-| Volume | Status and level meters for the selected outputs. Change their gain within the area's limits. |
-| Read only | Status and level meters for the selected channels. |
-| Control surfaces | Only the published surfaces and elements granted to the account. |
+- Add a DSP function, select the device and channels, and set its allowed range.
+  For example, give staff gain on Out1 and Out2 from −30 to −6 dB, and mute on
+  Out3. PEQ grants select a band and matrix grants select a source input.
+- Check one or more control surfaces. Expand a surface to grant individual
+  elements. A surface master fader can control several mapped parameters while
+  the account's direct DSP functions remain independently selectable.
+- Enable **Manage accounts** for someone who administers ordinary staff accounts
+  and their assignments. Existing administrator, manager and legacy accounts
+  are protected from delegated changes.
 
-The volume controls step by up to 1 dB and require a synchronized FIR408
-V0113P on Ethernet. The service checks that the output is independent
-before each change. The other roles use the read and write capabilities
-already available to their DSP and transport.
+A newly created staff account starts without DSP access. Existing administrator,
+technician, read-only and volume accounts retain their original scope when the
+router is updated. Existing surface grants keep their selected elements. Use
+**New password** to change a password, or disable an account to revoke sign-in.
+Direct function writes require a synchronized FIR408 V0113P over LAN. The server
+checks the account revision and permitted channel, leaf, selector and range for
+each change.
 
 ### Publish a control surface for staff
 
-Sign in to the C50 as an administrator. Create a staff account under **Users** with **Control surfaces** permissions. Create an area for the DSP and its permitted channels under **Areas** if needed.
+A full administrator can select a surface saved in the current browser directly
+in **Users**, or import a surface JSON file there. Saving the account publishes
+the selected surface and grants the selected elements. The router reuses a
+matching generated channel scope for that device. If a layout has no
+channel-bound elements, select a status channel. With multiple eligible DSPs,
+choose the intended device. Delegated managers can assign existing publications.
 
-Open a surface in the **Control surfaces** editor and select **Share** beside **Save surface**. Choose the area and check the accounts that should receive the current elements. Expand an account's element choices to give it a subset. Confirm the share to save the publication and the selected accounts' changes together. JSON import and export remain available for exchanging layouts.
+To share from the editor, open **Control surfaces**, edit a surface and choose
+**Share**. Select the recipients and optionally expand their element choices.
+The editor supports existing channel areas and can publish on the current DSP
+when first setting up an installation. Adding a new element to a published
+layout requires explicitly granting it to existing users.
 
-In **Users**, open a surface account to review or change the same grants. Check a surface to grant its current elements, expand it to pick individual elements, or clear the entire selection to revoke access. Layout revisions keep existing element grants by ID. Added elements require explicit assignment, even if an account previously had every element.
-
-After sign-in the first assigned surface opens directly. A selector at the top appears when the account can use multiple surfaces. Use **Surface tools** to read DSP values and enable live control. Switching surfaces requires a fresh read and live enable before changing values. The named sign-out button is in the page header.
+After signing in, staff go directly to their assigned controls. When several
+functions or surfaces are assigned, the selector switches between them. A
+surface with live mappings uses **Surface tools** to read the DSP and enable
+live control before making changes.
 
 The account can read the DSP channels in the published surface's area. The element grants control what the surface displays and what it can change. On each write, the router checks the publication revision, area, element grant, operation, channel and absolute value limits. Area gain limits also apply. Mapped writes use the FIR408 V0113P LAN broker. A policy row grants one channel setting, PEQ band field, matrix crosspoint, or dynamics parameter. Matrix writes require both the source input and destination output in the area. The broker checks the independent channel, preserves sibling fields and verifies the DSP readback. A stale publication, revoked grant or changed device record stops a write. Administrators can also import or delete publications under **Users → Published control surfaces**.
 
@@ -310,7 +319,11 @@ The C50 stores password hashes and area assignments locally in
 closes the old unauthenticated console on port 8080. SSH and the administrator
 console at `https://dsp.lan:8443/` remain available for maintenance.
 To switch back to the previous access mode, remove `accounts-enabled`
-and restart `dsp408`. The stored account and area records are kept.
+and restart `dsp408`. The stored account and area records are kept. Before downgrading the service
+to a release that predates individual DSP functions, clear direct function and
+delegated management grants using the current release, or restore the account
+configuration from before the upgrade. Earlier binaries cannot read the added
+permission records.
 
 ## Monitor and control several DSPs
 

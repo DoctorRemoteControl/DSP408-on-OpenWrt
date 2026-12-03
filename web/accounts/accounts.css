@@ -479,6 +479,7 @@ main.operator-content {
   margin-inline-start: .55rem;
 }
 
+#user-surface-choices > button { justify-self: start; }
 .user-grant-group summary {
   padding: .4rem 0;
   cursor: pointer;
@@ -523,4 +524,74 @@ dialog.surface-sharing {
   #user-list .user-summary {
     gap: .25rem .4rem;
   }
+}
+
+#user-functions, #user-surface-field {
+  gap: .4rem;
+  padding-block: .4rem;
+  border-top: 1px solid var(--line);
+}
+
+#user-functions > legend, #user-surface-field > legend {
+  margin-bottom: .15rem;
+  padding-inline-end: .5rem;
+}
+
+#user-function-rows {
+  display: grid;
+  gap: .55rem;
+}
+
+.account-function {
+  min-width: 0;
+  border: 1px solid var(--line);
+}
+
+.account-function > summary {
+  padding: .55rem .65rem;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.account-function > summary span {
+  margin-inline-start: .35rem;
+  color: var(--muted);
+  font-size: .9rem;
+}
+
+.account-function-editor {
+  display: grid;
+  gap: .5rem;
+  padding: .15rem .65rem .65rem;
+}
+
+.account-function legend {
+  margin-bottom: 0;
+  padding-inline: .2rem;
+  font-size: .9rem;
+}
+
+.account-function-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
+  gap: .45rem;
+}
+
+.account-function :is(select, input[type="number"]) {
+  width: 100%;
+  min-width: 0;
+}
+
+.function-channels {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(4.5rem, 1fr));
+  gap: 0 .4rem;
+}
+
+.function-channels .account-check {
+  gap: .35rem;
+}
+
+#add-function, .account-function-editor > button {
+  justify-self: start;
 }

@@ -27,6 +27,8 @@ enum {
     USER_LIMIT = 32, AREA_LIMIT = 32, SESSION_LIMIT = 64, SESSIONS_PER_USER = 8,
     SESSION_SECONDS = 12 * 60 * 60, FORM_LIMIT = 2048, COOKIE_LIMIT = 4096,
     NAME_LIMIT = 80, PASSWORD_LIMIT = 256, HASH_LIMIT = 128, LINE_LIMIT = 384,
+    FUNCTION_LIMIT = 128, USER_FORM_LIMIT = FORM_LIMIT + FUNCTION_LIMIT * LINE_LIMIT * 3,
+    ACCOUNT_STORE_LIMIT = (USER_LIMIT * (1 + FUNCTION_LIMIT) + AREA_LIMIT) * LINE_LIMIT,
     BOOTSTRAP_FILE_LIMIT = 4096, LOGIN_WINDOW = 60, LOGIN_LIMIT = 8, LOGIN_ADDRESS_LIMIT = 64
 };
 
@@ -36,10 +38,23 @@ static const char attempts_file[] = "login-attempts.tsv";
 static const char hash_alphabet[] = "./0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
 static const char *const role_names[] = { "admin", "tech", "volume", "read", "surface" };
 
+struct function_grant {
+    const struct mapping_field *field;
+    char device[25], operation[25];
+    unsigned channels, read_channels;
+    double minimum, maximum;
+};
+
+struct function_list {
+    size_t count;
+    struct function_grant *rows;
+};
+
 struct user {
     char username[33], area[25], revision[SHA256_HEX_SIZE + 1], hash[HASH_LIMIT + 1];
     enum dsp_account_role role;
-    bool enabled;
+    bool enabled, manage_accounts;
+    struct function_list functions;
 };
 
 struct area {
@@ -357,6 +372,8 @@ static struct area *find_area(struct store *store, const char *id)
 
 static void close_store(const struct store *store)
 {
+    for (size_t i = 0; i < store->user_count; i++)
+        free(store->users[i].functions.rows);
     if (store->lock >= 0)
         close(store->lock);
     if (store->base >= 0)
@@ -424,17 +441,118 @@ static int read_line(FILE *file, char line[LINE_LIMIT])
     return 1;
 }
 
-static bool split_fields(char *line, char delimiter, char **fields, size_t count)
+static size_t read_fields(char *line, char delimiter, char **fields, size_t capacity)
 {
-    for (size_t i = 0; i < count; i++) {
+    for (size_t i = 0; i < capacity; i++) {
         fields[i] = line;
         char *end = strchr(line, delimiter);
         if (!end)
-            return i + 1 == count;
+            return i + 1;
         *end = '\0';
         line = end + 1;
     }
+    return 0;
+}
+
+static bool split_fields(char *line, char delimiter, char **fields, size_t count)
+{
+    return read_fields(line, delimiter, fields, count) == count;
+}
+
+static bool append_function(struct function_list *list, char **fields)
+{
+    struct function_grant grant = {0};
+    if (list->count >= FUNCTION_LIMIT || !identifier(fields[0], false) ||
+        strlen(fields[1]) >= sizeof(grant.operation) || !strcmp(fields[2], "*") ||
+        !parse_channels(fields[2], &grant.channels))
+        return false;
+    strcpy(grant.device, fields[0]);
+    strcpy(grant.operation, fields[1]);
+    grant.read_channels = grant.channels;
+    struct mapping_target target = {0};
+    for (unsigned ch = 0; ch < CHANNEL_COUNT; ch++) {
+        if (!(grant.channels & (1u << ch)))
+            continue;
+        if (!mapping_target(grant.operation, ch, &target))
+            return false;
+        if (target.field->mode == SET_ROUTE || target.field->mode == SET_MATRIX_GAIN)
+            grant.read_channels |= 1u << target.selector;
+    }
+    if (!target.field || !parse_db_bound(fields[3], target.field->minimum, target.field->maximum, &grant.minimum) ||
+        !parse_db_bound(fields[4], target.field->minimum, target.field->maximum, &grant.maximum) ||
+        grant.minimum > grant.maximum)
+        return false;
+    grant.field = target.field;
+    for (size_t i = 0; i < list->count; i++) {
+        const struct function_grant *other = &list->rows[i];
+        if ((other->channels & grant.channels) && !strcmp(other->device, grant.device) &&
+            !strcmp(other->operation, grant.operation))
+            return false;
+    }
+    struct function_grant *rows = realloc(list->rows, (list->count + 1) * sizeof(*rows));
+    if (!rows)
+        return false;
+    list->rows = rows;
+    list->rows[list->count++] = grant;
+    return true;
+}
+
+static bool same_function(const struct function_grant *a, const struct function_grant *b)
+{
+    return a->channels == b->channels && a->minimum == b->minimum && a->maximum == b->maximum &&
+        !strcmp(a->device, b->device) && !strcmp(a->operation, b->operation);
+}
+
+static bool assignable_function(const struct function_grant *grant, const struct function_list *previous)
+{
+    if (configured_device(grant->device))
+        return true;
+    /* A removed device can keep its existing assignments until it returns to the registry. */
+    for (size_t i = 0; i < previous->count; i++)
+        if (same_function(grant, &previous->rows[i]))
+            return true;
     return false;
+}
+
+static bool read_function_form(struct function_list *list, char *rows, const struct function_list *previous)
+{
+    while (*rows) {
+        char *fields[5], *next = strchr(rows, '\n');
+        if (next)
+            *next++ = '\0';
+        if (!split_fields(rows, '|', fields, 5) || !append_function(list, fields) ||
+            !assignable_function(&list->rows[list->count - 1], previous))
+            return false;
+        if (!next)
+            break;
+        rows = next;
+    }
+    return true;
+}
+
+static void format_channels(unsigned mask, char out[121])
+{
+    char *end = out;
+    for (unsigned i = 0; i < CHANNEL_COUNT; i++) {
+        if (mask & (1u << i)) {
+            if (end != out)
+                *end++ = ',';
+            size_t length = strlen(channels[i]);
+            memcpy(end, channels[i], length);
+            end += length;
+        }
+    }
+    *end = '\0';
+}
+
+static bool same_functions(const struct function_list *a, const struct function_list *b)
+{
+    if (a->count != b->count)
+        return false;
+    for (size_t i = 0; i < a->count; i++)
+        if (!same_function(&a->rows[i], &b->rows[i]))
+            return false;
+    return true;
 }
 
 static bool load_bootstrap(struct store *store)
@@ -469,10 +587,17 @@ static bool load_bootstrap(struct store *store)
 
 static bool load_account_line(struct store *store, char *line)
 {
-    char *fields[7];
-    if (!split_fields(line, '\t', fields, sizeof(fields) / sizeof(*fields)))
+    char *fields[8];
+    size_t count = read_fields(line, '\t', fields, 8);
+    if (count != 7 && count != 8)
         return false;
+    if (!strcmp(fields[0], "function")) {
+        struct user *user = find_user(store, fields[1]);
+        return count == 7 && user && user->role == DSP_ROLE_SURFACE && append_function(&user->functions, &fields[2]);
+    }
     if (!strcmp(fields[0], "area")) {
+        if (count != 7)
+            return false;
         if (store->area_count == AREA_LIMIT || find_area(store, fields[1]) ||
             !parse_area(&store->areas[store->area_count], fields[1], fields[2], fields[3], fields[4], fields[5], fields[6]))
             return false;
@@ -487,6 +612,11 @@ static bool load_account_line(struct store *store, char *line)
         (role_uses_area(user->role) ? !identifier(fields[3], false) : *fields[3] != '\0') ||
         (strcmp(fields[4], "0") && strcmp(fields[4], "1")) || !valid_digest(fields[5]) || !valid_password_hash(fields[6]))
         return false;
+    if (count == 8) {
+        if (user->role != DSP_ROLE_SURFACE || (strcmp(fields[7], "0") && strcmp(fields[7], "1")))
+            return false;
+        user->manage_accounts = fields[7][0] == '1';
+    }
     strcpy(user->username, fields[1]);
     strcpy(user->area, fields[3]);
     user->enabled = fields[4][0] == '1';
@@ -499,7 +629,7 @@ static bool load_account_line(struct store *store, char *line)
 static bool load_accounts(struct store *store)
 {
     FILE *file;
-    if (!load_bootstrap(store) || !open_read(store->base, account_file, (USER_LIMIT + AREA_LIMIT) * LINE_LIMIT, true, &file))
+    if (!load_bootstrap(store) || !open_read(store->base, account_file, ACCOUNT_STORE_LIMIT, true, &file))
         return false;
     if (!file)
         return true;
@@ -585,8 +715,15 @@ static bool save_accounts(const struct store *store)
     }
     for (size_t i = 1; i < store->user_count; i++) {
         const struct user *user = &store->users[i];
-        fprintf(file, "user\t%s\t%s\t%s\t%d\t%s\t%s\n", user->username, role_names[user->role], user->area,
-                user->enabled, user->revision, user->hash);
+        fprintf(file, "user\t%s\t%s\t%s\t%d\t%s\t%s%s\n", user->username, role_names[user->role], user->area,
+                user->enabled, user->revision, user->hash, user->manage_accounts ? "\t1" : "");
+        for (size_t j = 0; j < user->functions.count; j++) {
+            const struct function_grant *grant = &user->functions.rows[j];
+            char selected[121];
+            format_channels(grant->channels, selected);
+            fprintf(file, "function\t%s\t%s\t%s\t%s\t%.17g\t%.17g\n",
+                    user->username, grant->device, grant->operation, selected, grant->minimum, grant->maximum);
+        }
     }
     return finish_update(store->base, file, temporary, account_file);
 }
@@ -802,6 +939,7 @@ static struct principal find_principal(struct store *store, const char *digest, 
 static void fill_account(struct dsp_account *account, const struct user *user, const struct area *area)
 {
     *account = (struct dsp_account){.role = user->role};
+    account->manage_accounts = user->manage_accounts;
     strcpy(account->username, user->username);
     if (area) {
         strcpy(account->area, area->id);
@@ -829,8 +967,9 @@ bool dsp_account_session(const char *base, const char *runtime, const char *cook
 
 enum field {
     FIELD_ACTION, FIELD_USERNAME, FIELD_PASSWORD, FIELD_ROLE, FIELD_AREA, FIELD_ENABLED, FIELD_ID, FIELD_NAME,
-    FIELD_DEVICE, FIELD_CHANNELS, FIELD_MIN_GAIN, FIELD_MAX_GAIN, FIELD_RECIPIENT_REVISION, FIELD_JSON,
-    FIELD_POLICY, FIELD_WIDGETS, FIELD_REVISION, FIELD_PREVIOUS, FIELD_GRANTS, FIELD_SCOPE_REVISION, FIELD_COUNT
+    FIELD_DEVICE, FIELD_CHANNELS, FIELD_MIN_GAIN, FIELD_MAX_GAIN, FIELD_RECIPIENT_REVISION, FIELD_FUNCTIONS,
+    FIELD_MANAGE_ACCOUNTS, FIELD_JSON, FIELD_POLICY, FIELD_WIDGETS, FIELD_REVISION, FIELD_PREVIOUS, FIELD_GRANTS,
+    FIELD_SCOPE_REVISION, FIELD_COUNT
 };
 
 struct form {
@@ -886,8 +1025,8 @@ static bool read_form(struct form *form, char *body, size_t limit, size_t first_
 {
     static const char *const fields[FIELD_COUNT] = {
         "action", "username", "password", "role", "area", "enabled", "id", "name", "device", "channels",
-        "min_gain", "max_gain", "recipient_revision", "json", "policy", "widgets", "revision", "previous",
-        "grants", "scope_revision"
+        "min_gain", "max_gain", "recipient_revision", "functions", "manage_accounts", "json", "policy", "widgets",
+        "revision", "previous", "grants", "scope_revision"
     };
     const char *length_text = getenv("CONTENT_LENGTH");
     if (!length_text || !strcmp(length_text, "0"))
@@ -1010,6 +1149,27 @@ static void print_recipient_revision(const struct user *user)
     }
 }
 
+static void print_account_permissions(const struct user *user)
+{
+    if (user->role != DSP_ROLE_SURFACE)
+        return;
+    print_recipient_revision(user);
+    printf(",\"manage_accounts\":%s,\"functions\":[", user->manage_accounts ? "true" : "false");
+    for (size_t i = 0; i < user->functions.count; i++) {
+        const struct function_grant *grant = &user->functions.rows[i];
+        printf("%s{\"device\":\"%s\",\"operation\":\"%s\",\"channels\":[", i ? "," : "", grant->device, grant->operation);
+        bool comma = false;
+        for (unsigned ch = 0; ch < CHANNEL_COUNT; ch++) {
+            if (grant->channels & (1u << ch)) {
+                printf("%s\"%s\"", comma ? "," : "", channels[ch]);
+                comma = true;
+            }
+        }
+        printf("],\"min\":%.17g,\"max\":%.17g}", grant->minimum, grant->maximum);
+    }
+    fputc(']', stdout);
+}
+
 static int user_mutation_response(bool saved, const struct user *user)
 {
     if (!saved || user->role != DSP_ROLE_SURFACE)
@@ -1053,6 +1213,7 @@ static int session_response(struct principal principal, const char *token)
     print_json_string(principal.user->username);
     printf(",\"role\":\"%s\",\"area\":", role_names[principal.user->role]);
     print_area(principal.area, false);
+    print_account_permissions(principal.user);
     puts("}");
     return 0;
 }
@@ -1071,7 +1232,7 @@ static int list_users(const struct store *store)
         else
             fputs("null", stdout);
         printf(",\"enabled\":%s,\"bootstrap\":%s", user->enabled ? "true" : "false", i ? "false" : "true");
-        print_recipient_revision(user);
+        print_account_permissions(user);
         fputc('}', stdout);
     }
     puts("]}");
@@ -1825,17 +1986,74 @@ static void surface_revision(const struct published_surface *surface, const stru
     sha256_hex((const uint8_t *)scope, strlen(scope), revision);
 }
 
+static bool function_index(const char *id, size_t *index)
+{
+    const char prefix[] = "@function-";
+    if (strncmp(id, prefix, sizeof(prefix) - 1))
+        return false;
+    const char *number = id + sizeof(prefix) - 1;
+    if (!*number || (*number == '0' && number[1]))
+        return false;
+    size_t value = 0;
+    for (; *number; number++) {
+        if (!ascii_digit(*number))
+            return false;
+        value = value * 10 + (unsigned)(*number - '0');
+        if (value >= FUNCTION_LIMIT)
+            return false;
+    }
+    *index = value;
+    return true;
+}
+
+static bool direct_function_scope(const struct user *user, size_t index, const char *revision,
+                                  struct dsp_account *account, const struct policy_request *request)
+{
+    if (!user || user->role != DSP_ROLE_SURFACE || index >= user->functions.count)
+        return false;
+    const struct function_grant *grant = &user->functions.rows[index];
+    char current[SHA256_HEX_SIZE + 1];
+    recipient_revision(user, current);
+    if (!configured_device(grant->device) || !constant_equal(current, revision, SHA256_HEX_SIZE))
+        return false;
+    if (request) {
+        if (strcmp(grant->operation, request->operation) || request->value < grant->minimum ||
+            request->value > grant->maximum)
+            return false;
+        for (unsigned ch = 0; ch < CHANNEL_COUNT; ch++)
+            if ((grant->channels & (1u << ch)) && !strcmp(request->channel, channels[ch]))
+                return !strcasecmp(request->widget, channels[ch]);
+        return false;
+    }
+    if (account) {
+        fill_account(account, user, NULL);
+        account->function = grant->field;
+        strcpy(account->device, grant->device);
+        format_channels(grant->read_channels, account->channels);
+        account->min_gain = grant->minimum;
+        account->max_gain = grant->maximum;
+    }
+    return true;
+}
+
 static bool resolve_surface(const char *base, const char *runtime, const char *cookie, const char *id,
                             const char *revision, struct dsp_account *account, struct policy_request *request)
 {
     char digest[SHA256_HEX_SIZE + 1];
-    if (!id || !identifier(id, false) || !revision || strnlen(revision, SHA256_HEX_SIZE + 1) != SHA256_HEX_SIZE ||
+    size_t index = 0;
+    bool direct = id && function_index(id, &index);
+    if (!id || (!direct && !identifier(id, false)) || !revision || strnlen(revision, SHA256_HEX_SIZE + 1) != SHA256_HEX_SIZE ||
         !valid_digest(revision) || !cookie_digest(cookie, digest))
         return false;
     struct store accounts = {.base = -1, .runtime = -1, .lock = -1};
     struct principal principal = {0};
     if (lock_store(&accounts, base, runtime, false) && load_accounts(&accounts) && load_sessions(&accounts))
         principal = find_principal(&accounts, digest, session_time());
+    if (direct) {
+        bool allowed = direct_function_scope(principal.user, index, revision, account, request);
+        close_store(&accounts);
+        return allowed;
+    }
     struct surface_store *store = principal.user && principal.user->role == DSP_ROLE_SURFACE ?
         load_surface_store(accounts.base, id) : NULL;
     const struct published_surface *surface = store ? find_surface(store, id) : NULL;
@@ -1906,7 +2124,7 @@ static void print_surface_json(const char *json)
     }
 }
 
-static int list_surfaces(struct store *accounts, struct surface_store *store, const struct user *user)
+static int list_surfaces(struct store *accounts, struct surface_store *store, const struct user *user, bool catalog)
 {
     response_headers("200 OK");
     fputs("\r\n{\"surfaces\":[", stdout);
@@ -1915,14 +2133,14 @@ static int list_surfaces(struct store *accounts, struct surface_store *store, co
         const struct published_surface *surface = &store->surfaces[i];
         const struct area *area = find_area(accounts, surface->area);
         const struct surface_grant *grant = find_grant(store, user->username, surface->id);
-        if (!area || (user->role != DSP_ROLE_ADMIN && (!grant || !surface_matches_area(surface, area))))
+        if (!area || (!catalog && (!grant || !surface_matches_area(surface, area))))
             continue;
         char revision[SHA256_HEX_SIZE + 1];
         surface_revision(surface, area, revision);
         printf("%s{\"id\":\"%s\",\"area\":\"%s\",\"device\":\"%s\",\"revision\":\"%s\",\"channels\":\"%s\","
                "\"min_gain\":%.17g,\"max_gain\":%.17g,\"widgets\":", comma ? "," : "", surface->id, area->id,
                area->device, revision, area->channels, area->min_gain, area->max_gain);
-        print_widgets(surface, grant ? grant->widgets : NULL);
+        print_widgets(surface, catalog ? NULL : grant->widgets);
         fputs(",\"surface\":", stdout);
         print_surface_json(surface->json);
         fputc('}', stdout);
@@ -2156,12 +2374,20 @@ static int update_surface(struct store *accounts, struct surface_store *store, c
     return mutation_response(save_surface_store(accounts->base, store), false);
 }
 
-static int update_grant(struct store *accounts, struct surface_store *store, const struct form *form)
+static bool manageable_recipient(const struct user *user)
+{
+    return user && user->role == DSP_ROLE_SURFACE && !user->manage_accounts;
+}
+
+static int update_grant(struct store *accounts, struct surface_store *store, const struct form *form,
+                        const struct user *actor)
 {
     const char *id = field(form, FIELD_ID), *username = field(form, FIELD_USERNAME), *action = field(form, FIELD_ACTION);
     if (!identifier(id, false) || !identifier(username, true))
         return error_response("400 Bad Request", "Invalid surface ID or username.");
     const struct user *user = find_user(accounts, username);
+    if (actor->role != DSP_ROLE_ADMIN && !manageable_recipient(user))
+        return error_response("403 Forbidden", "Only administrators can change privileged accounts.");
     if (form->values[FIELD_RECIPIENT_REVISION]) {
         enum grant_result result = compare_recipient(user, field(form, FIELD_RECIPIENT_REVISION));
         if (result != GRANT_OK)
@@ -2198,7 +2424,7 @@ static int update_grant(struct store *accounts, struct surface_store *store, con
     return mutation_response(save_surface_store(accounts->base, store), false);
 }
 
-static int update_user(struct store *store, const struct form *form)
+static int update_user(struct store *store, const struct form *form, const struct user *actor)
 {
     const char *username = field(form, FIELD_USERNAME), *action = field(form, FIELD_ACTION);
     if (!identifier(username, true))
@@ -2206,6 +2432,10 @@ static int update_user(struct store *store, const struct form *form)
     struct user *existing = find_user(store, username);
     if (!strcmp(username, BOOTSTRAP_USER) || (!existing && !strcmp(username, BOOTSTRAP_LOGIN)))
         return error_response("403 Forbidden", "The bootstrap administrator cannot be changed here.");
+    if (actor->role != DSP_ROLE_ADMIN && ((existing && !manageable_recipient(existing)) ||
+        (form->values[FIELD_ROLE] && strcmp(field(form, FIELD_ROLE), "surface")) ||
+        !strcmp(field(form, FIELD_MANAGE_ACCOUNTS), "1")))
+        return error_response("403 Forbidden", "Only administrators can change privileged accounts.");
     if (form->values[FIELD_RECIPIENT_REVISION]) {
         enum grant_result result = compare_recipient(existing, field(form, FIELD_RECIPIENT_REVISION));
         if (result != GRANT_OK)
@@ -2240,6 +2470,7 @@ static int update_user(struct store *store, const struct form *form)
         if (existing->role == DSP_ROLE_SURFACE && !remove_user_grants(store->base, username))
             return storage_error();
         size_t index = (size_t)(existing - store->users);
+        free(existing->functions.rows);
         store->user_count--;
         memmove(existing, existing + 1, (store->user_count - index) * sizeof(*existing));
         return mutation_response(save_accounts(store), false);
@@ -2269,18 +2500,48 @@ static int update_user(struct store *store, const struct form *form)
     } else {
         strcpy(user.hash, existing->hash);
     }
+    const char *management = field(form, FIELD_MANAGE_ACCOUNTS);
+    if ((form->values[FIELD_MANAGE_ACCOUNTS] && strcmp(management, "0") && strcmp(management, "1")) ||
+        (user.role != DSP_ROLE_SURFACE && (*field(form, FIELD_FUNCTIONS) || !strcmp(management, "1"))))
+        return error_response("400 Bad Request", "Invalid account permissions.");
+
+    struct function_list proposed = {0};
+    if (user.role == DSP_ROLE_SURFACE) {
+        if (existing) {
+            user.functions = existing->functions;
+            user.manage_accounts = existing->manage_accounts;
+        }
+        if (form->values[FIELD_MANAGE_ACCOUNTS])
+            user.manage_accounts = management[0] == '1';
+        if (form->values[FIELD_FUNCTIONS]) {
+            if (!read_function_form(&proposed, form->values[FIELD_FUNCTIONS], &user.functions)) {
+                free(proposed.rows);
+                return error_response("400 Bad Request", "Invalid function permissions.");
+            }
+            user.functions = proposed;
+        }
+    }
+
     // Persist the revocation and account update together. Stale sessions cannot survive a partial write.
-    if (!existing || *password || user.enabled != existing->enabled || user.role != existing->role || strcmp(user.area, existing->area)) {
-        if (!random_digest(user.revision))
+    if (!existing || *password || user.enabled != existing->enabled || user.role != existing->role ||
+        strcmp(user.area, existing->area) || user.manage_accounts != existing->manage_accounts ||
+        !same_functions(&user.functions, &existing->functions)) {
+        if (!random_digest(user.revision)) {
+            free(proposed.rows);
             return storage_error();
+        }
     } else {
         strcpy(user.revision, existing->revision);
     }
     if (existing && existing->role == DSP_ROLE_SURFACE && user.role != DSP_ROLE_SURFACE &&
-        !remove_user_grants(store->base, username))
+        !remove_user_grants(store->base, username)) {
+        free(proposed.rows);
         return storage_error();
+    }
     if (!existing)
         existing = &store->users[store->user_count++];
+    else if (existing->functions.rows != user.functions.rows)
+        free(existing->functions.rows);
     *existing = user;
     return user_mutation_response(save_accounts(store), existing);
 }
@@ -2338,13 +2599,13 @@ static int update_area(struct store *store, const struct form *form)
     return mutation_response(save_accounts(store), false);
 }
 
-enum endpoint { LOGIN, LOGOUT, SESSION, USERS, AREAS, SURFACES, SURFACE_GRANTS, UNKNOWN_ENDPOINT };
+enum endpoint { LOGIN, LOGOUT, SESSION, USERS, AREAS, SURFACES, SURFACE_GRANTS, SURFACE_CATALOG, UNKNOWN_ENDPOINT };
 
 static enum endpoint account_endpoint(const char *path)
 {
     static const char *const paths[] = {
         "/v1/account/login", "/v1/account/logout", "/v1/account/session", "/v1/account/users", "/v1/account/areas",
-        "/v1/account/surfaces", "/v1/account/surface-grants"
+        "/v1/account/surfaces", "/v1/account/surface-grants", "/v1/account/surface-catalog"
     };
     if (path) {
         for (size_t i = 0; i < sizeof(paths) / sizeof(*paths); i++) {
@@ -2368,12 +2629,16 @@ static int respond_account(struct store *store, enum endpoint endpoint, bool pos
         return unauthorized();
     if (endpoint == SESSION)
         return session_response(principal, NULL);
-    if (principal.user->role != DSP_ROLE_ADMIN && !(endpoint == SURFACES && !post && principal.user->role == DSP_ROLE_SURFACE))
+    bool admin = principal.user->role == DSP_ROLE_ADMIN;
+    bool manage = principal.user->manage_accounts &&
+        (endpoint == USERS || endpoint == SURFACE_GRANTS || (!post && (endpoint == AREAS || endpoint == SURFACE_CATALOG)));
+    bool operator_list = !post && endpoint == SURFACES && principal.user->role == DSP_ROLE_SURFACE;
+    if (!admin && !manage && !operator_list)
         return error_response("403 Forbidden", "Administrator access is required.");
     if (!valid_form)
         return error_response("400 Bad Request", "Invalid account form.");
     if (endpoint == USERS)
-        return post ? update_user(store, form) : list_users(store);
+        return post ? update_user(store, form, principal.user) : list_users(store);
     if (endpoint == AREAS)
         return post ? update_area(store, form) : list_areas(store);
     struct surface_store *surfaces = load_surface_store(store->base, NULL);
@@ -2385,10 +2650,11 @@ static int respond_account(struct store *store, enum endpoint endpoint, bool pos
         store->lock = -1;
     }
     int result;
-    if (endpoint == SURFACES)
-        result = post ? update_surface(store, surfaces, form) : list_surfaces(store, surfaces, principal.user);
+    if (endpoint == SURFACE_GRANTS)
+        result = post ? update_grant(store, surfaces, form, principal.user) : list_grants(store, surfaces);
     else
-        result = post ? update_grant(store, surfaces, form) : list_grants(store, surfaces);
+        result = post ? update_surface(store, surfaces, form) :
+            list_surfaces(store, surfaces, principal.user, admin || endpoint == SURFACE_CATALOG);
     free_surface_store(surfaces);
     return result;
 }
@@ -2402,7 +2668,7 @@ int run_account_cgi(const char *base, const char *runtime, const char *origin)
         return error_response("403 Forbidden", "Sign in over HTTPS to use the account API.");
     const char *method = getenv("REQUEST_METHOD");
     bool post = method && !strcmp(method, "POST"), get = method && !strcmp(method, "GET");
-    bool allow_post = endpoint != SESSION, allow_get = endpoint != LOGIN && endpoint != LOGOUT;
+    bool allow_post = endpoint != SESSION && endpoint != SURFACE_CATALOG, allow_get = endpoint != LOGIN && endpoint != LOGOUT;
     if (!(post && allow_post) && !(get && allow_get))
         return method_not_allowed(allow_post, allow_get);
     if (post) {
@@ -2419,8 +2685,9 @@ int run_account_cgi(const char *base, const char *runtime, const char *origin)
         return unauthorized();
     struct form form = {0};
     char body[FORM_LIMIT + 1], *allocation = NULL;
-    size_t limit = endpoint == SURFACES ? SURFACE_FORM_LIMIT : endpoint == SURFACE_GRANTS ? GRANT_FORM_LIMIT : FORM_LIMIT;
-    size_t field_limit = limit != FORM_LIMIT ? FIELD_COUNT : endpoint == USERS ? FIELD_JSON : FIELD_RECIPIENT_REVISION;
+    size_t limit = endpoint == USERS ? USER_FORM_LIMIT : endpoint == SURFACES ? SURFACE_FORM_LIMIT :
+        endpoint == SURFACE_GRANTS ? GRANT_FORM_LIMIT : FORM_LIMIT;
+    size_t field_limit = endpoint == USERS ? FIELD_JSON : limit == FORM_LIMIT ? FIELD_RECIPIENT_REVISION : FIELD_COUNT;
     bool valid_form = !post || read_form(&form, limit == FORM_LIMIT ? body : NULL, limit, field_limit, &allocation);
     if (endpoint == LOGIN) {
         if (!valid_form)

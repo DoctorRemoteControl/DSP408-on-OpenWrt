@@ -18,7 +18,7 @@ function surface(id, name) {
     { id: "meter", type: "meter", channel: "Out1", label: "Level" }] };
 }
 
-async function openAdmin(t, { published = [], granted = [], staff = [], otherAreas = [], rejectGrantOnce, session } = {}) {
+async function openAdmin(t, { published = [], granted = [], staff = [], otherAreas = [], legacy = [], rejectGrantOnce, session } = {}) {
   const chrome = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
   t.after(() => chrome.close());
   const page = await chrome.newPage({ viewport: { width: 390, height: 800 } });
@@ -28,7 +28,7 @@ async function openAdmin(t, { published = [], granted = [], staff = [], otherAre
   const grantWrites = [], changes = [];
   const users = [{ username: "dsp", role: "admin", enabled: true, bootstrap: true },
     { username: "operator", role: "surface", enabled: true, area: "", recipient_revision: operatorRevision },
-    ...staff.map((username, index) => ({ username, role: "surface", enabled: true, area: "", recipient_revision: String(index + 2).repeat(64) }))];
+    ...legacy, ...staff.map((username, index) => ({ username, role: "surface", enabled: true, area: "", recipient_revision: String(index + 2).repeat(64) }))];
   const area = { id: "stage", scope_revision: "c".repeat(64), device: "rack", name: "Stage rack", channels: "Out1", min_gain: -40, max_gain: 0 };
   const areas = [area, ...otherAreas];
   if (session) users.push({ ...session, enabled: true, area: "" });
@@ -62,6 +62,11 @@ async function openAdmin(t, { published = [], granted = [], staff = [], otherAre
           if (body.action === "create" || body.action === "save") {
             const enabled = body.enabled === undefined ? user.enabled : body.enabled === "1";
             const record = { username: body.username, role: body.role, area: body.area, enabled };
+            if (body.functions !== undefined) record.functions = body.functions.split("\n").filter(Boolean).map(row => {
+              const [device, operation, channels, min, max] = row.split("|");
+              return { device, operation, channels: channels.split(","), min: Number(min), max: Number(max) };
+            });
+            if (body.manage_accounts !== undefined) record.manage_accounts = body.manage_accounts === "1";
             if (user) Object.assign(user, record);
             else users.push(record);
           } else if (body.action === "enabled" && user) user.enabled = body.enabled === "1";
@@ -84,7 +89,7 @@ async function openAdmin(t, { published = [], granted = [], staff = [], otherAre
       const reply = {
         session: session ?? { username: "dsp", role: "admin" }, users: { users },
         areas: { areas }, devices: { devices: [{ id: "rack", label: "Main", transport: "tcp" }] },
-        surfaces: { surfaces: published }, "surface-grants": { grants: granted },
+        surfaces: { surfaces: published }, "surface-catalog": { surfaces: published }, "surface-grants": { grants: granted },
       }[op];
       return reply ? route.fulfill({ json: reply }) : route.fulfill({ status: 404 });
     }
@@ -155,10 +160,15 @@ test("a compact row opens one account editor for permissions, password, activati
   await page.getByRole("button", { name: "New account", exact: true }).click();
   await editor.getByLabel("Username", { exact: true }).fill("helper");
   await editor.getByLabel("Password", { exact: true }).fill("initial-staff-password");
-  const permissions = editor.getByLabel("Permissions", { exact: true });
-  assert.equal(await permissions.inputValue(), "read");
-  await permissions.selectOption("volume");
-  await editor.getByLabel("Area", { exact: true }).selectOption("stage");
+  assert.equal(await editor.getByLabel("Permissions", { exact: true }).count(), 0);
+  await editor.getByRole("button", { name: "Add function", exact: true }).click();
+  const fn = editor.locator(".account-function");
+  assert.equal(await fn.evaluate(row => row.open), true);
+  await fn.getByRole("checkbox", { name: "Out1", exact: true }).check();
+  await fn.getByRole("checkbox", { name: "Out2", exact: true }).check();
+  await fn.locator("[data-function-min]").fill("-30");
+  await fn.locator("[data-function-max]").fill("-6");
+  await editor.getByRole("checkbox", { name: "Manage accounts", exact: true }).check();
   const save = editor.getByRole("button", { name: "Save account", exact: true });
   await save.click();
   const row = page.locator("#user-list li").filter({ has: page.getByRole("button", { name: "Edit helper", exact: true }) });
@@ -169,7 +179,12 @@ test("a compact row opens one account editor for permissions, password, activati
   await toggle.click();
   assert.equal(await toggle.getAttribute("aria-expanded"), "true");
   assert.ok(await row.locator("#user-form").isVisible());
-  assert.ok(await permissions.isVisible());
+  assert.equal(await fn.evaluate(row => row.open), false);
+  assert.match(await fn.locator("summary").innerText(), /Gain.*Out1, Out2.*-30.*-6 dB/s);
+  await fn.locator("summary").click();
+  assert.ok(await fn.getByRole("checkbox", { name: "Out2", exact: true }).isChecked());
+  assert.equal(await fn.locator("[data-function-max]").inputValue(), "-6");
+  assert.ok(await editor.getByRole("checkbox", { name: "Manage accounts", exact: true }).isChecked());
 
   const password = editor.getByLabel("New password", { exact: true });
   await password.fill("replacement-staff-password");
@@ -183,22 +198,117 @@ test("a compact row opens one account editor for permissions, password, activati
   await editor.waitFor({ state: "hidden" });
   await toggle.click();
   assert.equal(await enabled.isChecked(), false);
-  await permissions.selectOption("read");
+  await fn.locator("summary").click();
+  await fn.getByRole("button", { name: "Remove function", exact: true }).click();
   await save.click();
   await editor.waitFor({ state: "hidden" });
   await toggle.click();
-  assert.equal(await permissions.inputValue(), "read");
+  assert.equal(await fn.count(), 0);
   page.once("dialog", dialog => dialog.accept());
   await editor.getByRole("button", { name: "Delete helper", exact: true }).click();
   await row.waitFor({ state: "detached" });
   assert.deepEqual(changes, [
-    { action: "create", username: "helper", role: "volume", area: "stage", enabled: "1", password: "initial-staff-password" },
-    { action: "password", username: "helper", password: "replacement-staff-password" },
-    { action: "enabled", username: "helper", enabled: "0" },
-    { action: "save", username: "helper", role: "read", area: "stage" },
-    { action: "delete", username: "helper" },
+    { action: "create", username: "helper", role: "surface", area: "", functions: "rack|gain|Out1,Out2|-30|-6", manage_accounts: "1", enabled: "1", password: "initial-staff-password" },
+    { action: "password", username: "helper", password: "replacement-staff-password", recipient_revision: newRecipientRevision },
+    { action: "enabled", username: "helper", enabled: "0", recipient_revision: newRecipientRevision },
+    { action: "save", username: "helper", role: "surface", area: "", functions: "", manage_accounts: "1", recipient_revision: newRecipientRevision },
+    { action: "delete", username: "helper", recipient_revision: newRecipientRevision },
   ]);
   assert.deepEqual(errors, []);
+});
+
+test("legacy areas remain assigned until the administrator switches to individual assignments", async t => {
+  const { page, changes } = await openAdmin(t, { legacy: [
+    { username: "volume", role: "volume", area: "stage", enabled: true },
+  ] });
+  const editor = page.locator("#user-form");
+  const open = page.getByRole("button", { name: "Edit volume", exact: true });
+  const save = editor.getByRole("button", { name: "Save account", exact: true });
+  await open.click();
+  assert.equal(await editor.getByLabel("Area", { exact: true }).inputValue(), "stage");
+  assert.equal(await editor.getByRole("button", { name: "Add function", exact: true }).isVisible(), false);
+  await editor.getByLabel("New password").fill("changed-legacy-password");
+  await save.click();
+  await editor.waitFor({ state: "hidden" });
+  assert.deepEqual(changes[0], { action: "password", username: "volume", password: "changed-legacy-password" });
+  await open.click();
+  await editor.getByRole("button", { name: "Use individual assignments", exact: true }).click();
+  await editor.getByRole("button", { name: "Add function", exact: true }).click();
+  const fn = editor.locator(".account-function");
+  await fn.locator("[data-function-parameter]").selectOption("peq-gain");
+  await fn.locator("[data-function-selector]").selectOption("9");
+  assert.equal(await fn.getByRole("checkbox", { name: "InA", exact: true }).count(), 0);
+  await fn.getByRole("checkbox", { name: "Out8", exact: true }).check();
+  await save.click();
+  await editor.waitFor({ state: "hidden" });
+  assert.equal(changes[1].functions, "rack|peq-gain-9|Out8|-12|12");
+  assert.equal(changes[1].role, "surface");
+  await open.click();
+  assert.match(await fn.locator("summary").innerText(), /PEQ.*Gain.*Band 9.*Out8/s);
+});
+
+test("delegated account managers can assign controls to ordinary users", async t => {
+  const { page, changes } = await openAdmin(t, {
+    session: { username: "manager", role: "surface", manage_accounts: true },
+    legacy: [{ username: "engineer", role: "tech", area: "stage", enabled: true }],
+  });
+  assert.equal(await page.getByRole("button", { name: "Edit manager", exact: true }).count(), 0);
+  assert.equal(await page.getByRole("button", { name: "Edit engineer", exact: true }).count(), 0);
+  assert.equal(await page.locator("#surface-admin").isVisible(), false);
+  assert.equal(await page.locator("#areas-admin").isVisible(), false);
+  await page.getByRole("button", { name: "Edit operator", exact: true }).click();
+  const editor = page.locator("#user-form");
+  assert.equal(await editor.getByRole("checkbox", { name: "Manage accounts" }).isVisible(), false);
+  await editor.getByRole("button", { name: "Add function" }).click();
+  const fn = editor.locator(".account-function");
+  await fn.locator("[data-function-parameter]").selectOption("limiter-threshold");
+  assert.equal(await fn.getByRole("checkbox", { name: "InA", exact: true }).count(), 0);
+  await fn.getByRole("checkbox", { name: "Out6", exact: true }).check();
+  await editor.getByRole("button", { name: "Save account" }).click();
+  await editor.waitFor({ state: "hidden" });
+  assert.equal(changes[0].functions, "rack|limiter|Out6|-90|20");
+  assert.equal(changes[0].manage_accounts, "0");
+});
+
+test("editing another setting retains stored choice bounds and unsaved controls across refreshes", async t => {
+  const { page, changes } = await openAdmin(t, { legacy: [
+    { username: "mix", role: "surface", area: "", enabled: true, recipient_revision: operatorRevision,
+      functions: [{ device: "rack", operation: "phase", channels: ["InB"], min: 0.5, max: 1 }] },
+  ] });
+  await page.getByRole("button", { name: "Edit mix", exact: true }).click();
+  const editor = page.locator("#user-form");
+  const controls = editor.locator(".account-function");
+  assert.equal(await controls.locator("[data-function-min]").inputValue(), "0.5");
+  await editor.getByRole("button", { name: "Add function" }).click();
+  const added = controls.nth(1);
+  await added.locator("[data-function-parameter]").selectOption("matrix-route");
+  await added.locator("[data-function-selector]").selectOption("InC");
+  await added.getByRole("checkbox", { name: "Out7", exact: true }).check();
+  await page.getByRole("button", { name: "Refresh", exact: true }).click();
+  await editor.getByRole("button", { name: "Save account" }).click();
+  await editor.waitFor({ state: "hidden" });
+  assert.equal(changes[0].functions, "rack|phase|InB|0.5|1\nrack|matrix-route-InC|Out7|0|1");
+  await page.getByRole("button", { name: "Edit mix", exact: true }).click();
+  assert.match(await controls.nth(1).locator("summary").innerText(), /Matrix.*Route.*InC.*Out7.*Off.*On/s);
+});
+
+test("saving opens a collapsed function containing an invalid value", async t => {
+  const { page, changes } = await openAdmin(t);
+  await page.getByRole("button", { name: "Edit operator" }).click();
+  const editor = page.locator("#user-form");
+  await editor.getByRole("button", { name: "Add function" }).click();
+  const fn = editor.locator(".account-function");
+  const save = editor.getByRole("button", { name: "Save account" });
+  await fn.locator("summary").click();
+  await save.click();
+  assert.equal(await fn.evaluate(row => row.open), true);
+  await fn.getByRole("checkbox", { name: "Out1", exact: true }).check();
+  await fn.locator("[data-function-max]").fill("15");
+  await fn.locator("summary").click();
+  await save.click();
+  assert.equal(await fn.evaluate(row => row.open), true);
+  assert.ok(await fn.locator("[data-function-max]").evaluate(field => field === document.activeElement));
+  assert.deepEqual(changes, []);
 });
 
 test("a failed grant leaves the new account editable and retries only outstanding grants", async t => {
@@ -211,7 +321,6 @@ test("a failed grant leaves the new account editable and retries only outstandin
   await page.getByRole("button", { name: "New account", exact: true }).click();
   await user.getByLabel("Username", { exact: true }).fill("staff");
   await user.getByLabel("Password", { exact: true }).fill("staff-password");
-  await user.getByLabel("Permissions", { exact: true }).selectOption("surface");
   const choice = user.getByRole("group", { name: "Stage", exact: true }).getByRole("checkbox", { name: "Master", exact: true });
   await user.getByRole("group", { name: "Stage", exact: true }).locator("summary").click();
   await choice.check();
@@ -237,7 +346,7 @@ test("administrators can edit their own password while retaining access to admin
   const { page, changes } = await openAdmin(t, { session: { username: "another-admin", role: "admin" } });
   await page.getByRole("button", { name: "Edit another-admin", exact: true }).click();
   const editor = page.locator("#user-form");
-  assert.ok(await editor.getByLabel("Permissions", { exact: true }).isDisabled());
+  assert.equal(await editor.getByRole("button", { name: "Use individual assignments" }).isVisible(), false);
   assert.ok(await editor.getByRole("checkbox", { name: "Account enabled", exact: true }).isDisabled());
   const remove = editor.getByRole("button", { name: "Delete another-admin", exact: true });
   assert.ok(!await remove.isVisible() || await remove.isDisabled());
@@ -417,4 +526,36 @@ test("cancelling while the sharing catalog loads leaves the editor open", async 
   assert.equal(await page.getByRole("dialog").count(), 1);
   assert.ok(await page.getByRole("dialog", { name: "Example editor" }).isVisible());
   assert.deepEqual(errors, []);
+});
+
+test("importing a changed layout with a published ID identifies the version available for assignment", async t => {
+  const saved = surface("stage", "Stage");
+  const { page, granted } = await openAdmin(t, { published: [{ id: "stage", area: "stage", surface: saved }] });
+  await page.getByRole("button", { name: "Edit operator" }).click();
+  const user = page.locator("#user-form");
+  await user.locator('input[type="file"]').setInputFiles({ name: "stage.json", mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify({ ...saved, name: "Stage v2" })) });
+  await user.getByText("This ID is already published. Update the layout under Published control surfaces before assigning the new version.").waitFor();
+  assert.equal(await user.getByRole("checkbox", { name: "Stage", exact: true }).isChecked(), false);
+  assert.deepEqual(granted, []);
+});
+
+test("publishing a second local layout still works after an administrator edits its former automatic area", async t => {
+  const { page } = await openAdmin(t);
+  const scopes = await page.evaluate(async layout => {
+    const { saveAccountSurface } = await import("./accounts-surfaces.js");
+    const { compileSurface } = await import("./surface-layout.js");
+    const areas = [];
+    async function account(endpoint, body) {
+      if (endpoint === "areas" && !body) return { areas };
+      if (endpoint === "areas") areas.push({ ...body, scope_revision: "a".repeat(64) });
+    }
+    const change = { compiled: compileSurface(layout), widgets: ["master"], device: "rack" };
+    await saveAccountSurface(account, "desk", "a".repeat(64), change);
+    areas[0].channels = "Out2";
+    await saveAccountSurface(account, "desk", "a".repeat(64), change);
+    await saveAccountSurface(account, "desk", "a".repeat(64), change);
+    return areas.map(row => row.channels);
+  }, surface("stage", "Stage"));
+  assert.deepEqual(scopes, ["Out2", "Out1"]);
 });

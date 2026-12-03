@@ -13,6 +13,10 @@ const settingsVersion = /^[1-9][0-9]{0,18}$/;
 const liveFirmware = "FIR408 V0113P";
 const messages = {
   "Surface": "Oberfläche",
+  "Function or surface": "Funktion oder Oberfläche",
+  "Some assigned functions are unavailable.": "Einige der zugewiesenen Funktionen sind nicht verfügbar.",
+  "This function is no longer available. Reload the page to check your assignments.":
+    "Diese Funktion ist nicht mehr verfügbar. Lade die Seite neu, um deine Zuweisungen zu prüfen.",
   "Loading your surfaces…": "Deine Oberflächen werden geladen …",
   "No surfaces are assigned to your account.": "Deinem Konto sind keine Oberflächen zugewiesen.",
   "Some assigned surfaces are unavailable.": "Einige der zugewiesenen Oberflächen sind nicht verfügbar.",
@@ -56,7 +60,8 @@ function readAssignedSurface(item) {
   for (const widget of compiled.widgets) {
     if (widget.channel && !targetAllowed(widget)) allowedWidgets.delete(widget.id);
   }
-  return { ...item, compiled: { ...compiled, policy }, allowedWidgets, allowsChannel };
+  return { ...item, compiled: { ...compiled, policy }, name: compiled.surface.name, widgets: compiled.widgets,
+    bindings: compiled.mapping.profile.bindings, allowedWidgets, allowsChannel, policy };
 }
 
 function channelRows(data, allowsChannel) {
@@ -73,12 +78,12 @@ function channelRows(data, allowsChannel) {
 }
 
 function connectSurface(root, notice, record, api, onUnauthorized, workspace) {
-  const { compiled, allowedWidgets, allowsChannel } = record;
+  const { allowedWidgets, allowsChannel, bindings, policy } = record;
   const controller = new AbortController();
   const isCurrent = () => !controller.signal.aborted;
   const prefix = `/devices/${record.device}/`;
   const headers = { "X-DSP408-Surface": record.id, "X-DSP408-Surface-Revision": record.revision };
-  const visibleWidgets = compiled.widgets.filter(widget => allowedWidgets.has(widget.id));
+  const visibleWidgets = record.widgets.filter(widget => allowedWidgets.has(widget.id));
   const wantsMeters = visibleWidgets.some(widget => widget.type === "meter" || widget.source === "clip");
   const state = { online: false, firmware: undefined, channels: new Map(), meters: new Map() };
   let runtime, runtimeKey, timer, player, polling;
@@ -167,7 +172,7 @@ function connectSurface(root, notice, record, api, onUnauthorized, workspace) {
       },
     };
     if (!ready) return;
-    const writable = compiled.mapping.profile.bindings.filter(binding => compiled.policy.some(rule =>
+    const writable = bindings.filter(binding => policy.some(rule =>
       rule.channel === binding.channel && rule.operation === policyOperation(binding)));
     runtime = createFaderRuntime(device, {
       isCurrent: () => isCurrent() && runtimeKey === key,
@@ -199,7 +204,7 @@ function connectSurface(root, notice, record, api, onUnauthorized, workspace) {
     revision = cached ? cache.settings_version : undefined;
     updateRuntime(snapshot.firmware, cached);
     device.channels = state.channels;
-    const unavailable = compiled.policy.length && !cached;
+    const unavailable = policy.length && !cached;
     feedback(notice, unavailable ? "error" : "",
       unavailable ? tr("Live control requires synchronized settings from a FIR408 V0113P over LAN.") : "");
 
@@ -231,8 +236,10 @@ function connectSurface(root, notice, record, api, onUnauthorized, workspace) {
       revision = undefined;
       cache.clear();
       updateRuntime(undefined, false);
-      const message = error.httpStatus === 403 ? "This surface is no longer available. Reload the page to check your assignments." :
-        "The DSP is unavailable.";
+      let message = "The DSP is unavailable.";
+      if (error.httpStatus === 403) message = record.mountFunction
+        ? "This function is no longer available. Reload the page to check your assignments."
+        : "This surface is no longer available. Reload the page to check your assignments.";
       feedback(notice, "error", tr(message));
     }
     if (isCurrent()) player.sync();
@@ -245,22 +252,30 @@ function connectSurface(root, notice, record, api, onUnauthorized, workspace) {
     });
   }
 
-  player = mountSurfacePlayer(root, { ...workspace, compiled, allowedWidgets, display: widget => surfaceDisplay(widget, state), runtime: {
-    describe: () => runtime?.describe() ?? { deviceId: null, identity: null, label: record.device },
-    capture: (...args) => runtime.capture(...args), preview: (...args) => runtime.preview(...args),
-    apply: (...args) => runtime.apply(...args), disarm: () => runtime?.disarm(),
-  } });
+  if (record.mountFunction) {
+    player = record.mountFunction(root, record, state, () => runtime);
+  } else {
+    player = mountSurfacePlayer(root, { ...workspace, compiled: record.compiled, allowedWidgets,
+      display: widget => surfaceDisplay(widget, state),
+      runtime: {
+        describe: () => runtime?.describe() ?? { deviceId: null, identity: null, label: record.device },
+        capture: (...args) => runtime.capture(...args), preview: (...args) => runtime.preview(...args),
+        apply: (...args) => runtime.apply(...args), disarm: () => runtime?.disarm(),
+      },
+    });
+  }
   feedback(notice, "pending", tr("Reading DSP status…"));
   schedule();
   return () => {
     controller.abort();
+    runtime?.disarm();
     cache.clear();
     clearTimeout(timer);
     player.destroy();
   };
 }
 
-export async function mountSurfaceOperator(root, { api, onUnauthorized, heading } = {}) {
+export async function mountSurfaceOperator(root, { api, session, onUnauthorized, heading } = {}) {
   const controller = new AbortController();
   const records = new Map();
   const content = element("div", "surface-workspace-content");
@@ -291,6 +306,7 @@ export async function mountSurfaceOperator(root, { api, onUnauthorized, heading 
       fullscreenToggle.disabled = false;
     }
   }, { signal: controller.signal });
+  const assignmentNotice = status(notices);
   const catalogNotice = status(notices);
   root.replaceChildren(notices, content);
 
@@ -309,7 +325,7 @@ export async function mountSurfaceOperator(root, { api, onUnauthorized, heading 
     const record = records.get(select.value);
     if (!record) return;
     disconnect?.();
-    heading.textContent = record.compiled.surface.name;
+    heading.textContent = record.name;
     heading.closest("section").dataset.surfaceWorkspace = "";
     disconnect = connectSurface(content, deviceNotice, record, api, unauthorized, {
       fullscreenToggle,
@@ -319,34 +335,53 @@ export async function mountSurfaceOperator(root, { api, onUnauthorized, heading 
   window.addEventListener("pagehide", destroy, { once: true, signal: controller.signal });
   select.addEventListener("change", openSelected, { signal: controller.signal });
 
+  function showChoices() {
+    const previous = select.value;
+    const counts = new Map();
+    for (const { name } of records.values()) counts.set(name, (counts.get(name) ?? 0) + 1);
+    const options = Array.from(records.values(), ({ id, name, choiceDetail }) => {
+      const title = counts.get(name) > 1 ? name + " · " + (choiceDetail ?? id) : name;
+      return new Option(title, id);
+    });
+    select.replaceChildren(...options);
+    if (records.has(previous)) select.value = previous;
+    if (records.size > 1) {
+      heading.hidden = true;
+      heading.after(picker);
+    }
+    if (records.size && !disconnect) openSelected();
+  }
+
+  if (Array.isArray(session?.functions) && session.functions.length) {
+    const { readAssignedFunction } = await import("./operator-functions.js");
+    if (controller.signal.aborted) return { destroy };
+    label.textContent = tr("Function or surface");
+    session.functions.forEach((entry, index) => {
+      const record = readAssignedFunction(entry, index, session.recipient_revision);
+      if (record) records.set(record.id, record);
+    });
+    if (records.size < session.functions.length) feedback(assignmentNotice, "error", tr("Some assigned functions are unavailable."));
+    showChoices();
+  }
+
   feedback(catalogNotice, "pending", tr("Loading your surfaces…"));
   try {
     const catalog = await api("/account/surfaces", undefined, { signal: controller.signal });
     if (controller.signal.aborted) return { destroy };
     if (!Array.isArray(catalog.surfaces)) throw new Error("Invalid surface catalog.");
+    const before = records.size;
     for (const entry of catalog.surfaces) {
       try {
         const record = readAssignedSurface(entry);
         records.set(record.id, record);
       } catch { /* Continue with usable assignments. */ }
     }
-    if (records.size !== catalog.surfaces.length) {
+    if (records.size - before !== catalog.surfaces.length) {
       feedback(catalogNotice, "error", tr("Some assigned surfaces are unavailable."));
     } else {
-      feedback(catalogNotice, "", records.size ? "" : tr("No surfaces are assigned to your account."));
+      feedback(catalogNotice, "", records.size || session?.manage_accounts === true ? "" : tr("No surfaces are assigned to your account."));
     }
-    if (records.size) {
-      for (const [id, record] of records) {
-        const option = element("option", "", record.compiled.surface.name);
-        option.value = id;
-        select.append(option);
-      }
-      if (records.size > 1) {
-        heading.hidden = true;
-        heading.after(picker);
-      }
-      openSelected();
-    }
+    showChoices();
   } catch (error) {
     if (!controller.signal.aborted) {
       if (error.httpStatus === 401) unauthorized();

@@ -10,8 +10,8 @@ const tls = require("node:tls");
 const { setTimeout: delay } = require("node:timers/promises");
 const { chromium } = require("playwright-core");
 
-test("native account sessions route all five roles and enforce Anna's selected outputs and −6 dB ceiling", async t => {
-  const server = spawn("python3", [path.join(__dirname, "account_browser_fixture.py"), "--prime-old-panel"],
+async function accountBrowser(t, flags = []) {
+  const server = spawn("python3", [path.join(__dirname, "account_browser_fixture.py"), ...flags],
     { stdio: ["pipe", "pipe", "inherit"] });
   const exit = once(server, "exit");
   t.after(async () => { server.stdin.end(); await exit; });
@@ -68,6 +68,11 @@ test("native account sessions route all five roles and enforce Anna's selected o
     assert.equal(response.status, 200, JSON.stringify(response.data));
   }
 
+  return { page, origin, password, errors, login, logout, api, seed };
+}
+
+test("native account sessions route all five roles and enforce Anna's selected outputs and −6 dB ceiling", async t => {
+  const { page, origin, password, errors, login, logout, api, seed } = await accountBrowser(t, ["--prime-old-panel"]);
   const oldPanel = origin + "/devices.html?account=1&lang=en";
   // The fixture serves the previous document only once. The second navigation
   // must still find it in the browser's HTTP cache before we test the update.
@@ -143,46 +148,10 @@ test("native account sessions route all five roles and enforce Anna's selected o
   await editor.getByRole("button", { name: "Close UI editor" }).click();
   await page.locator("#navigation-menu").click();
   await page.locator("#nav-users").click();
-  await page.getByRole("button", { name: "New account", exact: true }).click();
-  const user = page.locator("#user-form");
-  await user.getByLabel("Username", { exact: true }).fill("Anna");
-  await user.getByLabel("Password", { exact: true }).fill(password);
-  await user.getByLabel("Permissions", { exact: true }).selectOption("volume");
-  await user.getByRole("button", { name: "New area", exact: true }).click();
-  assert.equal(await area.getByLabel("Area ID", { exact: true }).isVisible(), false);
-  assert.equal(await area.getByRole("combobox", { name: /^Device\b/ }).isVisible(), false);
-  await area.getByLabel("Name", { exact: true }).fill("Booth");
-  await area.getByRole("checkbox", { name: "Out8", exact: true }).check();
-  await area.getByLabel("Minimum volume (dB)").fill("-30");
-  await area.getByLabel("Maximum volume (dB)").fill("-6");
-  // A second administrator creates the next candidate after this page loaded its area list.
-  await seed("areas", { id: "booth-2", name: "Another booth", device: "default",
-    channels: "Out7", min_gain: "-60", max_gain: "-12" });
-  const creates = [];
-  const recordCreate = response => {
-    const request = response.request();
-    if (new URL(request.url()).pathname.endsWith("/account/areas") && request.method() === "POST") {
-      const form = new URLSearchParams(request.postData());
-      creates.push([form.get("action"), form.get("id"), response.status()]);
-    }
-  };
-  page.on("response", recordCreate);
-  await area.getByRole("button", { name: "Save area", exact: true }).click();
-  await page.waitForFunction(() => document.querySelector("#user-area").value === "booth-3");
-  page.off("response", recordCreate);
-  assert.deepEqual(creates, [["create", "booth-2", 409], ["create", "booth-3", 200]]);
-  assert.equal(await user.getByLabel("Username", { exact: true }).inputValue(), "Anna");
-  await user.getByRole("button", { name: "Save account", exact: true }).click();
-  const edit = page.getByRole("button", { name: "Edit Anna", exact: true });
-  await edit.waitFor();
-  await edit.click();
-  assert.equal(await user.getByLabel("Permissions", { exact: true }).inputValue(), "volume");
-  assert.equal(await user.getByLabel("Area", { exact: true }).inputValue(), "booth-3");
-  const areas = (await api("account/areas")).data.areas;
-  assert.deepEqual(areas.map(({ id, name, channels }) => [id, name, channels]).sort(),
-    [["booth", "Main rack", "*"], ["booth-2", "Another booth", "Out7"], ["booth-3", "Booth", "Out8"]]);
-  assert.equal(await user.locator("#user-outputs").innerText(), "Out8");
-  assert.equal(await user.locator("#user-max").innerText(), "−6.0 dB");
+  // Accounts from before individual assignments retain their existing volume scope.
+  await seed("areas", { id: "booth-levels", name: "Booth volume", device: "default", channels: "Out8",
+    min_gain: "-30", max_gain: "-6" });
+  await seed("users", { username: "Anna", password, role: "volume", area: "booth-levels", enabled: "1" });
   await logout("admin");
 
   await login("Anna", "/operator.html", "en", "/accounts.html");
@@ -236,5 +205,89 @@ test("native account sessions route all five roles and enforce Anna's selected o
     }
     await logout(name);
   }
+  assert.deepEqual(errors, []);
+});
+
+test("assign two surfaces and a bounded DSP function on a router with no areas or publications", async t => {
+  const { page, password, errors, login, logout, api } = await accountBrowser(t);
+  await login("admin", "/accounts.html", "en", "/accounts.html");
+  await page.locator("#accounts-admin:visible").waitFor();
+  const surfaces = ["stage", "foyer"].map(id => ({
+    version: 1, id, name: id + " panel", widgets: [
+      { id: "meter", label: "Signal", type: "meter", channel: "Out1" },
+      { id: "level", label: "Level", type: "value", parameter: "gain", channel: "Out1" }],
+    scenes: [], profile: { version: 1, name: id, nodes: [], bindings: [] },
+  }));
+  await page.evaluate(surfaces => localStorage.setItem("dsp408.ui.surfaceLibrary.v1", JSON.stringify({ surfaces })), surfaces);
+  await page.getByRole("button", { name: "New account", exact: true }).click();
+  const user = page.locator("#user-form");
+  await user.getByLabel("Username", { exact: true }).fill("desk");
+  await user.getByLabel("Password", { exact: true }).fill(password);
+  assert.equal(await user.getByLabel("Permissions", { exact: true }).count(), 0);
+  await user.locator("#add-function").click();
+  const fn = user.locator(".account-function").first();
+  await fn.locator("[data-function-parameter]").selectOption("gain");
+  await fn.getByRole("checkbox", { name: "Out3", exact: true }).check();
+  await fn.locator("[data-function-min]").fill("-30");
+  await fn.locator("[data-function-max]").fill("-6");
+  const stage = user.getByRole("group", { name: "stage panel", exact: true });
+  const foyer = user.getByRole("group", { name: "foyer panel", exact: true });
+  await stage.getByRole("checkbox", { name: "stage panel", exact: true }).check();
+  assert.equal(await stage.getByRole("combobox").isVisible(), false);
+  await foyer.locator("summary").click();
+  await foyer.getByRole("checkbox", { name: "Signal", exact: true }).check();
+  assert.equal((await api("account/areas")).data.areas.length, 0);
+  assert.equal((await api("account/surfaces")).data.surfaces.length, 0);
+  await user.getByRole("button", { name: "Save account", exact: true }).click();
+  await user.waitFor({ state: "hidden" });
+  const scopes = (await api("account/areas")).data.areas;
+  assert.equal(scopes.length, 1);
+  assert.equal(scopes[0].channels, "Out1");
+  await page.getByRole("button", { name: "Edit desk", exact: true }).click();
+  assert.equal(await stage.getByRole("checkbox", { name: "stage panel", exact: true }).isChecked(), true);
+  assert.equal(await foyer.getByRole("checkbox", { name: "foyer panel", exact: true }).evaluate(input => input.indeterminate), true);
+  await logout("admin");
+  await login("desk", "/operator.html");
+  assert.deepEqual((await api("account/session")).data.functions, [
+    { device: "default", operation: "gain", channels: ["Out3"], min: -30, max: -6 },
+  ]);
+  const picker = page.getByLabel("Function or surface", { exact: true });
+  await picker.selectOption("foyer");
+  await page.locator('[data-surface-widget="meter"]').waitFor();
+  assert.equal(await page.locator('[data-surface-widget="level"]').count(), 0);
+  await picker.selectOption("stage");
+  await page.locator('[data-surface-widget="level"]').waitFor();
+  await logout("desk");
+  assert.deepEqual(errors, []);
+});
+
+test("a delegated manager can assign a function while their own DSP access stays empty", async t => {
+  const { page, password, errors, login, logout, api, seed } = await accountBrowser(t);
+  await login("admin", "/accounts.html", "en", "/accounts.html");
+  await seed("users", { username: "manager", role: "surface", area: "", password, enabled: "1", manage_accounts: "1" });
+  await logout("admin");
+  await login("manager", "/operator.html");
+  assert.deepEqual((await api("account/session")).data.functions, []);
+  assert.equal((await api("devices/default/status")).status, 403);
+  await page.getByRole("link", { name: "Users", exact: true }).click();
+  await page.getByRole("button", { name: "New account", exact: true }).click();
+  const user = page.locator("#user-form");
+  assert.equal(await user.locator("#user-manage-accounts").isVisible(), false);
+  await user.getByLabel("Username", { exact: true }).fill("floor");
+  await user.getByLabel("Password", { exact: true }).fill(password);
+  await user.locator("#add-function").click();
+  const row = user.locator(".account-function").first();
+  await row.locator("[data-function-parameter]").selectOption("mute");
+  await row.getByRole("checkbox", { name: "Out2", exact: true }).check();
+  await user.getByRole("button", { name: "Save account", exact: true }).click();
+  await user.waitFor({ state: "hidden" });
+  await logout("manager");
+  await login("floor", "/operator.html");
+  assert.deepEqual((await api("account/session")).data.functions, [
+    { device: "default", operation: "mute", channels: ["Out2"], min: 0, max: 1 },
+  ]);
+  assert.equal((await api("account/users")).status, 403);
+  assert.equal(await page.getByRole("link", { name: "Users", exact: true }).isVisible(), false);
+  await logout("floor");
   assert.deepEqual(errors, []);
 });

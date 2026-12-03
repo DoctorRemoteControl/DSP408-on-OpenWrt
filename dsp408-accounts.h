@@ -11,8 +11,13 @@ enum dsp_account_role {
     DSP_ROLE_SURFACE
 };
 
+struct mapping_field;
+
 struct dsp_account {
+    /* Set only for a direct, single-function scope. */
+    const struct mapping_field *function;
     enum dsp_account_role role;
+    bool manage_accounts;
     char username[33];
     /* Scope fields are empty for administrators and unscoped surface accounts. */
     char area[25];

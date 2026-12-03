@@ -315,11 +315,23 @@ static bool account_read_operation(const char *operation)
                          !strcmp(operation, "cached-status"));
 }
 
-static bool surface_settings_operation(const char *operation)
+static bool surface_settings_operation(const char *operation, const struct mapping_field *function)
 {
-    return operation && (!strcmp(operation, "links-json") || !strcmp(operation, "limiters-json") ||
-                         !strcmp(operation, "matrix-json") || !strcmp(operation, "peq-json") ||
-                         !strcmp(operation, "gates-json") || !strcmp(operation, "input-compressors-json"));
+    static const struct {
+        enum mode mode;
+        const char *read_operation;
+    } records[] = {
+        { SET_LIMITER, "limiters-json" }, { SET_ROUTE, "matrix-json" }, { SET_MATRIX_GAIN, "matrix-json" },
+        { SET_PEQ, "peq-json" }, { SET_GATE, "gates-json" }, { SET_INPUT_COMPRESSOR, "input-compressors-json" },
+    };
+    if (!operation)
+        return false;
+    if (!strcmp(operation, "links-json"))
+        return true;
+    for (size_t i = 0; i < sizeof(records) / sizeof(*records); i++)
+        if ((!function || function->mode == records[i].mode) && !strcmp(operation, records[i].read_operation))
+            return true;
+    return false;
 }
 
 struct surface_control_scope {
@@ -764,7 +776,7 @@ static bool write_scoped_snapshot(FILE *out, struct json_span snapshot, unsigned
 static int respond_status_json(const char *json, size_t length, unsigned mask)
 {
     char scoped[RESPONSE_LIMIT + 1];
-    if (mask && mask != (1u << CHANNEL_COUNT) - 1) {
+    if (mask) {
         FILE *out = fmemopen(scoped, sizeof(scoped), "w");
         if (!out)
             return response_error("503 Service Unavailable", "The DSP status is unavailable.");
@@ -1148,7 +1160,7 @@ int run_web_cgi(const char *binary, const char *address, const char *port,
                 bool allowed = write ? settings_available && control.widget && path_operation &&
                                        mapping_mode(find_write(path_operation)) :
                                        account_read_operation(path_operation) ||
-                                       (settings_available && surface_settings_operation(path_operation));
+                                       (settings_available && surface_settings_operation(path_operation, account.function));
                 if (!read_mask || !allowed)
                     return response_error("403 Forbidden", "This action is outside the assigned control surface.");
             } else {
@@ -1230,6 +1242,11 @@ int run_web_cgi(const char *binary, const char *address, const char *port,
         return run_link_edit_request(binary, address, port, lock_path, meter_socket, write, fields, values);
     }
 
+    /* Whole-area accounts historically receive the device preset name in status.
+     * Direct function grants expose only their channel rows, even when all are selected. */
+    if (!write && account_read_operation(values[FIELD_OP]) && read_mask == (1u << CHANNEL_COUNT) - 1 &&
+        !(surface && account.function))
+        read_mask = 0;
     return run_service_request(binary, address, port, lock_path, meter_socket, usb_device,
                                write, upload, usb_preset_writes, volume && write, read_mask, NULL,
                                surface && write ? &control : NULL, fields, values);
@@ -1262,7 +1279,7 @@ static int run_service_request(const char *binary, const char *address, const ch
     bool tone_sine = write && strcmp(values[FIELD_OP], "test-tone-sine") == 0;
     bool tone = tone_source || tone_sine || (!write && strcmp(values[FIELD_OP], "test-tone") == 0);
     bool links = !write && strcmp(values[FIELD_OP], "links-json") == 0;
-    bool scoped_settings = !write && read_mask && surface_settings_operation(values[FIELD_OP]);
+    bool scoped_settings = !write && read_mask && surface_settings_operation(values[FIELD_OP], NULL);
     bool direct_session = tone || links;
     if (tone && broker_only)
         return response_error("404 Not Found", "Test tone requires a direct LAN connection.");
