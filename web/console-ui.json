@@ -1,5 +1,5 @@
 {
-  "revision": "c76090d32d525455ab9368f1698d6c5f75a500ec",
+  "revision": "e393c2d2de60aae053fbeab407e54c0f118f6e83",
   "sha256": {
     "app.js": "e3c7cea6a8520a222366ee6803f26041923e322bee562e778537a5603a18968d",
     "assistant-chat.js": "96da775a7950db5a5e74062cdd4917780ed8d5b5792c7e8ee1a51247130b293b",
@@ -66,7 +66,7 @@
     "surface-library.js": "5850e7bd736fd3fb8326a86d85e344838323c63fb3b9961974f9978c1df81680",
     "surface-panel.css": "cdd3cc1d3ed287fd540ec6cd9d3e739359fca1e14d3e3066e70edf443a067452",
     "surface-panel.js": "5a9fa471e309665bd0c226e3a33d004b5da98b5e0ed8680ff28900b947a44fc4",
-    "surface-targets.js": "fb7f9760e472398c62515625e7ce3326f08aef1c13f44d665dc4e07f7cc5d50d",
+    "surface-targets.js": "e1bd9319ad1205f830febcf58db508b9c434dc2dd1b49fcad00ad2378593819a",
     "test-tone.js": "af2e37f0ad2bd28b5f5f47ba17dbf7798139b374e99cbf51960f9ab75688e082",
     "theme.css": "c53fdfb298c5f21ab9fc3c1af6110dff9fb9ee8954c5bb75beb0e901c51f1c6a",
     "workspace-fullscreen.js": "06b17a99ac44da2f240344e8f56d49b57920fe97140ae5339b6849b7a2f4fd42",
