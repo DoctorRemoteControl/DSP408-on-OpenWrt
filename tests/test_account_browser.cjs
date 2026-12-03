@@ -201,6 +201,9 @@ test("native account sessions route all five roles and enforce Anna's selected o
   await login("Pat", "/devices.html", "de");
   assert.equal(await page.getByRole("button", { name: "Benutzer", exact: true }).count(), 0);
   assert.equal((await api("account/users")).status, 403);
+  await page.locator("#nav-surfaces").click();
+  await page.locator('.surface-library:visible [data-edit-surface]').first().click();
+  assert.equal(await page.locator("dialog:modal [data-surface-publish]").count(), 0);
   await page.goto(origin + "/login.html?view=menu&lang=de");
   await page.waitForURL(url => url.pathname === "/devices.html" && url.searchParams.get("lang") === "de");
   await page.locator("#navigation-menu").click();
