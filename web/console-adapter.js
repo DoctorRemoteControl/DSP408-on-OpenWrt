@@ -131,7 +131,7 @@ function profile(target, snapshot, index, native, selection) {
     reads, writes, hasStatus, capabilities, nativeWrites: index.write ?? {} };
 }
 
-async function mountAccountNavigation() {
+async function mountAccountNavigation(readSession) {
   const nav = document.getElementById("workspace-nav");
   const main = document.querySelector("main");
   if (!nav || !main) return;
@@ -158,7 +158,7 @@ async function mountAccountNavigation() {
   };
   let session;
   try {
-    session = await api("/account/session", { signal: AbortSignal.timeout(6000) });
+    session = await readSession();
     if (!session.username || !["admin", "tech", "volume", "read", "surface"].includes(session.role))
       throw new Error("Invalid account session");
     if (session.role !== "admin" && session.role !== "tech") {
@@ -180,7 +180,15 @@ async function mountAccountNavigation() {
 }
 
 export function createHost() {
-  if (accountConsole) void mountAccountNavigation();
+  let sessionRequest;
+  function readSession() {
+    sessionRequest ??= api("/account/session", { signal: AbortSignal.timeout(6000) }).catch(error => {
+      sessionRequest = undefined;
+      throw error;
+    });
+    return sessionRequest;
+  }
+  if (accountConsole) void mountAccountNavigation(readSession);
   let registryRequest, legacy = false, current;
   const observations = new Map();
   const probes = new Set();
@@ -277,6 +285,18 @@ export function createHost() {
     return result.ok === true ? { ...result, outcome: "verified" } : result;
   }
   return {
+    async getSurfacePublisher() {
+      if (!accountConsole) return undefined;
+      const session = await readSession();
+      if (session.role !== "admin" || !session.username) return undefined;
+      return async compiled => {
+        const { openSurfaceSharing } = await import("./accounts-surfaces.js");
+        const account = (operation, body) => api(`/account/${operation}`, {
+          method: body === undefined ? "GET" : "POST", body,
+        });
+        return openSurfaceSharing(compiled, account, current?.deviceId);
+      };
+    },
     async listDevices({ signal } = {}) {
       const devices = await registry();
       return devices.map(target => {

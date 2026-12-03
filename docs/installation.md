@@ -295,11 +295,15 @@ already available to their DSP and transport.
 
 ### Publish a control surface for staff
 
-Build an interface under **Control surfaces** in the shared console and select **Save surface**. Back in the library, select **Export JSON** in the surface's menu. In **Users**, expand **Published control surfaces**, paste the JSON or open the file. Choose an area that contains the surface's DSP and channels, then publish it.
+Sign in to the C50 as an administrator. Create a staff account under **Users** with **Control surfaces** permissions. Create an area for the DSP and its permitted channels under **Areas** if needed.
 
-Create or select a user and choose **Control surfaces**. In the user's editor, check the elements they can use on each published surface and save. After sign-in the first assigned surface opens directly. A selector at the top appears when the account can use multiple surfaces. Use **Surface tools** to read DSP values and enable live control. Switching surfaces requires a fresh read and live enable before changing values. The named sign-out button is in the page header.
+Open a surface in the **Control surfaces** editor and select **Share** beside **Save surface**. Choose the area and check the accounts that should receive the current elements. Expand an account's element choices to give it a subset. Confirm the share to save the publication and the selected accounts' changes together. JSON import and export remain available for exchanging layouts.
 
-The account can read the DSP channels in the published surface's area. The element grants control what the surface displays and what it can change. On each write, the router checks the publication revision, area, element grant, operation, channel and absolute value limits. Area gain limits also apply. The verified gain and limiter write path uses the FIR408 V0113P LAN broker. A stale publication, revoked grant or changed device record stops a write. Adjust the published surface or its grants from the administration page.
+In **Users**, open a surface account to review or change the same grants. Check a surface to grant its current elements, expand it to pick individual elements, or clear the entire selection to revoke access. Layout revisions keep existing element grants by ID. Added elements require explicit assignment, even if an account previously had every element.
+
+After sign-in the first assigned surface opens directly. A selector at the top appears when the account can use multiple surfaces. Use **Surface tools** to read DSP values and enable live control. Switching surfaces requires a fresh read and live enable before changing values. The named sign-out button is in the page header.
+
+The account can read the DSP channels in the published surface's area. The element grants control what the surface displays and what it can change. On each write, the router checks the publication revision, area, element grant, operation, channel and absolute value limits. Area gain limits also apply. The verified gain and limiter write path uses the FIR408 V0113P LAN broker. A stale publication, revoked grant or changed device record stops a write. Administrators can also import or delete publications under **Users → Published control surfaces**.
 
 The C50 stores password hashes and area assignments locally in
 `/etc/dsp408/accounts.tsv` and expires sign-ins after 12 hours. Account mode

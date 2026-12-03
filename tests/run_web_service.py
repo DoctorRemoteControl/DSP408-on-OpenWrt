@@ -154,6 +154,10 @@ def console_files(binary: bytes | Path, https_port: int, project: Path = PROJECT
         for name in ("login.html", "operator.html", "accounts.html", "accounts.js", "accounts-surfaces.js",
                      "surface-operator.js", "accounts.css"):
             files[f"www/{name}"] = ((account_assets / name).read_bytes(), 0o644)
+        if "www/devices.html" in files:
+            panel, mode = files["www/devices.html"]
+            panel = panel.replace(b"</head>", b'  <link rel="stylesheet" href="./accounts.css">\n</head>', 1)
+            files["www/devices.html"] = (panel, mode)
     # Earlier releases had the Wi-Fi form inside Diagnostics.
     wlan = web / "wlan"
     if wlan.is_dir():

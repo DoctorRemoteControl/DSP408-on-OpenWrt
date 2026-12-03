@@ -111,15 +111,34 @@ test("native account sessions route all five roles and enforce Anna's selected o
   await area.getByLabel("Allowed channels", { exact: true }).fill("*");
   await area.getByRole("button", { name: "Save area", exact: true }).click();
   await area.waitFor({ state: "hidden" });
-  for (const [username, role, area] of [["Pat", "tech", "booth"], ["Alex", "read", "booth"], ["Sam", "surface", ""]]) {
+  for (const [username, role, area] of [["Pat", "tech", "booth"], ["Alex", "read", "booth"], ["Sam", "surface", ""], ["Lee", "surface", ""]]) {
     await seed("users", { username, role, area, password, enabled: "1" });
   }
 
   const panel = { version: 1, id: "booth-level", name: "Booth signal", columns: 1,
     profile: { version: 1, name: "Signal", nodes: [], bindings: [] }, scenes: [],
     widgets: [{ id: "signal", type: "meter", label: "Booth level", channel: "Out8" }] };
-  await seed("surfaces", { id: panel.id, area: "booth", json: JSON.stringify(panel), policy: "" });
-  await seed("surface-grants", { username: "Sam", id: panel.id, widgets: "signal" });
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await back.click();
+  await page.locator("#nav-surfaces").click();
+  const library = page.locator(".surface-library:visible");
+  await library.locator('input[type="file"]').setInputFiles({
+    name: "booth.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(panel)),
+  });
+  await library.getByRole("button", { name: "Edit", exact: true }).click();
+  const editor = page.getByRole("dialog", { name: "UI editor" });
+  await editor.getByRole("button", { name: "Share", exact: true }).click();
+  const sharing = page.locator("dialog:modal").last();
+  await sharing.getByRole("combobox").selectOption("booth");
+  for (const username of ["Sam", "Lee"])
+    await sharing.getByRole("checkbox", { name: username, exact: true }).check();
+  await sharing.getByRole("button", { name: "Share", exact: true }).click();
+  await page.waitForFunction(() => document.querySelectorAll("dialog:modal").length === 1);
+  assert.deepEqual((await api("account/surface-grants")).data.grants.map(g => [g.username, g.widgets]).sort(),
+    [["Lee", ["signal"]], ["Sam", ["signal"]]]);
+  await editor.getByRole("button", { name: "Close UI editor" }).click();
+  await page.locator("#nav-users").click();
+  await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole("button", { name: "New account", exact: true }).click();
   const user = page.locator("#user-form");
   await user.getByLabel("Username", { exact: true }).fill("Anna");

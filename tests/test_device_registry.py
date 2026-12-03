@@ -164,6 +164,7 @@ start_service
     def test_packaged_multi_device_page_uses_the_host_adapter(self):
         files = console_files(b"binary", 8443)
         self.assertIn(b'<body data-console-host="true"', files["www/devices.html"][0])
+        self.assertRegex(files["www/devices.html"][0], rb'href="\./accounts\.css\?v=[0-9a-f]{12}"')
         self.assertIn("www/console-adapter.js", files)
         self.assertIn(b'<body data-live-console="true"', files["www/index.html"][0])
 

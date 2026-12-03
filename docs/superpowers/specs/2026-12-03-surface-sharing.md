@@ -1,0 +1,3 @@
+# Share control surfaces with staff
+
+An administrator saves a local surface and shares it from its editor. The sharing form selects a compatible DSP area and any number of surface accounts. Each selected account receives an explicit list of the current elements. Administrators can narrow that list. Unchanged elements keep their grants across layout edits. New elements require explicit selection. The same grants are editable from Users, where one checkbox selects a complete surface and element choices are collapsed initially. Staff continue to enter the existing operator view directly. Hosts without account administration retain the local editor and JSON workflow.
