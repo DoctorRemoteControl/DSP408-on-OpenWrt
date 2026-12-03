@@ -423,11 +423,11 @@ static int read_line(FILE *file, char line[LINE_LIMIT])
     return 1;
 }
 
-static bool fields_in_line(char *line, char **fields, size_t count)
+static bool split_fields(char *line, char delimiter, char **fields, size_t count)
 {
     for (size_t i = 0; i < count; i++) {
         fields[i] = line;
-        char *end = strchr(line, '\t');
+        char *end = strchr(line, delimiter);
         if (!end)
             return i + 1 == count;
         *end = '\0';
@@ -469,7 +469,7 @@ static bool load_bootstrap(struct store *store)
 static bool load_account_line(struct store *store, char *line)
 {
     char *fields[7];
-    if (!fields_in_line(line, fields, sizeof(fields) / sizeof(*fields)))
+    if (!split_fields(line, '\t', fields, sizeof(fields) / sizeof(*fields)))
         return false;
     if (!strcmp(fields[0], "area")) {
         if (store->area_count == AREA_LIMIT || find_area(store, fields[1]) ||
@@ -524,7 +524,7 @@ static bool load_sessions(struct store *store)
     char line[LINE_LIMIT], *fields[4];
     int result;
     while ((result = read_line(file, line)) > 0) {
-        if (store->session_count == SESSION_LIMIT || !fields_in_line(line, fields, 4) ||
+        if (store->session_count == SESSION_LIMIT || !split_fields(line, '\t', fields, 4) ||
             !valid_digest(fields[0]) || !identifier(fields[1], true) || !valid_digest(fields[2]) ||
             !*fields[3] || fields[3][strspn(fields[3], "0123456789")]) {
             result = -1;
@@ -639,7 +639,7 @@ static bool load_login_attempts(int runtime, struct login_attempts *attempts, in
     int result;
     size_t records = 0;
     while ((result = read_line(file, line)) > 0) {
-        if (++records > LOGIN_ADDRESS_LIMIT || !fields_in_line(line, fields, 3) || !valid_digest(fields[0]) ||
+        if (++records > LOGIN_ADDRESS_LIMIT || !split_fields(line, '\t', fields, 3) || !valid_digest(fields[0]) ||
             !*fields[1] || fields[1][strspn(fields[1], "0123456789")] ||
             !*fields[2] || strlen(fields[2]) != 1 || fields[2][0] < '1' || fields[2][0] > '0' + LOGIN_LIMIT) {
             result = -1;
@@ -828,11 +828,12 @@ bool dsp_account_session(const char *base, const char *runtime, const char *cook
 
 enum field {
     FIELD_ACTION, FIELD_USERNAME, FIELD_PASSWORD, FIELD_ROLE, FIELD_AREA, FIELD_ENABLED, FIELD_ID, FIELD_NAME,
-    FIELD_DEVICE, FIELD_CHANNELS, FIELD_MIN_GAIN, FIELD_MAX_GAIN, FIELD_JSON, FIELD_POLICY, FIELD_WIDGETS, FIELD_COUNT
+    FIELD_DEVICE, FIELD_CHANNELS, FIELD_MIN_GAIN, FIELD_MAX_GAIN, FIELD_JSON, FIELD_POLICY, FIELD_WIDGETS,
+    FIELD_REVISION, FIELD_PREVIOUS, FIELD_GRANTS, FIELD_COUNT
 };
 
 struct form {
-    const char *values[FIELD_COUNT];
+    char *values[FIELD_COUNT];
 };
 
 static unsigned hex_digit(char byte)
@@ -884,7 +885,7 @@ static bool read_form(struct form *form, char *body, size_t limit, size_t first_
 {
     static const char *const fields[FIELD_COUNT] = {
         "action", "username", "password", "role", "area", "enabled", "id", "name", "device", "channels",
-        "min_gain", "max_gain", "json", "policy", "widgets"
+        "min_gain", "max_gain", "json", "policy", "widgets", "revision", "previous", "grants"
     };
     const char *length_text = getenv("CONTENT_LENGTH");
     if (!length_text || !strcmp(length_text, "0"))
@@ -1161,8 +1162,9 @@ static int logout(struct store *store, const char *digest)
 enum {
     SURFACE_LIMIT = 16, WIDGET_LIMIT = 64, SURFACE_JSON_LIMIT = 64 * 1024, SURFACE_POLICY_LIMIT = 128 * 1024,
     WIDGET_LIST_LIMIT = WIDGET_LIMIT * 25, GRANT_LIMIT = USER_LIMIT * SURFACE_LIMIT,
-    SURFACE_FORM_LIMIT = 3 * (SURFACE_JSON_LIMIT + SURFACE_POLICY_LIMIT) + 256,
-    GRANT_FORM_LIMIT = 3 * WIDGET_LIST_LIMIT + 256,
+    GRANT_CHANGES_LIMIT = USER_LIMIT * (32 + 3 + 2 * WIDGET_LIST_LIMIT),
+    SURFACE_FORM_LIMIT = 3 * (SURFACE_JSON_LIMIT + SURFACE_POLICY_LIMIT + GRANT_CHANGES_LIMIT) + 512,
+    GRANT_FORM_LIMIT = 6 * WIDGET_LIST_LIMIT + 512,
     SURFACE_STORE_LINE_LIMIT = WIDGET_LIST_LIMIT + 96,
     SURFACE_STORE_LIMIT = SURFACE_LIMIT * (SURFACE_JSON_LIMIT + SURFACE_POLICY_LIMIT + 150) +
                           GRANT_LIMIT * SURFACE_STORE_LINE_LIMIT
@@ -1581,7 +1583,7 @@ static void free_surface_store(struct surface_store *store)
     free(store);
 }
 
-static bool widget_list(const struct published_surface *surface, const char *csv)
+static bool widget_list(const struct published_surface *surface, const char *csv, uint64_t *mask)
 {
     if (strnlen(csv, WIDGET_LIST_LIMIT + 1) > WIDGET_LIST_LIMIT)
         return false;
@@ -1602,8 +1604,11 @@ static bool widget_list(const struct published_surface *surface, const char *csv
                 return false;
             seen |= UINT64_C(1) << widget;
         }
-        if (!entry[length])
+        if (!entry[length]) {
+            if (mask)
+                *mask = seen;
             return true;
+        }
         entry += length + 1;
     }
 }
@@ -1627,7 +1632,7 @@ static bool read_surface_part(FILE *file, const char *size, size_t limit, char *
 static bool read_surface_entry(struct surface_store *store, FILE *file, char *line, const char *only)
 {
     char *fields[5];
-    if (store->surface_count == SURFACE_LIMIT || !fields_in_line(line, fields, 5) ||
+    if (store->surface_count == SURFACE_LIMIT || !split_fields(line, '\t', fields, 5) ||
         !identifier(fields[0], false) || !identifier(fields[1], false) || !valid_digest(fields[2]) ||
         find_surface(store, fields[0]))
         return false;
@@ -1644,11 +1649,11 @@ static bool read_surface_entry(struct surface_store *store, FILE *file, char *li
 static bool read_grant_entry(struct surface_store *store, char *line)
 {
     char *fields[3];
-    if (store->grant_count == GRANT_LIMIT || !fields_in_line(line, fields, 3) ||
+    if (store->grant_count == GRANT_LIMIT || !split_fields(line, '\t', fields, 3) ||
         !identifier(fields[0], true) || !identifier(fields[1], false) || find_grant(store, fields[0], fields[1]))
         return false;
     struct published_surface *surface = find_surface(store, fields[1]);
-    if (!surface || !widget_list(surface, fields[2]))
+    if (!surface || !widget_list(surface, fields[2], NULL))
         return false;
     struct surface_grant *grant = &store->grants[store->grant_count++];
     strcpy(grant->username, fields[0]);
@@ -1899,6 +1904,101 @@ static int list_grants(struct store *accounts, struct surface_store *store)
     return 0;
 }
 
+static bool revision_matches(struct store *accounts, const struct published_surface *surface, const char *expected)
+{
+    if (!surface)
+        return !strcmp(expected, "new");
+    const struct area *area = find_area(accounts, surface->area);
+    if (!area)
+        return false;
+    char current[SHA256_HEX_SIZE + 1];
+    surface_revision(surface, area, current);
+    return !strcmp(current, expected);
+}
+
+enum grant_result { GRANT_OK, GRANT_INVALID, GRANT_STALE, GRANT_FULL, GRANT_STORAGE_ERROR };
+
+static int grant_error(enum grant_result result)
+{
+    if (result == GRANT_INVALID)
+        return error_response("400 Bad Request", "Invalid surface grant changes.");
+    if (result == GRANT_STALE)
+        return error_response("409 Conflict", "The surface grant has changed. Reload and try again.");
+    if (result == GRANT_FULL)
+        return error_response("409 Conflict", "The surface grant limit has been reached.");
+    return storage_error();
+}
+
+static enum grant_result compare_grant(const struct published_surface *surface, const struct surface_grant *grant,
+                                       const char *previous)
+{
+    if (!*previous)
+        return grant ? GRANT_STALE : GRANT_OK;
+    uint64_t expected, current;
+    if (!surface || !widget_list(surface, previous, &expected))
+        return GRANT_INVALID;
+    if (!grant)
+        return GRANT_STALE;
+    if (!widget_list(surface, grant->widgets, &current))
+        return GRANT_STORAGE_ERROR;
+    return expected == current ? GRANT_OK : GRANT_STALE;
+}
+
+static enum grant_result set_grant(struct surface_store *store, const char *id, const char *username, const char *widgets)
+{
+    struct surface_grant *grant = find_grant(store, username, id);
+    if (!*widgets) {
+        if (grant)
+            remove_grant(store, grant);
+        return GRANT_OK;
+    }
+    if (!grant && store->grant_count == GRANT_LIMIT)
+        return GRANT_FULL;
+    char *saved_widgets = strdup(widgets);
+    if (!saved_widgets)
+        return GRANT_STORAGE_ERROR;
+    if (grant) {
+        free(grant->widgets);
+    } else {
+        grant = &store->grants[store->grant_count++];
+        strcpy(grant->username, username);
+        strcpy(grant->surface, id);
+    }
+    grant->widgets = saved_widgets;
+    return GRANT_OK;
+}
+
+/* Compare against the original publication before the caller prunes removed widgets. */
+static enum grant_result read_grant_changes(struct store *accounts, struct surface_store *store, char *rows,
+                                            const struct published_surface *original,
+                                            const struct published_surface *proposed, const char **changes)
+{
+    if (strnlen(rows, GRANT_CHANGES_LIMIT + 1) > GRANT_CHANGES_LIMIT)
+        return GRANT_INVALID;
+    while (*rows) {
+        char *fields[3], *next = strchr(rows, '\n');
+        if (next)
+            *next++ = '\0';
+        if (!split_fields(rows, ':', fields, 3) || !identifier(fields[0], true))
+            return GRANT_INVALID;
+        const struct user *user = find_user(accounts, fields[0]);
+        if (!user || user->role != DSP_ROLE_SURFACE)
+            return GRANT_INVALID;
+        size_t index = (size_t)(user - accounts->users);
+        if (changes[index] || (*fields[2] && !widget_list(proposed, fields[2], NULL)))
+            return GRANT_INVALID;
+        const struct surface_grant *grant = find_grant(store, user->username, proposed->id);
+        enum grant_result result = compare_grant(original, grant, fields[1]);
+        if (result != GRANT_OK)
+            return result;
+        changes[index] = fields[2];
+        if (!next)
+            break;
+        rows = next;
+    }
+    return GRANT_OK;
+}
+
 static int update_surface(struct store *accounts, struct surface_store *store, const struct form *form)
 {
     const char *id = field(form, FIELD_ID), *action = field(form, FIELD_ACTION);
@@ -1915,8 +2015,18 @@ static int update_surface(struct store *accounts, struct surface_store *store, c
         memmove(existing, existing + 1, (store->surface_count - index) * sizeof(*existing));
         return mutation_response(save_surface_store(accounts->base, store), false);
     }
-    if (strcmp(action, "save"))
+    bool sharing = !strcmp(action, "share");
+    if (!sharing && strcmp(action, "save"))
         return error_response("400 Bad Request", "Invalid surface action.");
+    if (sharing) {
+        const char *revision = field(form, FIELD_REVISION);
+        if (strcmp(revision, "new") && !valid_digest(revision))
+            return error_response("400 Bad Request", "Provide a valid surface revision.");
+        if (!form->values[FIELD_GRANTS])
+            return error_response("400 Bad Request", "Provide the surface grant changes.");
+        if (!revision_matches(accounts, existing, revision))
+            return error_response("409 Conflict", "The published surface has changed. Reload and try again.");
+    }
     const struct area *area = find_area(accounts, field(form, FIELD_AREA));
     if (!area || !configured_device(area->device))
         return error_response("400 Bad Request", "Select a configured area.");
@@ -1942,6 +2052,15 @@ static int update_surface(struct store *accounts, struct surface_store *store, c
         clear_surface(&surface);
         return error_response("400 Bad Request", invalid);
     }
+    const char *changes[USER_LIMIT + 1] = {0};
+    if (sharing) {
+        enum grant_result result = read_grant_changes(accounts, store, form->values[FIELD_GRANTS], existing,
+                                                      &surface, changes);
+        if (result != GRANT_OK) {
+            clear_surface(&surface);
+            return grant_error(result);
+        }
+    }
     if (existing) {
         prune_surface_grants(store, &surface, false);
         clear_surface(existing);
@@ -1949,6 +2068,13 @@ static int update_surface(struct store *accounts, struct surface_store *store, c
         existing = &store->surfaces[store->surface_count++];
     }
     *existing = surface;
+    for (size_t i = 0; i < accounts->user_count; i++) {
+        if (changes[i]) {
+            enum grant_result result = set_grant(store, id, accounts->users[i].username, changes[i]);
+            if (result != GRANT_OK)
+                return grant_error(result);
+        }
+    }
     return mutation_response(save_surface_store(accounts->base, store), false);
 }
 
@@ -1957,7 +2083,20 @@ static int update_grant(struct store *accounts, struct surface_store *store, con
     const char *id = field(form, FIELD_ID), *username = field(form, FIELD_USERNAME), *action = field(form, FIELD_ACTION);
     if (!identifier(id, false) || !identifier(username, true))
         return error_response("400 Bad Request", "Invalid surface ID or username.");
+    const struct published_surface *surface = find_surface(store, id);
+    if (form->values[FIELD_REVISION]) {
+        const char *revision = field(form, FIELD_REVISION);
+        if (!valid_digest(revision))
+            return error_response("400 Bad Request", "Provide a valid surface revision.");
+        if (!revision_matches(accounts, surface, revision))
+            return error_response("409 Conflict", "The published surface has changed. Reload and try again.");
+    }
     struct surface_grant *grant = find_grant(store, username, id);
+    if (form->values[FIELD_PREVIOUS]) {
+        enum grant_result result = compare_grant(surface, grant, field(form, FIELD_PREVIOUS));
+        if (result != GRANT_OK)
+            return grant_error(result);
+    }
     if (!strcmp(action, "delete")) {
         if (!grant)
             return error_response("404 Not Found", "Unknown surface grant.");
@@ -1967,22 +2106,12 @@ static int update_grant(struct store *accounts, struct surface_store *store, con
     if (strcmp(action, "save"))
         return error_response("400 Bad Request", "Invalid grant action.");
     const struct user *user = find_user(accounts, username);
-    const struct published_surface *surface = find_surface(store, id);
     const char *widgets = field(form, FIELD_WIDGETS);
-    if (!user || user->role != DSP_ROLE_SURFACE || !surface || !widget_list(surface, widgets))
+    if (!user || user->role != DSP_ROLE_SURFACE || !surface || !widget_list(surface, widgets, NULL))
         return error_response("400 Bad Request", "Select a surface account and valid widget IDs.");
-    if (!grant && store->grant_count == GRANT_LIMIT)
-        return error_response("409 Conflict", "The surface grant limit has been reached.");
-    char *saved_widgets = strdup(widgets);
-    if (!saved_widgets)
-        return storage_error();
-    if (grant)
-        free(grant->widgets);
-    else
-        grant = &store->grants[store->grant_count++];
-    strcpy(grant->username, username);
-    strcpy(grant->surface, id);
-    grant->widgets = saved_widgets;
+    enum grant_result result = set_grant(store, id, username, widgets);
+    if (result != GRANT_OK)
+        return grant_error(result);
     return mutation_response(save_surface_store(accounts->base, store), false);
 }
 

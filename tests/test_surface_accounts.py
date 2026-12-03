@@ -47,6 +47,95 @@ class SurfaceAccountTest(unittest.TestCase):
         fields = dict(action="save", username="sound", id="foyer-volume", widgets="level") | options
         return self.invoke("surface-grants", fields, admin)
 
+    def prepare_sharing(self, *usernames):
+        admin, _ = self.login()
+        self.assertEqual(self.save_area(admin)[0], 200)
+        for username in usernames:
+            self.assertEqual(self.save_user(admin, role="surface", area="", password=PASSWORD, username=username)[0], 200)
+        return admin
+
+    def published_revision(self, admin):
+        return self.invoke("surfaces", cookie=admin)[2]["surfaces"][0]["revision"]
+
+    def shared_widgets(self, admin):
+        grants = self.invoke("surface-grants", cookie=admin)[2]["grants"]
+        return {grant["username"]: grant["widgets"] for grant in grants}
+
+    def test_share_compares_original_grants_and_only_assigns_selected_new_widgets(self):
+        admin = self.prepare_sharing("sound", "lights", "crew")
+        self.assertEqual(self.publish(admin, action="share", revision="new",
+                                      grants="sound::meter,level\nlights::level,meter\ncrew::level")[0], 200)
+        revision = self.published_revision(admin)
+        revised = PROFILE | {"widgets": [PROFILE["widgets"][0], PROFILE["widgets"][1] | {"id": "new-meter"}]}
+        self.assertEqual(self.publish(admin, action="share", revision=revision, json=json.dumps(revised),
+                                      grants="sound:level,meter:level,new-meter\ncrew:level:")[0], 200)
+        self.assertNotEqual(self.published_revision(admin), revision)
+        self.assertEqual(self.shared_widgets(admin), {"sound": ["level", "new-meter"], "lights": ["level"]})
+
+    def test_share_rolls_back_publication_and_all_changed_grants_on_error(self):
+        admin = self.prepare_sharing("sound", "lights")
+        self.assertEqual(self.publish(admin)[0], 200)
+        self.assertEqual(self.grant(admin)[0], 200)
+        revision = self.published_revision(admin)
+        path = self.base / "surfaces.db"
+        original = path.read_bytes()
+        revised = json.dumps(PROFILE | {"name": "Edited"})
+        for grants, expected in [
+            ("lights::meter\nsound::level,meter", 409),
+            ("lights::meter\nsound:level:unknown", 400),
+            ("lights::meter\nsound:level:*", 400),
+            ("lights::meter\nsound:*:level", 400),
+            ("lights::meter\nlights::level", 400),
+            ("lights::meter\ndsp::level", 400),
+            ("lights::meter\nmissing::level", 400),
+            ("lights::meter\nsound:level", 400),
+            ("lights::meter\nsound:level:level,level", 400),
+        ]:
+            with self.subTest(grants=grants):
+                self.assertEqual(self.publish(admin, action="share", revision=revision, json=revised, grants=grants)[0],
+                                 expected)
+                self.assertEqual(path.read_bytes(), original)
+        for fields, expected in [
+            ({"revision": "new", "grants": ""}, 409),
+            ({"revision": "0" * 64, "grants": ""}, 409),
+            ({"grants": ""}, 400), ({"revision": revision}, 400),
+            ({"revision": revision, "grants": "", "area": "missing"}, 400),
+        ]:
+            with self.subTest(fields=fields):
+                self.assertEqual(self.publish(admin, action="share", json=revised, **fields)[0], expected)
+                self.assertEqual(path.read_bytes(), original)
+        staff, _ = self.login("sound", PASSWORD)
+        self.assertEqual(self.publish(staff, action="share", revision=revision, grants="")[0], 403)
+
+    def test_concurrent_publications_reject_the_stale_revision(self):
+        admin = self.prepare_sharing("sound")
+        for expected_revision in ["new", "published"]:
+            revision = self.published_revision(admin) if expected_revision == "published" else "new"
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                work = [pool.submit(self.publish, admin, action="share", revision=revision, grants="",
+                                    json=json.dumps(PROFILE | {"name": name})) for name in ("Morning", "Evening")]
+                self.assertEqual(sorted(job.result()[0] for job in work), [200, 409])
+        self.assertEqual(self.shared_widgets(admin), {})
+
+    def test_account_grant_editor_compares_the_publication_and_previous_selection(self):
+        admin = self.prepare_sharing("sound")
+        self.assertEqual(self.publish(admin)[0], 200)
+        revision = self.published_revision(admin)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            work = [pool.submit(self.grant, admin, revision=revision, previous="", widgets=widgets)
+                    for widgets in ("level", "meter")]
+            self.assertEqual(sorted(job.result()[0] for job in work), [200, 409])
+        assigned = self.shared_widgets(admin)["sound"][0]
+        self.assertEqual(self.grant(admin, previous=assigned, widgets="meter,level")[0], 200)
+        self.assertEqual(self.grant(admin, action="delete", previous=assigned)[0], 409)
+        self.assertEqual(self.publish(admin)[0], 200)
+        for action in ["save", "delete"]:
+            with self.subTest(action=action):
+                self.assertEqual(self.grant(admin, action=action, revision=revision, previous="level,meter")[0], 409)
+        self.assertEqual(self.shared_widgets(admin), {"sound": ["level", "meter"]})
+        self.assertEqual(self.grant(admin, action="delete", previous="level,meter",
+                                    revision=self.published_revision(admin))[0], 200)
+
     def test_staff_get_only_granted_widgets_across_several_areas(self):
         admin, _ = self.login()
         self.assertEqual(self.save_area(admin)[0], 200)
