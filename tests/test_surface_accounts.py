@@ -61,6 +61,45 @@ class SurfaceAccountTest(unittest.TestCase):
         grants = self.invoke("surface-grants", cookie=admin)[2]["grants"]
         return {grant["username"]: grant["widgets"] for grant in grants}
 
+    def level_write_status(self, staff, surface):
+        return subprocess.run([self.runner, self.base, self.runtime, "surface-write"], env={
+            "HTTP_COOKIE": staff, "TEST_SURFACE": surface["id"], "TEST_REVISION": surface["revision"],
+        }).returncode
+
+    def test_grant_only_sharing_keeps_an_open_operator_surface_and_enforces_new_grants(self):
+        admin = self.prepare_sharing("sound", "lights")
+        self.assertEqual(self.publish(admin, action="share", revision="new", grants="sound::level")[0], 200)
+        sound, _ = self.login("sound", PASSWORD)
+        opened = self.invoke("surfaces", cookie=sound)[2]["surfaces"][0]
+        revision = opened["revision"]
+        self.assertEqual(self.level_write_status(sound, opened), 0)
+        self.assertEqual(self.publish(admin, action="share", revision=revision, grants="lights::level")[0], 200)
+        self.assertEqual(self.level_write_status(sound, opened), 0)
+        lights, _ = self.login("lights", PASSWORD)
+        self.assertEqual(self.level_write_status(lights, opened), 0)
+        self.assertEqual(self.publish(admin, action="share", revision=revision, grants="sound:level:meter")[0], 200)
+        self.assertEqual(self.level_write_status(sound, opened), 3)
+        self.assertEqual(self.level_write_status(lights, opened), 0)
+        self.assertEqual(self.publish(admin, action="share", revision=revision, grants="sound:level:")[0], 409)
+        self.assertEqual(self.shared_widgets(admin), {"sound": ["meter"], "lights": ["level"]})
+
+    def test_changed_publications_and_legacy_save_invalidate_old_revisions_even_after_reverting(self):
+        admin = self.prepare_sharing()
+        self.assertEqual(self.save_area(admin, id="stage", device="rack-b", channels="*")[0], 200)
+        self.assertEqual(self.publish(admin)[0], 200)
+        for change in [{"area": "stage"}, {"json": json.dumps(PROFILE | {"name": "Revised"})},
+                       {"policy": "level,gain,Out1,-40,-10"}]:
+            with self.subTest(change=change):
+                original = self.published_revision(admin)
+                self.assertEqual(self.publish(admin, action="share", revision=original, grants="", **change)[0], 200)
+                changed = self.published_revision(admin)
+                self.assertNotEqual(changed, original)
+                self.assertEqual(self.publish(admin, action="share", revision=changed, grants="")[0], 200)
+                self.assertNotEqual(self.published_revision(admin), original)
+        original = self.published_revision(admin)
+        self.assertEqual(self.publish(admin)[0], 200)
+        self.assertNotEqual(self.published_revision(admin), original)
+
     def test_share_compares_original_grants_and_only_assigns_selected_new_widgets(self):
         admin = self.prepare_sharing("sound", "lights", "crew")
         self.assertEqual(self.publish(admin, action="share", revision="new",
@@ -109,12 +148,13 @@ class SurfaceAccountTest(unittest.TestCase):
 
     def test_concurrent_publications_reject_the_stale_revision(self):
         admin = self.prepare_sharing("sound")
-        for expected_revision in ["new", "published"]:
-            revision = self.published_revision(admin) if expected_revision == "published" else "new"
+        revision = "new"
+        for names in [("Morning", "Evening"), ("Concert", "Rehearsal")]:
             with ThreadPoolExecutor(max_workers=2) as pool:
                 work = [pool.submit(self.publish, admin, action="share", revision=revision, grants="",
-                                    json=json.dumps(PROFILE | {"name": name})) for name in ("Morning", "Evening")]
+                                    json=json.dumps(PROFILE | {"name": name})) for name in names]
                 self.assertEqual(sorted(job.result()[0] for job in work), [200, 409])
+            revision = self.published_revision(admin)
         self.assertEqual(self.shared_widgets(admin), {})
 
     def test_account_grant_editor_compares_the_publication_and_previous_selection(self):
@@ -216,19 +256,14 @@ class SurfaceAccountTest(unittest.TestCase):
         self.assertEqual(self.grant(admin)[0], 200)
         staff, _ = self.login("sound", PASSWORD)
 
-        def write_status(surface):
-            return subprocess.run([self.runner, self.base, self.runtime, "surface-write"], env={
-                "HTTP_COOKIE": staff, "TEST_SURFACE": surface["id"], "TEST_REVISION": surface["revision"],
-            }).returncode
-
         original = self.invoke("surfaces", cookie=staff)[2]["surfaces"][0]
-        self.assertEqual(write_status(original), 0)
+        self.assertEqual(self.level_write_status(staff, original), 0)
         self.assertEqual(self.save_area(admin, device="rack-b")[0], 200)
         self.assertEqual(self.invoke("surfaces", cookie=staff)[2], {"surfaces": []})
         admin_record = self.invoke("surfaces", cookie=admin)[2]["surfaces"][0]
         self.assertEqual(admin_record["device"], "rack-b")
-        self.assertEqual(write_status(original), 3)
-        self.assertEqual(write_status(admin_record), 3)
+        self.assertEqual(self.level_write_status(staff, original), 3)
+        self.assertEqual(self.level_write_status(staff, admin_record), 3)
         self.assertEqual(self.publish(admin, action="delete")[0], 200)
 
     def test_publish_rejects_malformed_and_conflicting_binding_device_ids(self):

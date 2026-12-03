@@ -2039,7 +2039,11 @@ static int update_surface(struct store *accounts, struct surface_store *store, c
     struct published_surface surface = {.json = strdup(json), .policy = strdup(policy)};
     strcpy(surface.id, id);
     strcpy(surface.area, area->id);
-    if (!surface.json || !surface.policy || !random_digest(surface.nonce)) {
+    bool grant_only = sharing && existing && !strcmp(existing->area, area->id) &&
+        !strcmp(existing->json, json) && !strcmp(existing->policy, policy);
+    if (grant_only)
+        strcpy(surface.nonce, existing->nonce);
+    if (!surface.json || !surface.policy || (!grant_only && !random_digest(surface.nonce))) {
         clear_surface(&surface);
         return storage_error();
     }
