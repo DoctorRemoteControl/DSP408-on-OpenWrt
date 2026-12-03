@@ -828,8 +828,8 @@ bool dsp_account_session(const char *base, const char *runtime, const char *cook
 
 enum field {
     FIELD_ACTION, FIELD_USERNAME, FIELD_PASSWORD, FIELD_ROLE, FIELD_AREA, FIELD_ENABLED, FIELD_ID, FIELD_NAME,
-    FIELD_DEVICE, FIELD_CHANNELS, FIELD_MIN_GAIN, FIELD_MAX_GAIN, FIELD_JSON, FIELD_POLICY, FIELD_WIDGETS,
-    FIELD_REVISION, FIELD_PREVIOUS, FIELD_GRANTS, FIELD_COUNT
+    FIELD_DEVICE, FIELD_CHANNELS, FIELD_MIN_GAIN, FIELD_MAX_GAIN, FIELD_RECIPIENT_REVISION, FIELD_JSON,
+    FIELD_POLICY, FIELD_WIDGETS, FIELD_REVISION, FIELD_PREVIOUS, FIELD_GRANTS, FIELD_SCOPE_REVISION, FIELD_COUNT
 };
 
 struct form {
@@ -885,7 +885,8 @@ static bool read_form(struct form *form, char *body, size_t limit, size_t first_
 {
     static const char *const fields[FIELD_COUNT] = {
         "action", "username", "password", "role", "area", "enabled", "id", "name", "device", "channels",
-        "min_gain", "max_gain", "json", "policy", "widgets", "revision", "previous", "grants"
+        "min_gain", "max_gain", "recipient_revision", "json", "policy", "widgets", "revision", "previous",
+        "grants", "scope_revision"
     };
     const char *length_text = getenv("CONTENT_LENGTH");
     if (!length_text || !strcmp(length_text, "0"))
@@ -979,7 +980,47 @@ static int mutation_response(bool saved, bool logout)
     return 0;
 }
 
-static void print_area(const struct area *area)
+static void area_scope_text(const struct area *area, char text[256])
+{
+    snprintf(text, 256, "%s\t%s\t%s\t%.17g\t%.17g",
+             area->id, area->device, area->channels, area->min_gain, area->max_gain);
+}
+
+static void area_scope_revision(const struct area *area, char revision[SHA256_HEX_SIZE + 1])
+{
+    char scope[256];
+    area_scope_text(area, scope);
+    sha256_hex((const uint8_t *)scope, strlen(scope), revision);
+}
+
+static void recipient_revision(const struct user *user, char revision[SHA256_HEX_SIZE + 1])
+{
+    char identity[128];
+    snprintf(identity, sizeof(identity), "surface-recipient\t%s\t%s", user->username, user->revision);
+    sha256_hex((const uint8_t *)identity, strlen(identity), revision);
+}
+
+static void print_recipient_revision(const struct user *user)
+{
+    if (user->role == DSP_ROLE_SURFACE) {
+        char revision[SHA256_HEX_SIZE + 1];
+        recipient_revision(user, revision);
+        printf(",\"recipient_revision\":\"%s\"", revision);
+    }
+}
+
+static int user_mutation_response(bool saved, const struct user *user)
+{
+    if (!saved || user->role != DSP_ROLE_SURFACE)
+        return mutation_response(saved, false);
+    response_headers("200 OK");
+    fputs("\r\n{\"ok\":true", stdout);
+    print_recipient_revision(user);
+    puts("}");
+    return 0;
+}
+
+static void print_area(const struct area *area, bool include_scope_revision)
 {
     if (!area) {
         fputs("null", stdout);
@@ -993,7 +1034,13 @@ static void print_area(const struct area *area)
     print_json_string(area->device);
     fputs(",\"channels\":", stdout);
     print_json_string(area->channels);
-    printf(",\"min_gain\":%.17g,\"max_gain\":%.17g}", area->min_gain, area->max_gain);
+    printf(",\"min_gain\":%.17g,\"max_gain\":%.17g", area->min_gain, area->max_gain);
+    if (include_scope_revision) {
+        char revision[SHA256_HEX_SIZE + 1];
+        area_scope_revision(area, revision);
+        printf(",\"scope_revision\":\"%s\"", revision);
+    }
+    fputc('}', stdout);
 }
 
 static int session_response(struct principal principal, const char *token)
@@ -1004,7 +1051,7 @@ static int session_response(struct principal principal, const char *token)
     fputs("\r\n{\"username\":", stdout);
     print_json_string(principal.user->username);
     printf(",\"role\":\"%s\",\"area\":", role_names[principal.user->role]);
-    print_area(principal.area);
+    print_area(principal.area, false);
     puts("}");
     return 0;
 }
@@ -1022,7 +1069,9 @@ static int list_users(const struct store *store)
             print_json_string(user->area);
         else
             fputs("null", stdout);
-        printf(",\"enabled\":%s,\"bootstrap\":%s}", user->enabled ? "true" : "false", i ? "false" : "true");
+        printf(",\"enabled\":%s,\"bootstrap\":%s", user->enabled ? "true" : "false", i ? "false" : "true");
+        print_recipient_revision(user);
+        fputc('}', stdout);
     }
     puts("]}");
     return 0;
@@ -1035,7 +1084,7 @@ static int list_areas(const struct store *store)
     for (size_t i = 0; i < store->area_count; i++) {
         if (i)
             fputc(',', stdout);
-        print_area(&store->areas[i]);
+        print_area(&store->areas[i], true);
     }
     puts("]}");
     return 0;
@@ -1162,7 +1211,7 @@ static int logout(struct store *store, const char *digest)
 enum {
     SURFACE_LIMIT = 16, WIDGET_LIMIT = 64, SURFACE_JSON_LIMIT = 64 * 1024, SURFACE_POLICY_LIMIT = 128 * 1024,
     WIDGET_LIST_LIMIT = WIDGET_LIMIT * 25, GRANT_LIMIT = USER_LIMIT * SURFACE_LIMIT,
-    GRANT_CHANGES_LIMIT = USER_LIMIT * (32 + 3 + 2 * WIDGET_LIST_LIMIT),
+    GRANT_CHANGES_LIMIT = USER_LIMIT * (32 + SHA256_HEX_SIZE + 4 + 2 * WIDGET_LIST_LIMIT),
     SURFACE_FORM_LIMIT = 3 * (SURFACE_JSON_LIMIT + SURFACE_POLICY_LIMIT + GRANT_CHANGES_LIMIT) + 512,
     GRANT_FORM_LIMIT = 6 * WIDGET_LIST_LIMIT + 512,
     SURFACE_STORE_LINE_LIMIT = WIDGET_LIST_LIMIT + 96,
@@ -1768,11 +1817,11 @@ static void prune_surface_grants(struct surface_store *store, const struct publi
 static void surface_revision(const struct published_surface *surface, const struct area *area,
                              char revision[SHA256_HEX_SIZE + 1])
 {
-    char json[SHA256_HEX_SIZE + 1], policy[SHA256_HEX_SIZE + 1], scope[512];
+    char json[SHA256_HEX_SIZE + 1], policy[SHA256_HEX_SIZE + 1], area_text[256], scope[512];
     sha256_hex((const uint8_t *)surface->json, strlen(surface->json), json);
     sha256_hex((const uint8_t *)surface->policy, strlen(surface->policy), policy);
-    snprintf(scope, sizeof(scope), "%s\t%s\t%s\t%s\t%s\t%s\t%.17g\t%.17g", surface->nonce, json, policy,
-             area->id, area->device, area->channels, area->min_gain, area->max_gain);
+    area_scope_text(area, area_text);
+    snprintf(scope, sizeof(scope), "%s\t%s\t%s\t%s", surface->nonce, json, policy, area_text);
     sha256_hex((const uint8_t *)scope, strlen(scope), revision);
 }
 
@@ -1916,7 +1965,8 @@ static bool revision_matches(struct store *accounts, const struct published_surf
     return !strcmp(current, expected);
 }
 
-enum grant_result { GRANT_OK, GRANT_INVALID, GRANT_STALE, GRANT_FULL, GRANT_STORAGE_ERROR };
+enum grant_result { GRANT_OK, GRANT_INVALID, GRANT_STALE, GRANT_FULL, GRANT_STORAGE_ERROR,
+                    GRANT_INVALID_RECIPIENT_REVISION, GRANT_STALE_RECIPIENT };
 
 static int grant_error(enum grant_result result)
 {
@@ -1926,7 +1976,22 @@ static int grant_error(enum grant_result result)
         return error_response("409 Conflict", "The surface grant has changed. Reload and try again.");
     if (result == GRANT_FULL)
         return error_response("409 Conflict", "The surface grant limit has been reached.");
+    if (result == GRANT_INVALID_RECIPIENT_REVISION)
+        return error_response("400 Bad Request", "Provide a valid recipient revision.");
+    if (result == GRANT_STALE_RECIPIENT)
+        return error_response("409 Conflict", "The selected account has changed. Reload and try again.");
     return storage_error();
+}
+
+static enum grant_result compare_recipient(const struct user *user, const char *expected)
+{
+    if (!valid_digest(expected))
+        return GRANT_INVALID_RECIPIENT_REVISION;
+    if (!user || user->role != DSP_ROLE_SURFACE)
+        return GRANT_STALE_RECIPIENT;
+    char revision[SHA256_HEX_SIZE + 1];
+    recipient_revision(user, revision);
+    return !strcmp(expected, revision) ? GRANT_OK : GRANT_STALE_RECIPIENT;
 }
 
 static enum grant_result compare_grant(const struct published_surface *surface, const struct surface_grant *grant,
@@ -1976,22 +2041,23 @@ static enum grant_result read_grant_changes(struct store *accounts, struct surfa
     if (strnlen(rows, GRANT_CHANGES_LIMIT + 1) > GRANT_CHANGES_LIMIT)
         return GRANT_INVALID;
     while (*rows) {
-        char *fields[3], *next = strchr(rows, '\n');
+        char *fields[4], *next = strchr(rows, '\n');
         if (next)
             *next++ = '\0';
-        if (!split_fields(rows, ':', fields, 3) || !identifier(fields[0], true))
+        if (!split_fields(rows, ':', fields, 4) || !identifier(fields[0], true))
             return GRANT_INVALID;
         const struct user *user = find_user(accounts, fields[0]);
-        if (!user || user->role != DSP_ROLE_SURFACE)
-            return GRANT_INVALID;
-        size_t index = (size_t)(user - accounts->users);
-        if (changes[index] || (*fields[2] && !widget_list(proposed, fields[2], NULL)))
-            return GRANT_INVALID;
-        const struct surface_grant *grant = find_grant(store, user->username, proposed->id);
-        enum grant_result result = compare_grant(original, grant, fields[1]);
+        enum grant_result result = compare_recipient(user, fields[1]);
         if (result != GRANT_OK)
             return result;
-        changes[index] = fields[2];
+        size_t index = (size_t)(user - accounts->users);
+        if (changes[index] || (*fields[3] && !widget_list(proposed, fields[3], NULL)))
+            return GRANT_INVALID;
+        const struct surface_grant *grant = find_grant(store, user->username, proposed->id);
+        result = compare_grant(original, grant, fields[2]);
+        if (result != GRANT_OK)
+            return result;
+        changes[index] = fields[3];
         if (!next)
             break;
         rows = next;
@@ -2018,6 +2084,7 @@ static int update_surface(struct store *accounts, struct surface_store *store, c
     bool sharing = !strcmp(action, "share");
     if (!sharing && strcmp(action, "save"))
         return error_response("400 Bad Request", "Invalid surface action.");
+    const struct area *area = find_area(accounts, field(form, FIELD_AREA));
     if (sharing) {
         const char *revision = field(form, FIELD_REVISION);
         if (strcmp(revision, "new") && !valid_digest(revision))
@@ -2026,8 +2093,15 @@ static int update_surface(struct store *accounts, struct surface_store *store, c
             return error_response("400 Bad Request", "Provide the surface grant changes.");
         if (!revision_matches(accounts, existing, revision))
             return error_response("409 Conflict", "The published surface has changed. Reload and try again.");
+        const char *expected_scope = field(form, FIELD_SCOPE_REVISION);
+        if (!valid_digest(expected_scope))
+            return error_response("400 Bad Request", "Provide a valid area revision.");
+        char scope[SHA256_HEX_SIZE + 1];
+        if (area)
+            area_scope_revision(area, scope);
+        if (!area || strcmp(scope, expected_scope))
+            return error_response("409 Conflict", "The selected area has changed. Reload and try again.");
     }
-    const struct area *area = find_area(accounts, field(form, FIELD_AREA));
     if (!area || !configured_device(area->device))
         return error_response("400 Bad Request", "Select a configured area.");
     const char *json = field(form, FIELD_JSON), *policy = field(form, FIELD_POLICY);
@@ -2087,6 +2161,12 @@ static int update_grant(struct store *accounts, struct surface_store *store, con
     const char *id = field(form, FIELD_ID), *username = field(form, FIELD_USERNAME), *action = field(form, FIELD_ACTION);
     if (!identifier(id, false) || !identifier(username, true))
         return error_response("400 Bad Request", "Invalid surface ID or username.");
+    const struct user *user = find_user(accounts, username);
+    if (form->values[FIELD_RECIPIENT_REVISION]) {
+        enum grant_result result = compare_recipient(user, field(form, FIELD_RECIPIENT_REVISION));
+        if (result != GRANT_OK)
+            return grant_error(result);
+    }
     const struct published_surface *surface = find_surface(store, id);
     if (form->values[FIELD_REVISION]) {
         const char *revision = field(form, FIELD_REVISION);
@@ -2109,7 +2189,6 @@ static int update_grant(struct store *accounts, struct surface_store *store, con
     }
     if (strcmp(action, "save"))
         return error_response("400 Bad Request", "Invalid grant action.");
-    const struct user *user = find_user(accounts, username);
     const char *widgets = field(form, FIELD_WIDGETS);
     if (!user || user->role != DSP_ROLE_SURFACE || !surface || !widget_list(surface, widgets, NULL))
         return error_response("400 Bad Request", "Select a surface account and valid widget IDs.");
@@ -2127,6 +2206,11 @@ static int update_user(struct store *store, const struct form *form)
     struct user *existing = find_user(store, username);
     if (!strcmp(username, BOOTSTRAP_USER) || (!existing && !strcmp(username, BOOTSTRAP_LOGIN)))
         return error_response("403 Forbidden", "The bootstrap administrator cannot be changed here.");
+    if (form->values[FIELD_RECIPIENT_REVISION]) {
+        enum grant_result result = compare_recipient(existing, field(form, FIELD_RECIPIENT_REVISION));
+        if (result != GRANT_OK)
+            return grant_error(result);
+    }
     if (!strcmp(action, "password") || !strcmp(action, "enabled")) {
         if (!existing)
             return error_response("404 Not Found", "Unknown user.");
@@ -2143,12 +2227,12 @@ static int update_user(struct store *store, const struct form *form)
                 return error_response("400 Bad Request", "Invalid account status.");
             updated.enabled = enabled[0] == '1';
             if (updated.enabled == existing->enabled)
-                return mutation_response(true, false);
+                return user_mutation_response(true, existing);
         }
         if (!random_digest(updated.revision))
             return storage_error();
         *existing = updated;
-        return mutation_response(save_accounts(store), false);
+        return user_mutation_response(save_accounts(store), existing);
     }
     if (!strcmp(action, "delete")) {
         if (!existing)
@@ -2198,7 +2282,7 @@ static int update_user(struct store *store, const struct form *form)
     if (!existing)
         existing = &store->users[store->user_count++];
     *existing = user;
-    return mutation_response(save_accounts(store), false);
+    return user_mutation_response(save_accounts(store), existing);
 }
 
 static bool area_used_by_incompatible_role(const struct store *store, const char *id, const struct area *proposed)
@@ -2336,8 +2420,8 @@ int run_account_cgi(const char *base, const char *runtime, const char *origin)
     struct form form = {0};
     char body[FORM_LIMIT + 1], *allocation = NULL;
     size_t limit = endpoint == SURFACES ? SURFACE_FORM_LIMIT : endpoint == SURFACE_GRANTS ? GRANT_FORM_LIMIT : FORM_LIMIT;
-    bool valid_form = !post || read_form(&form, limit == FORM_LIMIT ? body : NULL, limit,
-                                         limit == FORM_LIMIT ? FIELD_JSON : FIELD_COUNT, &allocation);
+    size_t field_limit = limit != FORM_LIMIT ? FIELD_COUNT : endpoint == USERS ? FIELD_JSON : FIELD_RECIPIENT_REVISION;
+    bool valid_form = !post || read_form(&form, limit == FORM_LIMIT ? body : NULL, limit, field_limit, &allocation);
     if (endpoint == LOGIN) {
         if (!valid_form)
             return error_response("400 Bad Request", "Invalid account form.");

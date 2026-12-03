@@ -52,7 +52,19 @@ class SurfaceAccountTest(unittest.TestCase):
         self.assertEqual(self.save_area(admin)[0], 200)
         for username in usernames:
             self.assertEqual(self.save_user(admin, role="surface", area="", password=PASSWORD, username=username)[0], 200)
+        self.foyer_scope = self.area_revisions(admin)["foyer"]
+        users = self.invoke("users", cookie=admin)[2]["users"]
+        self.recipients = {user["username"]: user["recipient_revision"] for user in users if user["role"] == "surface"}
         return admin
+
+    def area_revisions(self, admin):
+        return {area["id"]: area["scope_revision"] for area in self.invoke("areas", cookie=admin)[2]["areas"]}
+
+    def share(self, admin, **options):
+        return self.publish(admin, **({"action": "share", "scope_revision": self.foyer_scope} | options))
+
+    def change(self, username, previous, widgets):
+        return f"{username}:{self.recipients[username]}:{previous}:{widgets}"
 
     def published_revision(self, admin):
         return self.invoke("surfaces", cookie=admin)[2]["surfaces"][0]["revision"]
@@ -66,35 +78,91 @@ class SurfaceAccountTest(unittest.TestCase):
             "HTTP_COOKIE": staff, "TEST_SURFACE": surface["id"], "TEST_REVISION": surface["revision"],
         }).returncode
 
+    def test_new_publication_requires_the_reviewed_target_area(self):
+        admin, _ = self.login()
+        self.assertEqual(self.save_area(admin)[0], 200)
+        self.assertEqual(self.publish(admin, action="share", revision="new", grants="")[0], 400)
+        areas = self.invoke("areas", cookie=admin)[2]["areas"]
+        scope = areas[0]["scope_revision"]
+        self.assertRegex(scope, r"^[0-9a-f]{64}$")
+        for field, value in [("device", "rack-b"), ("channels", "Out1"), ("min_gain", "-35"), ("max_gain", "-5")]:
+            with self.subTest(field=field):
+                self.assertEqual(self.save_area(admin, **{field: value})[0], 200)
+                self.assertEqual(self.publish(admin, action="share", revision="new", grants="", scope_revision=scope)[0], 409)
+                self.assertEqual(self.invoke("surfaces", cookie=admin)[2]["surfaces"], [])
+        self.assertEqual(self.save_area(admin, name="New display name")[0], 200)
+        self.assertEqual(self.publish(admin, action="share", revision="new", grants="", scope_revision=scope)[0], 200)
+
+    def test_moving_a_surface_checks_the_target_scope_and_preserves_existing_grants_on_conflict(self):
+        admin = self.prepare_sharing("sound")
+        self.assertEqual(self.save_area(admin, id="stage", device="rack-b")[0], 200)
+        target = self.area_revisions(admin)["stage"]
+        self.assertEqual(self.share(admin, revision="new", grants=self.change("sound", "", "level"))[0], 200)
+        revision = self.published_revision(admin)
+        self.assertEqual(self.save_area(admin, id="stage", device="rack-c")[0], 200)
+        self.assertEqual(self.share(admin, area="stage", revision=revision, scope_revision=target,
+                                    grants=self.change("sound", "level", ""))[0], 409)
+        surface = self.invoke("surfaces", cookie=admin)[2]["surfaces"][0]
+        self.assertEqual((surface["area"], surface["revision"]), ("foyer", revision))
+        self.assertEqual(self.shared_widgets(admin), {"sound": ["level"]})
+
+    def test_recreated_recipient_cannot_inherit_a_pending_share_or_account_edit(self):
+        admin = self.prepare_sharing("sound", "lights")
+        old = self.recipients["sound"]
+        users = self.invoke("users", cookie=admin)[2]["users"]
+        self.assertNotIn("recipient_revision", next(user for user in users if user["role"] == "admin"))
+        self.assertEqual(self.invoke("users", {"action": "delete", "username": "sound"}, admin)[0], 200)
+        created = self.save_user(admin, role="surface", area="", password=PASSWORD)[2]["recipient_revision"]
+        self.assertNotEqual(created, old)
+        self.assertEqual(self.publish(admin)[0], 200)
+        revision = self.published_revision(admin)
+        self.assertEqual(self.share(admin, revision=revision, grants="\n".join([
+            self.change("lights", "", "meter"), self.change("sound", "", "level"),
+        ]))[0], 409)
+        self.assertEqual(self.grant(admin, previous="", recipient_revision=old)[0], 409)
+        self.assertEqual(self.shared_widgets(admin), {})
+        self.assertEqual(self.published_revision(admin), revision)
+        action = {"action": "enabled", "username": "sound", "enabled": "0"}
+        self.assertEqual(self.invoke("users", action | {"recipient_revision": old}, admin)[0], 409)
+        updated = self.invoke("users", action | {"recipient_revision": created}, admin)[2]["recipient_revision"]
+        self.assertNotEqual(updated, created)
+        self.assertEqual(self.grant(admin, previous="", recipient_revision=created)[0], 409)
+        self.assertEqual(self.grant(admin, previous="", recipient_revision=updated)[0], 200)
+        self.assertEqual(self.grant(admin, action="delete", recipient_revision=created)[0], 409)
+        self.assertEqual(self.shared_widgets(admin), {"sound": ["level"]})
+
     def test_grant_only_sharing_keeps_an_open_operator_surface_and_enforces_new_grants(self):
         admin = self.prepare_sharing("sound", "lights")
-        self.assertEqual(self.publish(admin, action="share", revision="new", grants="sound::level")[0], 200)
+        self.assertEqual(self.share(admin, revision="new", grants=self.change("sound", "", "level"))[0], 200)
         sound, _ = self.login("sound", PASSWORD)
         opened = self.invoke("surfaces", cookie=sound)[2]["surfaces"][0]
         revision = opened["revision"]
         self.assertEqual(self.level_write_status(sound, opened), 0)
-        self.assertEqual(self.publish(admin, action="share", revision=revision, grants="lights::level")[0], 200)
+        self.assertEqual(self.share(admin, revision=revision, grants=self.change("lights", "", "level"))[0], 200)
         self.assertEqual(self.level_write_status(sound, opened), 0)
         lights, _ = self.login("lights", PASSWORD)
         self.assertEqual(self.level_write_status(lights, opened), 0)
-        self.assertEqual(self.publish(admin, action="share", revision=revision, grants="sound:level:meter")[0], 200)
+        self.assertEqual(self.share(admin, revision=revision, grants=self.change("sound", "level", "meter"))[0], 200)
         self.assertEqual(self.level_write_status(sound, opened), 3)
         self.assertEqual(self.level_write_status(lights, opened), 0)
-        self.assertEqual(self.publish(admin, action="share", revision=revision, grants="sound:level:")[0], 409)
+        self.assertEqual(self.share(admin, revision=revision, grants=self.change("sound", "level", ""))[0], 409)
         self.assertEqual(self.shared_widgets(admin), {"sound": ["meter"], "lights": ["level"]})
 
     def test_changed_publications_and_legacy_save_invalidate_old_revisions_even_after_reverting(self):
         admin = self.prepare_sharing()
         self.assertEqual(self.save_area(admin, id="stage", device="rack-b", channels="*")[0], 200)
         self.assertEqual(self.publish(admin)[0], 200)
-        for change in [{"area": "stage"}, {"json": json.dumps(PROFILE | {"name": "Revised"})},
-                       {"policy": "level,gain,Out1,-40,-10"}]:
+        for change in [
+            {"area": "stage", "scope_revision": self.area_revisions(admin)["stage"]},
+            {"json": json.dumps(PROFILE | {"name": "Revised"})},
+            {"policy": "level,gain,Out1,-40,-10"},
+        ]:
             with self.subTest(change=change):
                 original = self.published_revision(admin)
-                self.assertEqual(self.publish(admin, action="share", revision=original, grants="", **change)[0], 200)
+                self.assertEqual(self.share(admin, revision=original, grants="", **change)[0], 200)
                 changed = self.published_revision(admin)
                 self.assertNotEqual(changed, original)
-                self.assertEqual(self.publish(admin, action="share", revision=changed, grants="")[0], 200)
+                self.assertEqual(self.share(admin, revision=changed, grants="")[0], 200)
                 self.assertNotEqual(self.published_revision(admin), original)
         original = self.published_revision(admin)
         self.assertEqual(self.publish(admin)[0], 200)
@@ -102,12 +170,13 @@ class SurfaceAccountTest(unittest.TestCase):
 
     def test_share_compares_original_grants_and_only_assigns_selected_new_widgets(self):
         admin = self.prepare_sharing("sound", "lights", "crew")
-        self.assertEqual(self.publish(admin, action="share", revision="new",
-                                      grants="sound::meter,level\nlights::level,meter\ncrew::level")[0], 200)
+        initial = "\n".join([self.change("sound", "", "meter,level"), self.change("lights", "", "level,meter"),
+                             self.change("crew", "", "level")])
+        self.assertEqual(self.share(admin, revision="new", grants=initial)[0], 200)
         revision = self.published_revision(admin)
         revised = PROFILE | {"widgets": [PROFILE["widgets"][0], PROFILE["widgets"][1] | {"id": "new-meter"}]}
-        self.assertEqual(self.publish(admin, action="share", revision=revision, json=json.dumps(revised),
-                                      grants="sound:level,meter:level,new-meter\ncrew:level:")[0], 200)
+        changes = "\n".join([self.change("sound", "level,meter", "level,new-meter"), self.change("crew", "level", "")])
+        self.assertEqual(self.share(admin, revision=revision, json=json.dumps(revised), grants=changes)[0], 200)
         self.assertNotEqual(self.published_revision(admin), revision)
         self.assertEqual(self.shared_widgets(admin), {"sound": ["level", "new-meter"], "lights": ["level"]})
 
@@ -119,39 +188,42 @@ class SurfaceAccountTest(unittest.TestCase):
         path = self.base / "surfaces.db"
         original = path.read_bytes()
         revised = json.dumps(PROFILE | {"name": "Edited"})
-        for grants, expected in [
-            ("lights::meter\nsound::level,meter", 409),
-            ("lights::meter\nsound:level:unknown", 400),
-            ("lights::meter\nsound:level:*", 400),
-            ("lights::meter\nsound:*:level", 400),
-            ("lights::meter\nlights::level", 400),
-            ("lights::meter\ndsp::level", 400),
-            ("lights::meter\nmissing::level", 400),
-            ("lights::meter\nsound:level", 400),
-            ("lights::meter\nsound:level:level,level", 400),
+        for second_row, expected in [
+            (self.change("sound", "", "level,meter"), 409),
+            (self.change("sound", "level", "unknown"), 400),
+            (self.change("sound", "level", "*"), 400),
+            (self.change("sound", "*", "level"), 400),
+            (self.change("lights", "", "level"), 400),
+            (f"dsp:{self.recipients['sound']}::level", 409),
+            (f"missing:{self.recipients['sound']}::level", 409),
+            ("sound::level:meter", 400),
+            ("sound:invalid:level:meter", 400),
+            ("sound:level", 400),
+            (self.change("sound", "level", "level,level"), 400),
         ]:
+            grants = "\n".join([self.change("lights", "", "meter"), second_row])
             with self.subTest(grants=grants):
-                self.assertEqual(self.publish(admin, action="share", revision=revision, json=revised, grants=grants)[0],
+                self.assertEqual(self.share(admin, revision=revision, json=revised, grants=grants)[0],
                                  expected)
                 self.assertEqual(path.read_bytes(), original)
         for fields, expected in [
             ({"revision": "new", "grants": ""}, 409),
             ({"revision": "0" * 64, "grants": ""}, 409),
             ({"grants": ""}, 400), ({"revision": revision}, 400),
-            ({"revision": revision, "grants": "", "area": "missing"}, 400),
+            ({"revision": revision, "grants": "", "area": "missing"}, 409),
         ]:
             with self.subTest(fields=fields):
-                self.assertEqual(self.publish(admin, action="share", json=revised, **fields)[0], expected)
+                self.assertEqual(self.share(admin, json=revised, **fields)[0], expected)
                 self.assertEqual(path.read_bytes(), original)
         staff, _ = self.login("sound", PASSWORD)
-        self.assertEqual(self.publish(staff, action="share", revision=revision, grants="")[0], 403)
+        self.assertEqual(self.share(staff, revision=revision, grants="")[0], 403)
 
     def test_concurrent_publications_reject_the_stale_revision(self):
         admin = self.prepare_sharing("sound")
         revision = "new"
         for names in [("Morning", "Evening"), ("Concert", "Rehearsal")]:
             with ThreadPoolExecutor(max_workers=2) as pool:
-                work = [pool.submit(self.publish, admin, action="share", revision=revision, grants="",
+                work = [pool.submit(self.share, admin, revision=revision, grants="",
                                     json=json.dumps(PROFILE | {"name": name})) for name in names]
                 self.assertEqual(sorted(job.result()[0] for job in work), [200, 409])
             revision = self.published_revision(admin)
