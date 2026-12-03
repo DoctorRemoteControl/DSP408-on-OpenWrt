@@ -12,6 +12,14 @@ const devicesPage = execFileSync("python3", ["-c", [
   'sys.stdout.buffer.write(console_files(b"browser fixture", 8443)["www/devices.html"][0])',
 ].join("\n")], { cwd: __dirname });
 
+async function serveConsole(route, file, url) {
+  const isPage = file === "devices.html";
+  if (/\.(?:js|css)$/.test(file)) assert.match(url.searchParams.get("v") ?? "", /^[0-9a-f]{12}$/);
+  const body = isPage ? devicesPage : await readFile(path.join(web, file));
+  await route.fulfill({ body, contentType: isPage ? "text/html" : file.endsWith(".css") ? "text/css" :
+    file.endsWith(".svg") ? "image/svg+xml" : "text/javascript" });
+}
+
 test("OpenWrt opens USB preset controls from the multi-device overview and forwards checked writes", async t => {
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
   t.after(() => browser.close());
@@ -52,11 +60,7 @@ test("OpenWrt opens USB preset controls from the multi-device overview and forwa
       if (operation === "preset-store") Object.assign(rows.find(row => row.slot === active), { name: form.arg1, available: true });
       return json({ ok: true });
     }
-    const isPage = file === "devices.html";
-    if (/\.(?:js|css)$/.test(file)) assert.match(url.searchParams.get("v") ?? "", /^[0-9a-f]{12}$/);
-    const body = isPage ? devicesPage : await readFile(path.join(web, file));
-    await route.fulfill({ body, contentType: isPage ? "text/html" : file.endsWith(".css") ? "text/css" :
-      file.endsWith(".svg") ? "image/svg+xml" : "text/javascript" });
+    return serveConsole(route, file, url);
   });
   await page.goto("https://openwrt.test/devices.html?account=1&lang=en");
   const overview = page.locator("#host-overview");
@@ -97,4 +101,47 @@ test("OpenWrt opens USB preset controls from the multi-device overview and forwa
   await users.click();
   await page.waitForURL(url => url.pathname === "/accounts.html");
   assert.equal(new URL(page.url()).searchParams.get("lang"), "en");
+});
+
+test("administrator can manage users and sign out from the connection screen without a working DSP", async t => {
+  const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
+  t.after(() => browser.close());
+  for (const devices of [[], [{ id: "default", label: "Rack", transport: "tcp" }]]) {
+    await t.test(devices.length ? "unresponsive registered DSP" : "empty registry", async t => {
+      const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+      t.after(() => page.close());
+      page.setDefaultTimeout(4000);
+      const origin = "https://openwrt.test";
+      const entry = origin + "/devices.html?account=1&lang=en";
+      let signedOut = false;
+      await page.route(origin + "/**", async route => {
+        const request = route.request();
+        const url = new URL(request.url());
+        const file = url.pathname.slice(1);
+        if (file === "cgi-bin/dsp/v1/devices") return route.fulfill({ json: { devices } });
+        if (file.startsWith("cgi-bin/dsp/v1/devices/")) return route.fulfill({ status: 503, json: { error: "DSP offline" } });
+        if (file === "cgi-bin/dsp/v1/account/session") return route.fulfill({ json: { username: "Alex", role: "admin" } });
+        if (file === "cgi-bin/dsp/v1/account/logout" && request.method() === "POST") {
+          signedOut = true;
+          return route.fulfill({ json: { ok: true } });
+        }
+        if (file === "accounts.html" || !file) return route.fulfill({ contentType: "text/html", body: "<title>Account fixture</title>" });
+        return serveConsole(route, file, url);
+      });
+      const offline = async () => {
+        await page.goto(entry);
+        await page.locator("#host-connection #host-connect").waitFor();
+        assert.equal(await page.locator("main").isVisible(), false);
+      };
+      await offline();
+      const users = page.getByRole("button", { name: "Users", exact: true })
+        .or(page.getByRole("link", { name: "Users", exact: true }));
+      await users.click();
+      await page.waitForURL(url => url.pathname === "/accounts.html" && url.searchParams.get("lang") === "en");
+      await offline();
+      await page.getByRole("button", { name: "Alex · Sign out", exact: true }).click();
+      await page.waitForURL(url => url.pathname === "/" && url.searchParams.get("lang") === "en");
+      assert.ok(signedOut);
+    });
+  }
 });

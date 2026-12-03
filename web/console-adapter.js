@@ -133,12 +133,24 @@ function profile(target, snapshot, index, native, selection) {
 
 async function mountAccountNavigation() {
   const nav = document.getElementById("workspace-nav");
-  if (!nav) return;
+  const main = document.querySelector("main");
+  if (!nav || !main) return;
+  const actions = document.createElement("div");
+  actions.setAttribute("role", "group");
+  actions.setAttribute("aria-label", language === "de" ? "Konto" : "Account");
+  actions.hidden = true;
+  // The DSP workspace is hidden while connecting and when no device is available.
+  function place() {
+    actions.className = main.hidden ? "shell settings-actions" : "";
+    if (main.hidden) (document.getElementById("host-connection") ?? main).before(actions);
+    else nav.append(actions);
+  }
+  place();
+  new MutationObserver(place).observe(main, { attributes: true, attributeFilter: ["hidden"] });
   const signOut = button("", "button", "disconnect");
   signOut.id = "sign-out";
-  signOut.hidden = true;
-  nav.append(signOut);
-  const notice = status(nav);
+  actions.append(signOut);
+  const notice = status(actions);
   notice.hidden = true;
   const report = message => {
     notice.hidden = false;
@@ -157,14 +169,14 @@ async function mountAccountNavigation() {
       const users = button(language === "de" ? "Benutzer" : "Users", "button", "account");
       users.id = "nav-users";
       users.addEventListener("click", () => location.assign(languageLink("./accounts.html")));
-      nav.querySelector(".view-tabs").append(users);
+      actions.prepend(users);
     }
   } catch {
     report(language === "de" ? "Benutzerkonto konnte nicht geladen werden." : "Could not load the account.");
   }
   bindSignOut(signOut, session, () => api("/account/logout", { method: "POST", body: {} }),
     () => report(language === "de" ? "Abmeldung fehlgeschlagen." : "Could not sign out."));
-  signOut.hidden = false;
+  actions.hidden = false;
 }
 
 export function createHost() {
