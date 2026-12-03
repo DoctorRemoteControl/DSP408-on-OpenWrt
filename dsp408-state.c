@@ -1616,16 +1616,26 @@ int write_matrix(struct session *session, const struct compact_dsp_profile *comp
     uint16_t links[OUTPUT_COUNT], after_links[OUTPUT_COUNT];
     const char *error = compact ? query_compact_links(session, compact, OUT_1, outputs, links) : NULL;
     uint8_t before[MATRIX_ROW_SIZE], after[MATRIX_ROW_SIZE];
-    if (error == NULL)
-        error = query_matrix_row(session, compact, false, channel, before);
-    if (error != NULL) {
-        fprintf(stderr, "%s %s: could not read the previous matrix state (%s).\n", channels[channel], name, error);
-        return 1;
-    }
-    if (session->loan && session->loan->reviewed) {
+    if (session->loan && session->loan->fader_guard) {
         unsigned address = channel_name_address(channel, false, NULL) + CHANNEL_NAME_SIZE;
-        if (memcmp(before, session->loan->reviewed->config + address, MATRIX_ROW_SIZE) != 0)
-            return MATRIX_ROW_CHANGED;
+        int check = verify_fader_channel(session, channel, address, before, MATRIX_ROW_SIZE);
+        if (check)
+            return check;
+        unsigned bit = 1u << session->loan->fader_guard->selector;
+        if (route && ((read_u16(before) ^ target) & ~bit))
+            return FADER_CONTEXT_CHANGED;
+    } else {
+        if (error == NULL)
+            error = query_matrix_row(session, compact, false, channel, before);
+        if (error != NULL) {
+            fprintf(stderr, "%s %s: could not read the previous matrix state (%s).\n", channels[channel], name, error);
+            return 1;
+        }
+        if (session->loan && session->loan->reviewed) {
+            unsigned address = channel_name_address(channel, false, NULL) + CHANNEL_NAME_SIZE;
+            if (memcmp(before, session->loan->reviewed->config + address, MATRIX_ROW_SIZE) != 0)
+                return MATRIX_ROW_CHANGED;
+        }
     }
     if (!valid_matrix_row(channel, before, inputs))
         return MATRIX_SETTINGS_UNSUPPORTED;
@@ -1676,10 +1686,22 @@ int verify_fader_channel(struct session *session, unsigned channel, unsigned add
 int write_setting(struct session *session, enum mode mode, unsigned channel, unsigned target, bool json)
 {
     struct block_location location = fir_gain[channel];
-    if (mode == SET_GAIN && session->loan && session->loan->fader_guard) {
-        uint8_t record[2];
+    if (mode == SET_MUTE) {
+        location.block = MUTE_BLOCK;
+        location.offset = channel < OUT_1 ? MUTE_INPUTS_OFFSET : MUTE_OUTPUTS_OFFSET;
+    } else if (mode == SET_DELAY) {
+        if (channel == IN_A)
+            location.block = IN_A_DELAY_BLOCK;
+        location.offset = delay_offset(channel);
+    } else if (mode == SET_PHASE) {
+        location.offset += PHASE_OFFSET;
+    } else if (mode == SET_FIR_MODE) {
+        location = fir_mode_location(channel);
+    }
+    uint8_t previous[2];
+    if (session->loan && session->loan->fader_guard) {
         int check = verify_fader_channel(session, channel, location.block * BLOCK_DATA_SIZE + location.offset,
-                                         record, sizeof(record));
+                                         previous, sizeof(previous));
         if (check)
             return check;
     } else if (mode == SET_GAIN && session->loan && session->loan->require_independent_gain) {
@@ -1696,17 +1718,6 @@ int write_setting(struct session *session, enum mode mode, unsigned channel, uns
     if (!write_ack(session, mode, channel, body))
         return 1;
 
-    if (mode == SET_MUTE) {
-        location.block = MUTE_BLOCK;
-    } else if (mode == SET_DELAY) {
-        if (channel == IN_A)
-            location.block = IN_A_DELAY_BLOCK;
-        location.offset = delay_offset(channel);
-    } else if (mode == SET_PHASE) {
-        location.offset += PHASE_OFFSET;
-    } else if (mode == SET_FIR_MODE) {
-        location = fir_mode_location(channel);
-    }
     const char *error = query_block(session, location.block);
     if (error != NULL) {
         fprintf(stderr, "%s %s: DSP ACK received. The readback failed (%s).\n",
@@ -1722,6 +1733,12 @@ int write_setting(struct session *session, enum mode mode, unsigned channel, uns
         actual = data[location.offset];
     else
         actual = read_u16(data + location.offset);
+    if (mode == SET_MUTE && session->loan && session->loan->fader_guard) {
+        unsigned bit = 1u << (channel < OUT_1 ? channel : channel - OUT_1);
+        unsigned expected = (read_u16(previous) & ~bit) | (target ? bit : 0);
+        if (read_u16(data + location.offset) != expected)
+            return 1;
+    }
     if (actual != target) {
         fprintf(stderr, "%s %s: DSP ACK received. The readback returned raw value %u, expected %u.\n",
                 channels[channel], parameter, actual, target);

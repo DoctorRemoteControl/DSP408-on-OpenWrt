@@ -536,8 +536,7 @@ int write_limiter(struct session *session, unsigned channel, const struct dynami
                                          record, sizeof(record));
         if (check)
             return check;
-        // The Fader controls the threshold and must preserve the other four values.
-        if (memcmp(record, body + 2, LIMITER_RECORD_SIZE - 2) != 0)
+        if (!mapping_siblings_match(session->loan->fader_guard, record, body + 2, sizeof(record)))
             return FADER_CONTEXT_CHANGED;
     }
     if (!write_ack(session, SET_LIMITER, channel, body))
@@ -563,6 +562,15 @@ int write_gate(struct session *session, unsigned channel, const struct gate *tar
 {
     uint8_t body[2 + GATE_RECORD_SIZE] = { WRITE_GATE, (uint8_t)channel };
     encode_gate(body + 2, target);
+    if (session->loan && session->loan->fader_guard) {
+        uint8_t record[GATE_RECORD_SIZE];
+        int check = verify_fader_channel(session, channel, GATE_OFFSET + INPUT_RECORD_STRIDE * channel,
+                                         record, sizeof(record));
+        if (check)
+            return check;
+        if (!mapping_siblings_match(session->loan->fader_guard, record, body + 2, sizeof(record)))
+            return FADER_CONTEXT_CHANGED;
+    }
     if (!write_ack(session, SET_GATE, channel, body))
         return 1;
 
@@ -585,18 +593,29 @@ int write_gate(struct session *session, unsigned channel, const struct gate *tar
 int write_input_compressor(struct session *session, unsigned channel, const struct input_compressor *target)
 {
     uint8_t body[2 + INPUT_COMPRESSOR_RECORD_SIZE] = { WRITE_INPUT_COMPRESSOR, (uint8_t)channel };
-    uint8_t context;
-    const char *error = query_record(session, input_compressor_address(channel) + INPUT_COMPRESSOR_CONTEXT_OFFSET,
-                                     &context, sizeof(context));
-    if (error != NULL) {
-        fprintf(stderr, "%s Compressor: Could not read the compressor type context (%s).\n", channels[channel], error);
-        return 1;
+    uint8_t previous[INPUT_COMPRESSOR_RECORD_SIZE], context;
+    const char *error = NULL;
+    if (session->loan && session->loan->fader_guard) {
+        int check = verify_fader_channel(session, channel, input_compressor_address(channel), previous, sizeof(previous));
+        if (check)
+            return check;
+        context = previous[INPUT_COMPRESSOR_CONTEXT_OFFSET];
+    } else {
+        error = query_record(session, input_compressor_address(channel) + INPUT_COMPRESSOR_CONTEXT_OFFSET,
+                             &context, sizeof(context));
+        if (error != NULL) {
+            fprintf(stderr, "%s Compressor: Could not read the compressor type context (%s).\n", channels[channel], error);
+            return 1;
+        }
     }
     uint8_t *record = body + 2;
     encode_dynamics(record, &target->dynamics);
     write_u16(record + 10, target->frequency);
     record[INPUT_COMPRESSOR_CONTEXT_OFFSET] = context;
     record[INPUT_COMPRESSOR_CONTEXT_OFFSET + 1] = (uint8_t)target->type;
+    if (session->loan && session->loan->fader_guard &&
+        !mapping_siblings_match(session->loan->fader_guard, previous, record, sizeof(previous)))
+        return FADER_CONTEXT_CHANGED;
     if (!write_ack(session, SET_INPUT_COMPRESSOR, channel, body))
         return 1;
 

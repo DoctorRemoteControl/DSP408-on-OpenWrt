@@ -23,13 +23,13 @@
 enum { FORM_LIMIT = 512, RESPONSE_LIMIT = 16 * 1024 };
 enum {
     FIELD_OP, FIELD_CHANNEL, FIELD_VALUE, FIELD_ARG1, FIELD_SETTINGS_VERSION = FIELD_ARG1 + 7,
-    FIELD_READBACK, FIELD_OCCUPIED, FIELD_FADER_GUARD, FIELD_COUNT
+    FIELD_READBACK, FIELD_OCCUPIED, FIELD_FADER_GUARD, FIELD_FADER_TARGET, FIELD_COUNT
 };
 enum {
     HAS_OP = 1u << FIELD_OP, HAS_CHANNEL = 1u << FIELD_CHANNEL, HAS_VALUE = 1u << FIELD_VALUE,
     HAS_ARG1 = 1u << FIELD_ARG1, HAS_SETTINGS_VERSION = 1u << FIELD_SETTINGS_VERSION,
     HAS_READBACK = 1u << FIELD_READBACK, HAS_OCCUPIED = 1u << FIELD_OCCUPIED,
-    HAS_FADER_GUARD = 1u << FIELD_FADER_GUARD
+    HAS_FADER_GUARD = 1u << FIELD_FADER_GUARD, HAS_FADER_TARGET = 1u << FIELD_FADER_TARGET
 };
 enum {
     CHANNEL_WRITE_FIELDS = HAS_OP | HAS_CHANNEL | HAS_VALUE,
@@ -40,7 +40,7 @@ enum {
 
 static const char *const form_keys[FIELD_COUNT] = {
     "op", "channel", "value", "arg1", "arg2", "arg3", "arg4", "arg5", "arg6", "arg7",
-    "settings_version", "readback", "occupied", "fader_guard"
+    "settings_version", "readback", "occupied", "fader_guard", "fader_target"
 };
 
 static const struct read_operation {
@@ -269,11 +269,6 @@ static bool accepts_settings_version(enum mode mode)
            mode == SET_LIMITER || mode == SET_FIR_MODE || mode == SET_FIR_GENERATOR || setting_readback_option(mode) != NULL;
 }
 
-static bool accepts_fader_guard(enum mode mode)
-{
-    return mode == SET_GAIN || mode == SET_LIMITER;
-}
-
 static enum mode find_write(const char *operation)
 {
     for (enum mode mode = SET_GAIN; mode <= SET_FIR_MODE; mode++)
@@ -322,18 +317,64 @@ static bool account_read_operation(const char *operation)
 
 static bool surface_settings_operation(const char *operation)
 {
-    return operation && (!strcmp(operation, "links-json") || !strcmp(operation, "limiters-json"));
-}
-
-static bool surface_write_operation(const char *operation)
-{
-    return operation && (!strcmp(operation, "gain") || !strcmp(operation, "limiter"));
+    return operation && (!strcmp(operation, "links-json") || !strcmp(operation, "limiters-json") ||
+                         !strcmp(operation, "matrix-json") || !strcmp(operation, "peq-json") ||
+                         !strcmp(operation, "gates-json") || !strcmp(operation, "input-compressors-json"));
 }
 
 struct surface_control_scope {
     const char *base, *runtime, *cookie, *id, *revision, *widget;
-    double requested, normalized;
 };
+
+/* Parse the same physical value as the native command. Check both the user's
+ * numeric request and the normalized step against the published policy. */
+static bool mapped_value(const struct mapping_target *target, unsigned channel,
+                         const char *const values[], double *requested, double *normalized)
+{
+    const struct mapping_field *field = target->field;
+    enum mode mode = field->mode;
+    const char *text = values[FIELD_VALUE + field->operand];
+    unsigned raw, input = 0;
+    bool numeric = true;
+    if (mode == SET_PEQ) {
+        struct peq_band peq;
+        unsigned band;
+        if (!parse_peq(values + FIELD_CHANNEL, channel, &band, &peq) || band != target->selector)
+            return false;
+        const double parameters[] = {0, frequency_hz(peq.frequency), peq_q(peq.q),
+                                     PEQ_GAIN_MIN + peq.gain / 10.0, peq.type, peq.bypass};
+        *normalized = parameters[field->operand];
+        numeric = field->operand < 4;
+    } else if (mode == SET_GATE || mode == SET_INPUT_COMPRESSOR || mode == SET_LIMITER) {
+        if (field->operand == 0) {
+            if (!parse_limiter_threshold(text, &raw))
+                return false;
+            *normalized = raw / 2.0 + DYNAMICS_THRESHOLD_MIN;
+        } else if (mode == SET_INPUT_COMPRESSOR && field->operand == 5) {
+            if (!parse_frequency(text, &raw))
+                return false;
+            *normalized = frequency_hz(raw);
+        } else if (!parse_decimal(text, normalized)) {
+            return false;
+        }
+    } else {
+        if (!parse_setting(mode, values[FIELD_CHANNEL], values[FIELD_VALUE], text, &channel, &input, &raw))
+            return false;
+        if (mode == SET_MATRIX_GAIN && strcmp(values[FIELD_VALUE], channels[target->selector]))
+            return false;
+        numeric = mode == SET_GAIN || mode == SET_DELAY || mode == SET_MATRIX_GAIN;
+        if (mode == SET_GAIN || mode == SET_MATRIX_GAIN)
+            *normalized = gain_db(raw);
+        else if (mode == SET_DELAY)
+            *normalized = (double)raw / DELAY_STEPS_PER_MS;
+        else if (mode == SET_ROUTE)
+            *normalized = (raw & (1u << target->selector)) != 0;
+        else
+            *normalized = raw;
+    }
+    *requested = *normalized;
+    return !numeric || parse_decimal(text, requested);
+}
 
 static unsigned account_channel_mask(const char *list)
 {
@@ -404,7 +445,7 @@ static int respond_api_index(bool write_enabled, bool has_meter_socket, bool usb
             print_api_parameters(write_fields(mode));
             unsigned optional = (accepts_settings_version(mode) ? HAS_SETTINGS_VERSION : 0) |
                                 (setting_readback_option(mode) ? HAS_READBACK : 0) |
-                                (has_meter_socket && accepts_fader_guard(mode) ? HAS_FADER_GUARD : 0);
+                                (has_meter_socket && mapping_mode(mode) ? HAS_FADER_GUARD | HAS_FADER_TARGET : 0);
             if (optional) {
                 fputs(",\"optional_form\":", stdout);
                 print_api_parameters(optional);
@@ -740,7 +781,7 @@ static int respond_status_json(const char *json, size_t length, unsigned mask)
     return 0;
 }
 
-static int respond_surface_settings(const char *json, size_t length, int64_t version, unsigned mask, bool links)
+static int respond_surface_settings(const char *json, size_t length, int64_t version, unsigned mask, const char *operation)
 {
     char scoped[RESPONSE_LIMIT + 1];
     const struct json_span source = { json, json + length };
@@ -751,12 +792,27 @@ static int respond_surface_settings(const char *json, size_t length, int64_t ver
     fprintf(out, "{\"settings_version\":\"%" PRId64 "\",\"firmware\":", version);
     write_json_span(out, firmware);
     bool valid = true;
-    if (links) {
-        fputs(",\"inputs\":", out);
-        valid = write_scoped_bank(out, json_member(source, "inputs"), "channel", mask);
+    if (!strcmp(operation, "peq-json")) {
+        struct json_span channel = json_member(source, "channel"), bands = json_member(source, "bands");
+        valid = channel.start && bands.start;
+        if (valid) {
+            fputs(",\"channel\":", out);
+            write_json_span(out, channel);
+            fputs(",\"bands\":", out);
+            write_json_span(out, bands);
+        }
+    } else {
+        bool inputs = !strcmp(operation, "links-json") || !strcmp(operation, "gates-json") ||
+                      !strcmp(operation, "input-compressors-json");
+        if (inputs) {
+            fputs(",\"inputs\":", out);
+            valid = write_scoped_bank(out, json_member(source, "inputs"), "channel", mask);
+        }
+        if (!inputs || !strcmp(operation, "links-json")) {
+            fputs(",\"outputs\":", out);
+            valid = valid && write_scoped_bank(out, json_member(source, "outputs"), "channel", mask);
+        }
     }
-    fputs(",\"outputs\":", out);
-    valid = valid && write_scoped_bank(out, json_member(source, "outputs"), "channel", mask);
     fputs("}\n", out);
     long count = ftell(out);
     if (fclose(out) == EOF || !valid || count <= 0 || count > RESPONSE_LIMIT)
@@ -1089,8 +1145,11 @@ int run_web_cgi(const char *binary, const char *address, const char *port,
                 limited = true;
                 read_mask = account_channel_mask(account.channels);
                 bool settings_available = !usb && meter_socket;
-                if (!read_mask || (write ? (!settings_available || !control.widget || !surface_write_operation(path_operation)) :
-                    (!account_read_operation(path_operation) && !(settings_available && surface_settings_operation(path_operation)))))
+                bool allowed = write ? settings_available && control.widget && path_operation &&
+                                       mapping_mode(find_write(path_operation)) :
+                                       account_read_operation(path_operation) ||
+                                       (settings_available && surface_settings_operation(path_operation));
+                if (!read_mask || !allowed)
                     return response_error("403 Forbidden", "This action is outside the assigned control surface.");
             } else {
                 limited = true;
@@ -1138,19 +1197,14 @@ int run_web_cgi(const char *binary, const char *address, const char *port,
     unsigned fields = parse_form(form, path_operation, values);
     if (!fields)
         return response_error("400 Bad Request", "Invalid request.");
-    if (surface && write) {
+    if (surface && (write || !strcmp(values[FIELD_OP], "peq-json"))) {
         const char *name = values[FIELD_CHANNEL];
-        const char *value = values[FIELD_VALUE];
         unsigned channel = name ? find_channel(name, strlen(name)) : CHANNEL_COUNT;
-        unsigned raw;
-        bool gain = strcmp(path_operation, "gain") == 0;
-        if (!value || channel >= CHANNEL_COUNT || strcmp(name, channels[channel]) ||
-            !(read_mask & (1u << channel)) || (fields & (HAS_FADER_GUARD | HAS_SETTINGS_VERSION)) !=
-            (HAS_FADER_GUARD | HAS_SETTINGS_VERSION) || strcmp(values[FIELD_FADER_GUARD], "1") ||
-            !parse_decimal(value, &control.requested) ||
-            !(gain ? parse_gain_raw(value, &raw) : channel >= OUT_1 && parse_limiter_threshold(value, &raw)))
+        if (channel >= CHANNEL_COUNT || strcmp(name, channels[channel]) || !(read_mask & (1u << channel)))
             return response_error("403 Forbidden", "This action is outside the assigned control surface.");
-        control.normalized = gain ? gain_db(raw) : raw / 2.0 + DYNAMICS_THRESHOLD_MIN;
+        if (write && ((fields & (HAS_FADER_GUARD | HAS_SETTINGS_VERSION)) != (HAS_FADER_GUARD | HAS_SETTINGS_VERSION) ||
+                      strcmp(values[FIELD_FADER_GUARD], "1")))
+            return response_error("403 Forbidden", "This action is outside the assigned control surface.");
     } else if (limited && write) {
         const char *name = values[FIELD_CHANNEL];
         unsigned channel = name ? find_channel(name, strlen(name)) : CHANNEL_COUNT;
@@ -1199,6 +1253,9 @@ static int run_service_request(const char *binary, const char *address, const ch
     const uint8_t *cached_config = NULL;
     const char *settings_version = values[FIELD_SETTINGS_VERSION];
     bool fader_guard = (fields & HAS_FADER_GUARD) != 0;
+    struct mapping_target mapping;
+    const char *leaf = values[FIELD_FADER_TARGET] ? values[FIELD_FADER_TARGET] : values[FIELD_OP];
+    double requested = 0, normalized = 0;
     bool recall = write && strcmp(values[FIELD_OP], "preset-recall") == 0;
     bool store = write && strcmp(values[FIELD_OP], "preset-store") == 0;
     bool tone_source = write && strcmp(values[FIELD_OP], "test-tone-source") == 0;
@@ -1270,10 +1327,10 @@ static int run_service_request(const char *binary, const char *address, const ch
         if (accepts_settings_version(mode))
             operands |= fields & HAS_SETTINGS_VERSION;
         if (fader_guard) {
-            if (!meter_socket || usb || !accepts_fader_guard(mode) || !settings_version ||
+            if (!meter_socket || usb || !mapping_mode(mode) || !settings_version ||
                 strcmp(values[FIELD_FADER_GUARD], "1") != 0)
                 return response_error("400 Bad Request", "A Fader write needs a reviewed DSP settings snapshot.");
-            operands |= HAS_FADER_GUARD;
+            operands |= HAS_FADER_GUARD | (fields & HAS_FADER_TARGET);
         }
         if (fields != operands)
             return response_error("400 Bad Request", "Invalid request.");
@@ -1283,6 +1340,9 @@ static int run_service_request(const char *binary, const char *address, const ch
         bool valid_channel = mode == SET_CROSSOVER ? crossover_write_channel(channel) : setting_supports_channel(mode, channel);
         if (!valid_channel || strcmp(target, channels[channel]) != 0)
             return response_error("400 Bad Request", "Invalid channel or value.");
+        if (fader_guard && (!mapping_target(leaf, channel, &mapping) || mapping.field->mode != mode ||
+            !mapped_value(&mapping, channel, values, &requested, &normalized)))
+            return response_error(control ? "403 Forbidden" : "400 Bad Request", "Invalid surface mapping target or value.");
         const char *requested_readback = broker_only ? NULL : getenv("HTTP_X_DSP408_READBACK");
         readback = readback_option &&
                    (form_readback || fader_guard || (requested_readback && strcmp(requested_readback, "1") == 0));
@@ -1387,16 +1447,16 @@ static int run_service_request(const char *binary, const char *address, const ch
                     return response_error("409 Conflict", "DSP settings changed. Review the current values before applying again.");
                 }
                 if (control && (!dsp_surface_write_allowed(control->base, control->runtime, control->cookie,
-                        control->id, control->revision, control->widget, values[FIELD_OP], values[FIELD_CHANNEL], control->requested) ||
-                    (control->requested != control->normalized && !dsp_surface_write_allowed(control->base, control->runtime,
-                        control->cookie, control->id, control->revision, control->widget, values[FIELD_OP],
-                        values[FIELD_CHANNEL], control->normalized)))) {
+                        control->id, control->revision, control->widget, leaf, values[FIELD_CHANNEL], requested) ||
+                    (requested != normalized && !dsp_surface_write_allowed(control->base, control->runtime,
+                        control->cookie, control->id, control->revision, control->widget, leaf,
+                        values[FIELD_CHANNEL], normalized)))) {
                     finish_dsp_session(&loan, true, NULL, false);
                     return response_error("403 Forbidden", "This action is outside the assigned control surface.");
                 }
                 if (settings_version || scoped_volume)
                     loan.reviewed = &cache;
-                loan.fader_guard = fader_guard;
+                loan.fader_guard = fader_guard ? &mapping : NULL;
                 if (crossover_write || scoped_volume) {
                     const char *target = values[FIELD_CHANNEL];
                     if (!cached_output_independent(cache.config, find_channel(target, strlen(target)))) {
@@ -1533,7 +1593,7 @@ static int run_service_request(const char *binary, const char *address, const ch
     if (status != 0 || ((!write || readback) && (text ? length == 0 : !json_object_complete(output, length))))
         return response_error("502 Bad Gateway", "The DSP request failed.");
     if (scoped_settings)
-        return respond_surface_settings(output, length, cache.recorded_at_ms, read_mask, links);
+        return respond_surface_settings(output, length, cache.recorded_at_ms, read_mask, values[FIELD_OP]);
     if (!write && read_mask)
         return respond_status_json(output, length, read_mask);
 

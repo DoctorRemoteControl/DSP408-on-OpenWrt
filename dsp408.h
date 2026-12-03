@@ -292,8 +292,11 @@ int store_preset(struct session *session, unsigned slot, const struct preset_sto
 
 // Filters
 double frequency_hz(unsigned raw);
+bool parse_setting(enum mode mode, const char *name, const char *input_name, const char *text,
+                   unsigned *channel, unsigned *input, unsigned *target);
+double peq_q(unsigned raw);
 bool parse_frequency(const char *text, unsigned *raw);
-bool parse_peq(char *const args[], unsigned channel, unsigned *band, struct peq_band *band_value);
+bool parse_peq(const char *const args[], unsigned channel, unsigned *band, struct peq_band *band_value);
 bool parse_crossover(char *const args[], unsigned *channel, unsigned *pass, struct crossover *target);
 bool parse_fir_generator(char *const args[], unsigned *channel, uint8_t record[FIR_RECORD_SIZE]);
 int read_peq(struct session *session, const char *name, unsigned channel, bool json);

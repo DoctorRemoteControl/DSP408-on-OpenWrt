@@ -1027,6 +1027,8 @@
                 "type": "object",
                 "required": ["channel", "value", "arg1", "arg2", "arg3", "arg4", "arg5"],
                 "properties": {
+                  "fader_guard": {"$ref": "#/components/schemas/FaderGuard"},
+                  "fader_target": {"type": "string", "pattern": "^peq-(frequency|q|gain|type|bypass)-[1-9]$"},
                   "channel": {"$ref": "#/components/schemas/ChannelId"},
                   "value": {"title": "Band number (starting at 1)", "type": "integer", "minimum": 1, "maximum": 9},
                   "arg1": {"title": "Frequency in Hz", "type": "number", "minimum": 19.686266, "maximum": 20160},
@@ -1050,6 +1052,7 @@
                   "arg5": {"title": "Bypass", "type": "string", "enum": ["on", "off"]},
                   "settings_version": {"$ref": "#/components/schemas/SettingsVersion"}
                 },
+                "dependentRequired": {"fader_guard": ["settings_version", "fader_target"], "fader_target": ["fader_guard"]},
                 "additionalProperties": false,
                 "allOf": [
                   {
@@ -1363,13 +1366,14 @@
                 "type": "object",
                 "required": ["channel", "value"],
                 "properties": {
+                  "fader_target": {"type": "string", "pattern": "^gain$"},
                   "channel": {"$ref": "#/components/schemas/ChannelId"},
                   "value": {"title": "Gain in dB", "type": "number", "minimum": -60, "maximum": 12},
                   "readback": {"$ref": "#/components/schemas/WriteReadback"},
                   "settings_version": {"$ref": "#/components/schemas/SettingsVersion"},
                   "fader_guard": {"$ref": "#/components/schemas/FaderGuard"}
                 },
-                "dependentRequired": {"fader_guard": ["settings_version"]},
+                "dependentRequired": {"fader_guard": ["settings_version"], "fader_target": ["fader_guard"]},
                 "additionalProperties": false
               }
             }
@@ -1407,11 +1411,14 @@
                 "type": "object",
                 "required": ["channel", "value"],
                 "properties": {
+                  "fader_guard": {"$ref": "#/components/schemas/FaderGuard"},
+                  "fader_target": {"type": "string", "pattern": "^mute$"},
                   "channel": {"$ref": "#/components/schemas/ChannelId"},
                   "value": {"title": "Mute", "type": "string", "enum": ["on", "off"]},
                   "readback": {"$ref": "#/components/schemas/WriteReadback"},
                   "settings_version": {"$ref": "#/components/schemas/SettingsVersion"}
                 },
+                "dependentRequired": {"fader_guard": ["settings_version"], "fader_target": ["fader_guard"]},
                 "additionalProperties": false
               }
             }
@@ -1449,11 +1456,14 @@
                 "type": "object",
                 "required": ["channel", "value"],
                 "properties": {
+                  "fader_guard": {"$ref": "#/components/schemas/FaderGuard"},
+                  "fader_target": {"type": "string", "pattern": "^delay$"},
                   "channel": {"$ref": "#/components/schemas/ChannelId"},
                   "value": {"title": "Delay in ms", "type": "number", "minimum": 0, "maximum": 680},
                   "readback": {"$ref": "#/components/schemas/WriteReadback"},
                   "settings_version": {"$ref": "#/components/schemas/SettingsVersion"}
                 },
+                "dependentRequired": {"fader_guard": ["settings_version"], "fader_target": ["fader_guard"]},
                 "additionalProperties": false
               }
             }
@@ -1490,11 +1500,14 @@
                 "type": "object",
                 "required": ["channel", "value"],
                 "properties": {
+                  "fader_guard": {"$ref": "#/components/schemas/FaderGuard"},
+                  "fader_target": {"type": "string", "pattern": "^phase$"},
                   "channel": {"$ref": "#/components/schemas/ChannelId"},
                   "value": {"title": "Polarity", "type": "string", "enum": ["normal", "inverted"]},
                   "readback": {"$ref": "#/components/schemas/WriteReadback"},
                   "settings_version": {"$ref": "#/components/schemas/SettingsVersion"}
                 },
+                "dependentRequired": {"fader_guard": ["settings_version"], "fader_target": ["fader_guard"]},
                 "additionalProperties": false
               }
             }
@@ -1573,6 +1586,8 @@
                 "type": "object",
                 "required": ["channel", "value"],
                 "properties": {
+                  "fader_guard": {"$ref": "#/components/schemas/FaderGuard"},
+                  "fader_target": {"type": "string", "pattern": "^matrix-route-In[A-D]$"},
                   "settings_version": {"$ref": "#/components/schemas/SettingsVersion"},
                   "channel": {
                     "type": "string",
@@ -1580,6 +1595,7 @@
                   },
                   "value": {"title": "Route", "type": "string", "pattern": "^(off|In[A-D](\\+In[A-D]){0,3})$"}
                 },
+                "dependentRequired": {"fader_guard": ["settings_version", "fader_target"], "fader_target": ["fader_guard"]},
                 "additionalProperties": false
               }
             }
@@ -1617,6 +1633,8 @@
                 "type": "object",
                 "required": ["channel", "value", "arg1"],
                 "properties": {
+                  "fader_guard": {"$ref": "#/components/schemas/FaderGuard"},
+                  "fader_target": {"type": "string", "pattern": "^matrix-gain-In[A-D]$"},
                   "settings_version": {"$ref": "#/components/schemas/SettingsVersion"},
                   "channel": {
                     "type": "string",
@@ -1625,6 +1643,7 @@
                   "value": {"title": "Input", "type": "string", "enum": ["InA", "InB", "InC", "InD"]},
                   "arg1": {"title": "Gain in dB", "type": "number", "minimum": -60, "maximum": 0}
                 },
+                "dependentRequired": {"fader_guard": ["settings_version", "fader_target"], "fader_target": ["fader_guard"]},
                 "additionalProperties": false
               }
             }
@@ -1662,6 +1681,8 @@
                 "type": "object",
                 "required": ["channel", "value", "arg1", "arg2", "arg3"],
                 "properties": {
+                  "fader_guard": {"$ref": "#/components/schemas/FaderGuard"},
+                  "fader_target": {"type": "string", "pattern": "^gate-(threshold|attack|release|hold)$"},
                   "settings_version": {"$ref": "#/components/schemas/SettingsVersion"},
                   "channel": {"type": "string", "enum": ["InA", "InB", "InC", "InD"]},
                   "value": {"title": "Threshold in dB", "description": "Input truncates toward zero to a 0.5 dB step.", "type": "number", "minimum": -90, "maximum": 0},
@@ -1669,6 +1690,7 @@
                   "arg2": {"title": "Release in ms", "type": "integer", "minimum": 10, "maximum": 3000},
                   "arg3": {"title": "Hold in ms", "type": "integer", "minimum": 10, "maximum": 999}
                 },
+                "dependentRequired": {"fader_guard": ["settings_version", "fader_target"], "fader_target": ["fader_guard"]},
                 "additionalProperties": false
               }
             }
@@ -1705,6 +1727,8 @@
                 "type": "object",
                 "required": ["channel", "value", "arg1", "arg2", "arg3", "arg4", "arg5", "arg6"],
                 "properties": {
+                  "fader_guard": {"$ref": "#/components/schemas/FaderGuard"},
+                  "fader_target": {"type": "string", "pattern": "^compressor-(threshold|ratio|attack|release|knee|frequency|type)$"},
                   "settings_version": {"$ref": "#/components/schemas/SettingsVersion"},
                   "channel": {"type": "string", "enum": ["InA", "InB", "InC", "InD"]},
                   "value": {"title": "Threshold in dB", "description": "Input truncates toward zero to a 0.5 dB step.", "type": "number", "minimum": -90, "maximum": 20},
@@ -1715,6 +1739,7 @@
                   "arg5": {"title": "Frequency in Hz", "type": "number", "minimum": 19.686266, "maximum": 20160},
                   "arg6": {"title": "Compressor type", "type": "integer", "minimum": 0, "maximum": 9}
                 },
+                "dependentRequired": {"fader_guard": ["settings_version", "fader_target"], "fader_target": ["fader_guard"]},
                 "additionalProperties": false
               }
             }
@@ -1796,6 +1821,7 @@
                 "type": "object",
                 "required": ["channel", "value", "arg1", "arg2", "arg3", "arg4"],
                 "properties": {
+                  "fader_target": {"type": "string", "pattern": "^limiter(-ratio|-attack|-release|-knee)?$"},
                   "settings_version": {"$ref": "#/components/schemas/SettingsVersion"},
                   "fader_guard": {"$ref": "#/components/schemas/FaderGuard"},
                   "channel": {
@@ -1808,7 +1834,7 @@
                   "arg3": {"title": "Release in ms", "type": "integer", "minimum": 10, "maximum": 3000},
                   "arg4": {"title": "Knee setting", "type": "integer", "minimum": 0, "maximum": 12}
                 },
-                "dependentRequired": {"fader_guard": ["settings_version"]},
+                "dependentRequired": {"fader_guard": ["settings_version"], "fader_target": ["fader_guard"]},
                 "additionalProperties": false
               }
             }
@@ -2590,7 +2616,7 @@
         "const": "1"
       },
       "FaderGuard": {
-        "description": "Use the FIR408 LAN broker to check the current raw record and channel links against the reviewed snapshot before a Fader write. Limiter writes preserve the other four values.",
+        "description": "Require a reviewed settings version and an independent physical channel on the FIR408 V0113P LAN broker. The native write verifies the selected field and preserves sibling fields, matrix routes and PEQ selectors. Limiter defaults to the threshold for legacy controls.",
         "type": "string",
         "const": "1"
       },
@@ -2634,7 +2660,7 @@
                         "enum": ["channel", "value", "arg1", "arg2", "arg3", "arg4", "arg5", "arg6", "arg7"]
                       }
                     },
-                    "optional_form": {"enum": [["settings_version"], ["readback"], ["settings_version", "readback"], ["arg1", "settings_version"], ["settings_version", "fader_guard"], ["settings_version", "readback", "fader_guard"]]}
+                    "optional_form": {"enum": [["settings_version"], ["readback"], ["settings_version", "readback"], ["arg1", "settings_version"], ["settings_version", "fader_guard"], ["settings_version", "readback", "fader_guard"], ["settings_version", "fader_guard", "fader_target"], ["settings_version", "readback", "fader_guard", "fader_target"]]}
                   },
                   "additionalProperties": false
                 },

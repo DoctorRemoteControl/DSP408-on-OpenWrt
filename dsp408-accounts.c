@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "dsp408-accounts.h"
+#include "dsp408-mapping.h"
 #include "dsp408.h"
 
 #include <arpa/inet.h>
@@ -1544,11 +1545,6 @@ static bool surface_matches_area(const struct published_surface *surface, const 
         (!surface->required_device[0] || !strcmp(surface->required_device, area->device));
 }
 
-static bool parse_policy_bound(const char *text, double *value, bool limiter)
-{
-    return limiter ? parse_db_bound(text, DYNAMICS_THRESHOLD_MIN, DYNAMICS_THRESHOLD_MAX, value) : parse_gain(text, value);
-}
-
 struct policy_request {
     const char *widget, *operation, *channel;
     double value;
@@ -1557,11 +1553,11 @@ struct policy_request {
 
 static bool surface_policy(const struct published_surface *surface, const struct area *area, struct policy_request *request)
 {
-    unsigned seen[WIDGET_LIMIT][2] = {{0}};
+    uint16_t seen[WIDGET_LIMIT][MAPPING_TARGET_LIMIT] = {{0}};
     if (!surface->policy)
         return false;
     for (const char *entry = surface->policy; *entry;) {
-        char row[105], *fields[5];
+        char row[128], *fields[5];
         size_t length = strcspn(entry, "\n");
         if (!length || length >= sizeof(row))
             return false;
@@ -1577,19 +1573,23 @@ static bool surface_policy(const struct published_surface *surface, const struct
             fields[i] = comma + 1;
         }
         int widget = widget_index(surface, fields[0]);
-        bool limiter = !strcmp(fields[1], "limiter");
+        struct mapping_target target;
         unsigned channel = 0;
         while (channel < CHANNEL_COUNT && strcmp(channels[channel], fields[2]))
             channel++;
         double minimum, maximum;
-        if (widget < 0 || !surface->widgets[widget].writable || (!limiter && strcmp(fields[1], "gain")) ||
-            channel == CHANNEL_COUNT || (limiter && channel < OUT_1) ||
-            (area && !(area->channel_mask & (1u << channel))) || (seen[widget][limiter] & (1u << channel)) ||
-            !parse_policy_bound(fields[3], &minimum, limiter) || !parse_policy_bound(fields[4], &maximum, limiter) ||
-            minimum > maximum)
+        if (widget < 0 || !surface->widgets[widget].writable || !mapping_target(fields[1], channel, &target))
             return false;
-        seen[widget][limiter] |= 1u << channel;
-        if (request && !strcmp(request->widget, fields[0]) && !strcmp(request->operation, fields[1]) &&
+        unsigned required = 1u << channel;
+        if (target.field->mode == SET_ROUTE || target.field->mode == SET_MATRIX_GAIN)
+            required |= 1u << target.selector;
+        bool in_area = !area || (area->channel_mask & required) == required;
+        if ((!request && !in_area) || (seen[widget][target.index] & (1u << channel)) ||
+            !parse_db_bound(fields[3], target.field->minimum, target.field->maximum, &minimum) ||
+            !parse_db_bound(fields[4], target.field->minimum, target.field->maximum, &maximum) || minimum > maximum)
+            return false;
+        seen[widget][target.index] |= 1u << channel;
+        if (request && in_area && !strcmp(request->widget, fields[0]) && !strcmp(request->operation, fields[1]) &&
             !strcmp(request->channel, fields[2]) && request->value >= minimum && request->value <= maximum)
             request->allowed = true;
     }
@@ -1851,7 +1851,7 @@ static bool resolve_surface(const char *base, const char *runtime, const char *c
             allowed = csv_contains(grant->widgets, request->widget) &&
                 (!strcmp(area->channels, "*") || csv_contains(area->channels, request->channel)) &&
                 (!gain || (request->value >= area->min_gain && request->value <= area->max_gain)) &&
-                surface_policy(surface, NULL, request) && request->allowed;
+                surface_policy(surface, area, request) && request->allowed;
         }
         if (allowed && account)
             fill_account(account, principal.user, area);

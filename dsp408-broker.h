@@ -1,7 +1,7 @@
 #ifndef DSP408_BROKER_H
 #define DSP408_BROKER_H
 
-#include "dsp408.h"
+#include "dsp408-mapping.h"
 
 enum { LOAN_METER_REPLY = 'M' };
 
@@ -10,7 +10,7 @@ struct dsp_cache;
 struct dsp_loan {
     const struct dsp_cache *reviewed;
     bool require_independent_gain;
-    bool fader_guard;
+    const struct mapping_target *fader_guard;
     int control;
     int fd;
     int priority;

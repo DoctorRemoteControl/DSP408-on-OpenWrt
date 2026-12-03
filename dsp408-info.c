@@ -463,7 +463,7 @@ static bool parse_route(const char *text, unsigned *mask)
     }
 }
 
-static bool parse_setting(enum mode mode, const char *name, const char *input_name,
+bool parse_setting(enum mode mode, const char *name, const char *input_name,
                           const char *text, unsigned *channel, unsigned *input, unsigned *target)
 {
     *channel = find_channel(name, strlen(name));
@@ -908,7 +908,7 @@ int run_dsp_command(int argc, char **argv, const struct dsp_loan *loan, struct d
             fputs("Invalid channel. Use InA through InD or Out1 through Out8.\n", stderr);
             return 2;
         }
-        if (mode == SET_PEQ && !parse_peq(argv + 2, channel, &input, &peq))
+        if (mode == SET_PEQ && !parse_peq((const char *const *)(argv + 2), channel, &input, &peq))
             return 2;
         if (mode == SET_NAME && !parse_name(argv[3], channel_name)) {
             fputs("Name must contain at most 8 printable ASCII characters.\n", stderr);

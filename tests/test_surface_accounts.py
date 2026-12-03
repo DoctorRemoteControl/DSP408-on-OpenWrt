@@ -293,6 +293,24 @@ class SurfaceAccountTest(unittest.TestCase):
                 self.assertEqual(self.publish(admin, **options)[0], 400)
         self.assertEqual(self.invoke("surfaces", cookie=admin)[2], {"surfaces": []})
 
+    def test_policy_requires_physical_selectors_both_matrix_channels_and_field_bounds(self):
+        admin, _ = self.login()
+        self.assertEqual(self.save_area(admin, channels="InC,Out1")[0], 200)
+        for leaf, channel, minimum, maximum, valid in (
+            ("matrix-route-InC", "Out1", 0, 1, True), ("matrix-route-InA", "Out1", 0, 1, False),
+            ("matrix-gain-InC", "InC", -60, 0, False), ("matrix-gain-InC", "Out1", -60, 1, False),
+            ("peq-type-9", "Out1", 0, 8, True), ("peq-type-9", "InC", 0, 8, False),
+            ("peq-q-02", "Out1", 1, 2, False), ("peq-frequency-2", "Out1", 20, 20000, True),
+            ("mute", "Out1", 0, 2, False), ("delay", "InC", 0, 681, False),
+            ("compressor-threshold", "Out1", -90, 20, False), ("compressor-type", "InC", 0, 9, True),
+            ("limiter", "Out1", -90, 20, True), ("limiter-release", "Out1", 10, 3000, True),
+        ):
+            with self.subTest(leaf=leaf, channel=channel):
+                policy = f"level,{leaf},{channel},{minimum},{maximum}"
+                self.assertEqual(self.publish(admin, policy=policy)[0], 200 if valid else 400)
+                if valid:
+                    self.assertEqual(self.publish(admin, policy=policy + "\n" + policy)[0], 400)
+
     def test_republish_revises_scope_and_prunes_removed_widget_grants(self):
         admin, _ = self.login()
         self.assertEqual(self.save_area(admin)[0], 200)

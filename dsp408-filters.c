@@ -131,7 +131,7 @@ static const char *query_compact_peq(struct session *session, const struct compa
     return NULL;
 }
 
-static double peq_q(unsigned raw)
+double peq_q(unsigned raw)
 {
     if (raw > PEQ_Q_RAW_MAX)
         return NAN;
@@ -1087,6 +1087,15 @@ int write_peq(struct session *session, unsigned channel, unsigned band, const st
             return PEQ_BAND_CHANGED;
         }
     }
+    if (session->loan && session->loan->fader_guard) {
+        uint8_t original[PEQ_RECORD_SIZE + 1], proposed[PEQ_RECORD_SIZE + 1];
+        memcpy(original, before + address, PEQ_RECORD_SIZE);
+        original[PEQ_RECORD_SIZE] = (mask & bit) != 0;
+        encode_peq_record(proposed, target);
+        proposed[PEQ_RECORD_SIZE] = target->bypass;
+        if (!mapping_siblings_match(session->loan->fader_guard, original, proposed, sizeof(original)))
+            return FADER_CONTEXT_CHANGED;
+    }
     if (!send_peq(session, channel, channel, band, target))
         return 1;
     if (read_config_blocks(session, blocks, after, false, NULL) != 0) {
@@ -1136,7 +1145,7 @@ static unsigned peq_q_raw(double q)
     return PEQ_Q_RAW_MAX - (unsigned)(position + (decimal[length - 10] >= '5'));
 }
 
-bool parse_peq(char *const args[], unsigned channel, unsigned *band, struct peq_band *band_value)
+bool parse_peq(const char *const args[], unsigned channel, unsigned *band, struct peq_band *band_value)
 {
     if (!parse_integer(args[1], "PEQ band", 1, peq_band_count(channel), band))
         return false;

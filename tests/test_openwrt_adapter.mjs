@@ -6,7 +6,7 @@ const ready = body => new Response(JSON.stringify(body));
 const tcpChannels = ["InA", "InB", "Out1", "Out2", "Out3", "Out4"].map(id => ({ id, level_db: -12 }));
 const usbChannels = ["InA", "InB", "InC", "InD", "Out1", "Out2", "Out3", "Out4"].map(id => ({ id, level_db: -27 }));
 
-async function makeHost(t, { readOnly = false, singleDevice = false, offline = false, faderGuard = false } = {}) {
+async function makeHost(t, { readOnly = false, singleDevice = false, offline = false, faderGuard = false, extendedGuard = false, compact = false } = {}) {
   const calls = [];
   const devices = [{ id: "amp", label: "Rack amplifier", transport: "tcp" },
     { id: "mini", label: "Stage Mini", transport: "usb" }];
@@ -21,14 +21,18 @@ async function makeHost(t, { readOnly = false, singleDevice = false, offline = f
     if (!op) return ready({ write_enabled: !readOnly,
       read: { "presets-json": {}, "active-preset-slot": {}, "crossovers-json": {}, "peq-json": {} },
       write: { gain: faderGuard ? { optional_form: ["settings_version", "readback", "fader_guard"] } : {},
+        peq: extendedGuard ? { optional_form: ["settings_version", "fader_guard", "fader_target"] } : {},
         "preset-recall": {}, "preset-store": {} } });
+    if (op === "capabilities" && id === "amp" && !compact && (faderGuard || extendedGuard)) {
+      return ready({ firmware: "FIR408 V0113P", write_channels: { "--set-gain": ["Out1"], "--set-peq": ["Out1"] } });
+    }
     if (op === "capabilities") return ready({ firmware: "4x4MINI V010", preset_write: !readOnly, preset_slots: ["F00", "U01"],
       write_channels: { "--set-gain": [], "--set-mute": [] } });
     if (op === "presets-json") return ready({ firmware: "4x4MINI V010", active_name: "Stage",
       slots: [{ slot: "U01", name: "Stage", available: true }, { slot: "U02", name: "", available: false }] });
     if (op === "active-preset-slot") return ready({ firmware: "4x4MINI V010", slot: "U01" });
     if (options.method === "POST") return ready({ ok: true });
-    return ready({ firmware: id === "amp" ? "DSP204 V0104" : "4x4MINI V010", channels: id === "amp" ? tcpChannels : usbChannels });
+    return ready({ firmware: id === "amp" ? (!compact && (faderGuard || extendedGuard) ? "FIR408 V0113P" : "DSP204 V0104") : "4x4MINI V010", channels: id === "amp" ? tcpChannels : usbChannels });
   });
   const { createHost } = await import(adapter);
   return { host: createHost(), calls };
@@ -128,4 +132,26 @@ test("Fader gain writes never fall back to an older router endpoint", async t =>
   await assert.rejects(host.request("gain", { method: "POST", faderBinding: true,
     body: { channel: "Out1", value: "-2", settings_version: "31" } }));
   assert(!calls.some(call => call.options.method === "POST"));
+});
+
+test("mapped PEQ writes require an advertised native leaf guard on the selected channel", async t => {
+  const { host, calls } = await makeHost(t, { extendedGuard: true });
+  await host.describe();
+  const body = { channel: "Out1", value: "2", arg1: "1000", arg2: "1", arg3: "-1",
+    arg4: "peak", arg5: "off", settings_version: "42" };
+  await assert.rejects(host.request("peq", { method: "POST", faderBinding: true, body }));
+  const mapped = { ...body, fader_target: "peq-gain-2" };
+  await assert.rejects(host.request("peq", { method: "POST", faderBinding: true, body: { ...mapped, channel: "InA" } }));
+  await host.request("peq", { method: "POST", faderBinding: true, body: mapped });
+  const posts = calls.filter(call => call.options.method === "POST");
+  assert.equal(posts.length, 1);
+  assert.deepEqual(Object.fromEntries(posts[0].options.body), { ...mapped, fader_guard: "1" });
+});
+
+test("the generic LAN index cannot advertise guarded mappings on another firmware", async t => {
+  const { host } = await makeHost(t, { extendedGuard: true, compact: true });
+  const state = await host.describe();
+  assert.equal(state.firmware, "DSP204 V0104");
+  assert(!state.nativeWrites.peq.optional_form.includes("fader_guard"));
+  assert(state.writes.includes("peq"));
 });

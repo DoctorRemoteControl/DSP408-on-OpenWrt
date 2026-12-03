@@ -127,8 +127,17 @@ function profile(target, snapshot, index, native, selection) {
     preset_write: writes.some(operation => presetWrites.includes(operation)),
     fir_import_channels: writes.includes("fir-upload") ? native.fir_import_channels : [] };
   if (native?.preset_slots) capabilities.preset_slots = native.preset_slots;
+  const nativeWrites = { ...index.write };
+  if (target.transport !== "tcp" || firmware !== "FIR408 V0113P" || native?.firmware !== firmware) {
+    for (const [operation, info] of Object.entries(nativeWrites)) {
+      if (info.optional_form?.includes("fader_guard")) {
+        nativeWrites[operation] = { ...info, optional_form: info.optional_form.filter(
+          field => field !== "fader_guard" && field !== "fader_target") };
+      }
+    }
+  }
   return { ...identity, identity, connected: true, readOnly: !writes.length, inputs, outputs,
-    reads, writes, hasStatus, capabilities, nativeWrites: index.write ?? {} };
+    reads, writes, hasStatus, capabilities, nativeWrites };
 }
 
 async function mountAccountNavigation(readSession) {
@@ -375,8 +384,12 @@ export function createHost() {
       } else if (method !== "POST" || !connection.writes.includes(operation)) {
         throw new Error(t("Unavailable for this device connection"));
       } else if (faderBinding) {
-        if ((operation !== "gain" && operation !== "limiter") || !body?.settings_version ||
-            !connection.nativeWrites[operation]?.optional_form?.includes("fader_guard")) {
+        const supported = connection.nativeWrites[operation]?.optional_form;
+        const extended = body?.fader_target !== undefined;
+        if (connection.transport !== "tcp" || connection.firmware !== "FIR408 V0113P" || !body?.settings_version ||
+            !connection.capabilities.write_channels[`--set-${operation}`]?.includes(body.channel) ||
+            !supported?.includes("fader_guard") || (extended ? !supported.includes("fader_target") :
+            operation !== "gain" && operation !== "limiter")) {
           throw new Error(t("Unavailable for this device connection"));
         }
         body = { ...body, fader_guard: "1" };

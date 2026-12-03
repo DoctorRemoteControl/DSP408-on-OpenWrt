@@ -62,7 +62,7 @@ class AccountApiTest(unittest.TestCase):
                 "-std=c11", "-Wall", "-Wextra", "-Wpedantic", "-Werror",
                 "-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections", f"-I{ROOT}",
                 "-o", str(cls.runner), str(harness), str(ROOT / "dsp408-accounts.c"),
-                str(ROOT / "dsp408-sha256.c"), str(ROOT / "dsp408-state.c"), "-lcrypt", "-lm",
+                str(ROOT / "dsp408-sha256.c"), str(ROOT / "dsp408-state.c"), str(ROOT / "dsp408-mapping.c"), "-lcrypt", "-lm",
             ],
             check=True,
         )

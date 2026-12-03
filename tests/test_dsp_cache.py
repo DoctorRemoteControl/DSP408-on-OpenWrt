@@ -208,7 +208,8 @@ class DspCacheTest(unittest.TestCase):
         def request(path, fields=None, cookie="", *, expect_cookie=False, expected=200):
             body = urlencode(fields or {})
             method = "GET" if fields is None else "POST"
-            env = dict(os.environ, PATH_INFO=f"/v1/{path}", REQUEST_METHOD=method, QUERY_STRING="",
+            path, _, query = path.partition("?")
+            env = dict(os.environ, PATH_INFO=f"/v1/{path}", REQUEST_METHOD=method, QUERY_STRING=query,
                        HTTPS="on", HTTP_HOST="dsp.lan", HTTP_ORIGIN="https://dsp.lan", REMOTE_USER="",
                        HTTP_X_HTTP_METHOD_OVERRIDE=method, HTTP_COOKIE=cookie,
                        CONTENT_TYPE="application/x-www-form-urlencoded", CONTENT_LENGTH=str(len(body)))
@@ -277,7 +278,8 @@ class DspCacheTest(unittest.TestCase):
         def request(path, fields=None, cookie="", *, scope=None, widget=None, status=200, login=False):
             payload = urlencode(fields or {})
             method = "GET" if fields is None else "POST"
-            env = dict(os.environ, PATH_INFO=f"/v1/{path}", REQUEST_METHOD=method, QUERY_STRING="",
+            path, _, query = path.partition("?")
+            env = dict(os.environ, PATH_INFO=f"/v1/{path}", REQUEST_METHOD=method, QUERY_STRING=query,
                        HTTPS="on", HTTP_HOST="dsp.lan", HTTP_ORIGIN="https://dsp.lan", REMOTE_USER="",
                        HTTP_X_HTTP_METHOD_OVERRIDE=method, HTTP_COOKIE=cookie,
                        CONTENT_TYPE="application/x-www-form-urlencoded", CONTENT_LENGTH=str(len(payload)))
@@ -297,7 +299,7 @@ class DspCacheTest(unittest.TestCase):
         admin = request("account/login", {"username": "dsp", "password": password}, login=True)
         request("account/users", dict(action="save", username="staff", password=password, role="surface",
                                       area="", enabled="1"), admin)
-        for id, channel, rules in (("stage", "Out8", "main,gain,Out8,-25,-7\nother,gain,Out8,-25,-7"),
+        for id, channel, rules in (("stage", "Out8", "main,gain,Out8,-25,-7\nother,gain,Out8,-25,-7\nmain,delay,Out8,10,20\nmain,peq-gain-2,Out8,-3,3"),
                                    ("limit", "Out6", "main,limiter,Out6,-40,-10.51")):
             request("account/areas", dict(action="save", id=id, name=id, device="default", channels=channel,
                                           min_gain="-30", max_gain="-5"), admin)
@@ -342,6 +344,26 @@ class DspCacheTest(unittest.TestCase):
         request(base + "limiter", limiter | {"value": "-11"}, staff, scope=limit, widget="main")
         state = request(base + "limiters-json", cookie=staff, scope=limit)
         self.assertEqual(state["outputs"][0]["threshold_db"], -11)
+        version = state["settings_version"]
+        delay = dict(channel="Out8", value="12", settings_version=version, fader_guard="1", fader_target="delay")
+        request(base + "delay", delay | {"value": "9.999"}, staff, scope=stage, widget="main", status=403)
+        request(base + "delay", delay | {"channel": "Out7"}, staff, scope=stage, widget="main", status=403)
+        self.assertEqual(request(base + "delay", delay, staff, scope=stage, widget="main")["readback"]["delay_ms"], 12)
+        request(base + "peq-json?channel=Out7", cookie=staff, scope=stage, status=403)
+        peq = request(base + "peq-json?channel=Out8", cookie=staff, scope=stage)
+        band = peq["bands"][1]
+        form = dict(channel="Out8", value="2", arg1=band["frequency_hz"], arg2=band["q"], arg3="-2",
+                    arg4=band["type"], arg5="on" if band["bypass"] else "off", fader_guard="1",
+                    fader_target="peq-gain-2", settings_version=peq["settings_version"])
+        request(base + "peq", form | {"arg3": "-3.1"}, staff, scope=stage, widget="main", status=403)
+        request(base + "peq", form | {"value": "1"}, staff, scope=stage, widget="main", status=403)
+        request(base + "peq", form | {"fader_target": "peq-type-2"}, staff, scope=stage, widget="main", status=403)
+        request(base + "peq", form | {"arg5": "off" if band["bypass"] else "on"}, staff, scope=stage,
+                widget="main", status=409)
+        peq = request(base + "peq-json?channel=Out8", cookie=staff, scope=stage)
+        request(base + "peq", form | {"settings_version": peq["settings_version"]}, staff, scope=stage, widget="main")
+        self.assertEqual(request(base + "peq-json?channel=Out8", cookie=staff, scope=stage)["bands"][1],
+                         band | {"gain_db": -2})
         request("account/surface-grants", dict(action="delete", username="staff", id="stage"), admin)
         request(base + "cached-status", cookie=staff, scope=stage, status=403)
         self.assertEqual([item["id"] for item in request("account/surfaces", cookie=staff)["surfaces"]], ["limit"])
@@ -921,6 +943,77 @@ class DspCacheTest(unittest.TestCase):
         self.call("limiter", "POST", form=form, expected=409)
         self.assertEqual(self.dsp.commands[before:], [*FIR_OUTPUT_LINK_READS, b"\x27\x17", b"\x27\x18"])
         self.assertEqual(self.call("limiters-json")["outputs"][5]["ratio"], 7)
+
+    def test_guarded_mute_group_preserves_other_channels_and_rejects_stale_links(self):
+        self.start_worker()
+        original = self.ready()
+        unchanged = {row["id"]: row["muted"] for row in original["status"]["channels"]}
+        version = original["settings_version"]
+        for channel in ("Out6", "Out8"):
+            value = "off" if unchanged[channel] else "on"
+            form = dict(channel=channel, value=value, fader_guard="1", fader_target="mute", settings_version=version)
+            self.call("mute", "POST", form=form)
+            snapshot = self.call("cached-status")
+            unchanged[channel] = value == "on"
+            self.assertEqual({row["id"]: row["muted"] for row in snapshot["status"]["channels"]}, unchanged)
+            version = snapshot["settings_version"]
+        self.dsp.write_record(674 + 108, (0x82).to_bytes(2, "little"))
+        self.dsp.write_record(674 + 108 * 7, b"\0\0")
+        before = len(self.dsp.commands)
+        self.call("mute", "POST", form=form | {"settings_version": version}, expected=409)
+        self.assertEqual(self.dsp.commands[before:], FIR_OUTPUT_LINK_READS)
+
+    def test_guarded_route_changes_only_one_input_in_the_selected_output(self):
+        self.start_worker()
+        self.ready()
+        def toggle(row, *inputs):
+            enabled = [p["channel"] for p in row if p["enabled"] != (p["channel"] in inputs)]
+            return "+".join(enabled) or "off"
+        matrix = self.call("matrix-json")
+        points = matrix["outputs"][7]["inputs"]
+        form = dict(channel="Out8", value=toggle(points, "InC"), fader_guard="1",
+                    fader_target="matrix-route-InC", settings_version=matrix["settings_version"])
+        self.call("route", "POST", form=form | {"value": toggle(points, "InB", "InC")}, expected=409)
+        form["settings_version"] = self.call("matrix-json")["settings_version"]
+        self.call("route", "POST", form=form)
+        saved = self.call("matrix-json")["outputs"][7]["inputs"]
+        self.assertEqual(saved, [point | {"enabled": not point["enabled"]} if point["channel"] == "InC" else point
+                                 for point in points])
+
+    def test_guarded_crosspoint_gain_matches_input_selector_and_preserves_siblings(self):
+        self.start_worker()
+        self.ready()
+        matrix = self.call("matrix-json")
+        points = matrix["outputs"][7]["inputs"]
+        form = dict(channel="Out8", value="InC", arg1="-12", fader_guard="1",
+                    fader_target="matrix-gain-InC", settings_version=matrix["settings_version"])
+        self.call("matrix-gain", "POST", form=form | {"value": "InB"}, expected=400)
+        self.call("matrix-gain", "POST", form={key: value for key, value in form.items() if key != "fader_guard"},
+                  expected=400)
+        self.call("matrix-gain", "POST", form=form)
+        saved = self.call("matrix-json")["outputs"][7]["inputs"]
+        self.assertEqual(saved, [point | {"gain_db": -12} if point["channel"] == "InC" else point for point in points])
+
+    def test_guarded_dynamics_preserve_unmapped_fields(self):
+        self.start_worker()
+        self.ready()
+        for op, read in (("input-compressor", "input-compressors-json"), ("gate", "gates-json")):
+            with self.subTest(op=op):
+                def state():
+                    return self.call(read)
+                data = state()
+                row = data["inputs"][0]
+                form = dict(channel="InA", value=row["threshold_db"], settings_version=data["settings_version"],
+                            fader_guard="1", fader_target="compressor-attack" if op == "input-compressor" else "gate-attack")
+                if op == "gate":
+                    form.update(arg1=9, arg2=row["release_ms"], arg3=row["hold_ms"])
+                else:
+                    form.update(arg1=row["ratio"], arg2=9, arg3=row["release_ms"], arg4=row["knee_db"],
+                                arg5=row["frequency_hz"], arg6=row["type"])
+                self.call(op, "POST", form=form | {"value": -20 if row["threshold_db"] != -20 else -21}, expected=409)
+                form["settings_version"] = state()["settings_version"]
+                self.call(op, "POST", form=form)
+                self.assertEqual(state()["inputs"][0], row | {"attack_ms": 9})
 
     def test_versioned_fir_mode_and_import_reject_edits_from_before_preset_recall(self):
         self.dsp.presets[2][0x0B][BLOCK_PREFIX + 36] = 1
