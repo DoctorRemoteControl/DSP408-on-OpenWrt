@@ -3,6 +3,7 @@
 from contextlib import ExitStack
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import mimetypes
+import os
 from pathlib import Path
 import ssl
 import subprocess
@@ -40,7 +41,13 @@ class Handler(BaseHTTPRequestHandler):
             name = "www" + ("/login.html" if path.path == "/" else path.path)
             if self.command != "GET" or name not in self.server.assets:
                 return self.send_error(404)
-            if name.endswith(".html"):
+            if self.server.prime_old_panel and self.path == "/devices.html?account=1&lang=en":
+                self.server.prime_old_panel = False
+                body = b"<!doctype html><title>Previous control panel</title>"
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html")
+                self.send_header("Cache-Control", "private, max-age=3600")
+            elif name.endswith(".html"):
                 page = self.server.docroot / Path(name).name
                 env = {"DOCUMENT_ROOT": str(self.server.docroot), "REQUEST_METHOD": self.command,
                        "QUERY_STRING": path.query}
@@ -60,11 +67,11 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 
-def serve():
+def serve(*, prime_old_panel=False):
     host = "127.0.0.1"
     with ExitStack() as stack:
         base = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="dsp408-browser-")))
-        binary = (PROJECT / "build/dsp408-info").resolve(strict=True)
+        binary = Path(os.environ.get("DSP408_BROWSER_BINARY", PROJECT / "build/dsp408-info")).resolve(strict=True)
         (base / "dsp408-info").symlink_to(binary)
         for marker in ("standalone-web", "accounts-enabled"):
             (base / marker).touch()
@@ -87,6 +94,7 @@ def serve():
         stack.callback(broker.terminate)
 
         server = stack.enter_context(ThreadingHTTPServer((host, 0), Handler))
+        server.prime_old_panel = prime_old_panel
         server.socket = tls.wrap_socket(server.socket, server_side=True)
         server.assets = console_files(b"browser fixture", server.server_port)
         server.docroot = base / "www"
@@ -103,4 +111,4 @@ def serve():
 
 
 if __name__ == "__main__":
-    serve()
+    serve(prime_old_panel="--prime-old-panel" in sys.argv[1:])

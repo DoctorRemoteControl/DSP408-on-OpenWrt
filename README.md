@@ -123,6 +123,12 @@ python -m pip install -r tests/requirements.txt
 make test
 ```
 
+For browser UI changes, run `make test-browser` with `playwright-core`
+available to Node and `CHROMIUM_PATH` set to the Chromium executable. The
+account test primes the browser cache with an older control panel, verifies
+that the browser reuses it, then checks the updated **Users → Control panel**
+links on desktop and phone layouts. The tests run against local fixtures.
+
 The tests use bundled Ethernet and USB simulators. GitHub Actions runs
 the same suite without a router or DSP. Mini USB readback was also checked
 with replies from both firmware profiles in emulation.

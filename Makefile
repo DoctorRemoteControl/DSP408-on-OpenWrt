@@ -8,7 +8,7 @@ OBJECTS := $(SOURCES:%.c=$(BUILD_DIR)/%.o)
 USB_BUILD_DIR := $(BUILD_DIR)/usb
 USB_OBJECTS := $(SOURCES:%.c=$(USB_BUILD_DIR)/%.o)
 
-.PHONY: all usb-info test test-c50 web-preview mini-preview
+.PHONY: all usb-info test test-browser test-c50 web-preview mini-preview
 ifeq ($(USB),1)
 all: $(USB_BUILD_DIR)/dsp408-info
 else
@@ -59,6 +59,9 @@ test: $(BUILD_DIR)/dsp408-info $(USB_BUILD_DIR)/dsp408-info $(USB_BUILD_DIR)/tes
 	python3 tests/test_ui_contract.py -v
 	node --experimental-default-type=module --test tests/test_wlan_language.mjs tests/test_i18n.mjs
 	python3 tests/test_update_c50.py -v
+
+test-browser: $(BUILD_DIR)/dsp408-info $(USB_BUILD_DIR)/test-dsp408-hidraw
+	DSP408_BROWSER_BINARY="$(abspath $(BUILD_DIR)/dsp408-info)" MINI_PREVIEW_BUILD_DIR="$(abspath $(USB_BUILD_DIR))" node --test tests/*.cjs
 
 mini-preview: $(USB_BUILD_DIR)/test-dsp408-hidraw
 	MINI_PREVIEW_BUILD_DIR="$(abspath $(USB_BUILD_DIR))" python3 tests/run_mini_preview.py

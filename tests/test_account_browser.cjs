@@ -1,23 +1,35 @@
 // Run after 'make' with playwright-core and CHROMIUM_PATH available.
 const assert = require("node:assert/strict");
 const { spawn } = require("node:child_process");
+const { createHash } = require("node:crypto");
 const { once } = require("node:events");
 const path = require("node:path");
 const { createInterface } = require("node:readline");
 const test = require("node:test");
+const tls = require("node:tls");
 const { chromium } = require("playwright-core");
 
 test("native account sessions route all five roles and enforce Anna's selected outputs and −6 dB ceiling", async t => {
-  const server = spawn("python3", [path.join(__dirname, "account_browser_fixture.py")], { stdio: ["pipe", "pipe", "inherit"] });
+  const server = spawn("python3", [path.join(__dirname, "account_browser_fixture.py"), "--prime-old-panel"],
+    { stdio: ["pipe", "pipe", "inherit"] });
   const exit = once(server, "exit");
   t.after(async () => { server.stdin.end(); await exit; });
   const lines = createInterface({ input: server.stdout });
   const [origin] = await Promise.race([once(lines, "line"), exit.then(() => { throw Error("Account fixture exited"); })]);
   lines.close();
 
-  const chrome = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
+  // Trust only this fixture's temporary certificate so Chromium uses its normal cache.
+  const { hostname, port } = new URL(origin);
+  const socket = tls.connect({ host: hostname, port, rejectUnauthorized: false });
+  t.after(() => socket.destroy());
+  await once(socket, "secureConnect");
+  const spki = socket.getPeerX509Certificate().publicKey.export({ type: "spki", format: "der" });
+  socket.end();
+  const pin = createHash("sha256").update(spki).digest("base64");
+  const chrome = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH,
+    args: ["--ignore-certificate-errors-spki-list=" + pin] });
   t.after(() => chrome.close());
-  const page = await chrome.newPage({ ignoreHTTPSErrors: true, viewport: { width: 390, height: 844 } });
+  const page = await chrome.newPage({ viewport: { width: 390, height: 844 } });
   page.setDefaultTimeout(7500);
   const errors = [];
   page.on("pageerror", error => errors.push(error.message));
@@ -55,6 +67,15 @@ test("native account sessions route all five roles and enforce Anna's selected o
     assert.equal(response.status, 200, JSON.stringify(response.data));
   }
 
+  const oldPanel = origin + "/devices.html?account=1&lang=en";
+  // The fixture serves the previous document only once. The second navigation
+  // must still find it in the browser's HTTP cache before we test the update.
+  for (let visit = 0; visit < 2; visit++) {
+    await page.goto(origin + "/");
+    await page.evaluate(url => { location.assign(url); }, oldPanel);
+    await page.waitForURL(oldPanel);
+    assert.equal(await page.title(), "Previous control panel");
+  }
   await login("admin", "/accounts.html", "de", "/accounts.html");
   await page.locator("#accounts-admin:visible").waitFor();
   const legacy = await page.goto(origin + "/login.html?view=menu&lang=de");
