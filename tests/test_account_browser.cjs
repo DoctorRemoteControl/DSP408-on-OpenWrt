@@ -201,7 +201,7 @@ test("native account sessions route all five roles and enforce Anna's selected o
     if (name === "Sam") {
       const surface = page.getByRole("region", { name: "Booth signal", exact: true }).locator('[data-surface-widget="signal"]');
       await surface.waitFor();
-      assert.equal(await page.getByLabel("Surface", { exact: true }).isVisible(), false);
+      assert.equal(await page.getByRole("group", { name: "Surface", exact: true }).isVisible(), false);
     }
     await logout(name);
   }
@@ -251,11 +251,11 @@ test("assign two surfaces and a bounded DSP function on a router with no areas o
   assert.deepEqual((await api("account/session")).data.functions, [
     { device: "default", operation: "gain", channels: ["Out3"], min: -30, max: -6 },
   ]);
-  const picker = page.getByLabel("Function or surface", { exact: true });
-  await picker.selectOption("foyer");
+  const picker = page.getByRole("group", { name: "Surface", exact: true });
+  await picker.getByRole("button", { name: "foyer panel", exact: true }).click();
   await page.locator('[data-surface-widget="meter"]').waitFor();
   assert.equal(await page.locator('[data-surface-widget="level"]').count(), 0);
-  await picker.selectOption("stage");
+  await picker.getByRole("button", { name: "stage panel", exact: true }).click();
   await page.locator('[data-surface-widget="level"]').waitFor();
   await logout("desk");
   assert.deepEqual(errors, []);

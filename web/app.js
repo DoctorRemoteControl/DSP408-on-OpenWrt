@@ -2,6 +2,7 @@ import { initLanguage, languageLink, locale, t } from "./i18n.js";
 import { matchesFrequencyReadback } from "./filter-frequency.js";
 import { createMeterIndicators } from "./meter-indicators.js";
 import { createLevelLeds, displayedMeterLevel } from "./level-leds.js";
+import { mountSurfaceShortcuts } from "./surface-shortcuts.js";
 import { mountSettings } from "./settings.js";
 import { configureGainSlider, gainAtPosition, gainPosition, gainRange, submitOnChange } from "./settings-fields.js";
 import { showWorkspaceDialog } from "./workspace-fullscreen.js";
@@ -1252,35 +1253,46 @@ function bindOfflineSettings(name, mount) {
   const panel = document.querySelector(`#offline-${name}`);
   if (!launcher || !panel) return;
   launcher.hidden = false;
-  let dispose;
-  launcher.addEventListener("click", async () => {
-    if (dispose) {
-      if (panel.querySelector("[data-fader-draft], [data-surface-draft]") && !window.confirm(t("Discard unapplied changes?"))) return;
-      dispose();
-      dispose = undefined;
-      panel.hidden = true;
-      launcher.setAttribute("aria-expanded", "false");
-      return;
-    }
+  let mounted;
+  let loading;
+  function close() {
+    mounted.destroy();
+    mounted = undefined;
+    panel.hidden = true;
+    launcher.setAttribute("aria-expanded", "false");
+  }
+  async function open() {
+    if (mounted) return mounted;
+    if (loading) return loading;
     launcher.disabled = true;
-    try {
-      dispose = await mount(panel);
+    loading = mount(panel).then(result => {
+      mounted = result;
       panel.hidden = false;
       launcher.setAttribute("aria-expanded", "true");
-    } catch {
+      return result;
+    }).catch(() => {
       panel.textContent = t("Could not load this view.");
       panel.hidden = false;
-    } finally {
+    }).finally(() => {
+      loading = undefined;
       launcher.disabled = false;
-    }
+    });
+    return loading;
+  }
+  launcher.addEventListener("click", () => {
+    if (!mounted) { void open(); return; }
+    if (panel.querySelector("[data-fader-draft], [data-surface-draft]") && !window.confirm(t("Discard unapplied changes?"))) return;
+    close();
   });
+  return { open, close, get visible() { return Boolean(mounted); } };
 }
 
 if (!host || host.state.connected) syncSettings = mountSettings(consoleDevice);
 else {
   const tools = document.querySelector("#console-tools");
   tools.classList.add("shell");
-  document.querySelector("#offline-faders").before(tools);
+  const shortcuts = document.querySelector("#offline-shortcuts");
+  shortcuts.after(tools);
   const disconnected = {
     describe: () => ({ deviceId: null, identity: null, label: t("No DSP connected"), channels: [] }),
     capture: async () => { throw new Error(t("No DSP connected")); },
@@ -1288,14 +1300,23 @@ else {
   };
   bindOfflineSettings("faders", async panel => {
     const [{ mountFaders }, profiles] = await Promise.all([import("./settings-faders.js"), getFaderProfiles()]);
-    return mountFaders(panel, disconnected, profiles);
+    return { destroy: mountFaders(panel, disconnected, profiles) };
   });
-  bindOfflineSettings("surfaces", async panel => {
+  const offlineSurfaces = bindOfflineSettings("surfaces", async panel => {
     const [{ mountSurfaceLibrary }, profiles] = await Promise.all([import("./surface-library.js"), getFaderProfiles()]);
-    const library = mountSurfaceLibrary(panel, { runtime: disconnected, readProfile: () => profiles.read().profile,
+    return mountSurfaceLibrary(panel, { runtime: disconnected, readProfile: () => profiles.read().profile,
       getSurfacePublisher: consoleDevice.getSurfacePublisher,
       display: widget => ({ available: widget.source === "online", value: false }) });
-    return () => library.destroy();
+  });
+  mountSurfaceShortcuts([shortcuts], async (id, shortcut) => {
+    const wasOpen = offlineSurfaces.visible;
+    const library = await offlineSurfaces.open();
+    if (!library) return;
+    const restore = () => {
+      if (!wasOpen) offlineSurfaces.close();
+      shortcut.focus({ preventScroll: true });
+    };
+    if (!library.openShortcut(id, restore)) restore();
   });
 }
 

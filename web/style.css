@@ -328,6 +328,18 @@ main {
 
 #workspace-content { min-width: 0; }
 
+.surface-shortcut-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
+  gap: .45rem;
+  margin-block-end: .7rem;
+}
+
+.surface-shortcut-tiles button { justify-content: flex-start; overflow-wrap: anywhere; }
+@media (min-width: 701px) {
+  #home-shortcuts { display: none; }
+}
+
 .workspace-bar {
   display: flex;
   flex-wrap: wrap;

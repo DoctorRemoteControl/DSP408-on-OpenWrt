@@ -307,8 +307,9 @@ The editor supports existing channel areas and can publish on the current DSP
 when first setting up an installation. Adding a new element to a published
 layout requires explicitly granting it to existing users.
 
-After signing in, staff go directly to their assigned controls. When several
-functions or surfaces are assigned, the selector switches between them. A
+After signing in, a single assigned surface opens directly. For accounts with
+several assignments, each granted surface has a named tile that opens it in
+one click. Assigned DSP functions are available in the function selector. A
 surface with live mappings uses **Surface tools** to read the DSP and enable
 live control before making changes.
 

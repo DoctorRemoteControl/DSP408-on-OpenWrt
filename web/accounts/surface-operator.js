@@ -13,7 +13,7 @@ const settingsVersion = /^[1-9][0-9]{0,18}$/;
 const liveFirmware = "FIR408 V0113P";
 const messages = {
   "Surface": "Oberfläche",
-  "Function or surface": "Funktion oder Oberfläche",
+  "DSP functions": "DSP-Funktionen",
   "Some assigned functions are unavailable.": "Einige der zugewiesenen Funktionen sind nicht verfügbar.",
   "This function is no longer available. Reload the page to check your assignments.":
     "Diese Funktion ist nicht mehr verfügbar. Lade die Seite neu, um deine Zuweisungen zu prüfen.",
@@ -284,9 +284,12 @@ export async function mountSurfaceOperator(root, { api, session, onUnauthorized,
   const picker = element("div", "account-surface-picker");
   const select = element("select");
   select.id = "operator-surface-select";
-  const label = element("label", "", tr("Surface"));
-  label.htmlFor = select.id;
-  picker.append(label, select);
+  const surfaces = element("div", "surface-shortcut-tiles");
+  surfaces.setAttribute("role", "group");
+  surfaces.setAttribute("aria-label", tr("Surface"));
+  const functions = element("label");
+  functions.append(element("span", "", tr("DSP functions")), select);
+  picker.append(surfaces, functions);
   const fullscreenToggle = button("");
   function syncFullscreen() {
     fullscreenToggle.textContent = t(document.fullscreenElement ? "Exit full screen" : "Full screen");
@@ -321,10 +324,13 @@ export async function mountSurfaceOperator(root, { api, session, onUnauthorized,
     onUnauthorized?.();
   }
 
-  function openSelected() {
-    const record = records.get(select.value);
-    if (!record) return;
+  let selectedId;
+  function openSelected(id) {
+    const record = records.get(id);
+    if (!record || selectedId === id) return;
     disconnect?.();
+    selectedId = id;
+    syncSelection();
     heading.textContent = record.name;
     heading.closest("section").dataset.surfaceWorkspace = "";
     disconnect = connectSurface(content, deviceNotice, record, api, unauthorized, {
@@ -333,29 +339,48 @@ export async function mountSurfaceOperator(root, { api, session, onUnauthorized,
   }
 
   window.addEventListener("pagehide", destroy, { once: true, signal: controller.signal });
-  select.addEventListener("change", openSelected, { signal: controller.signal });
+  select.addEventListener("change", () => openSelected(select.value), { signal: controller.signal });
+
+  function syncSelection() {
+    select.value = records.get(selectedId)?.mountFunction ? selectedId : "";
+    for (const tile of surfaces.children) {
+      if (tile.dataset.surfaceId === selectedId) tile.setAttribute("aria-current", "true");
+      else tile.removeAttribute("aria-current");
+    }
+  }
 
   function showChoices() {
-    const previous = select.value;
-    const counts = new Map();
-    for (const { name } of records.values()) counts.set(name, (counts.get(name) ?? 0) + 1);
-    const options = Array.from(records.values(), ({ id, name, choiceDetail }) => {
-      const title = counts.get(name) > 1 ? name + " · " + (choiceDetail ?? id) : name;
-      return new Option(title, id);
-    });
-    select.replaceChildren(...options);
-    if (records.has(previous)) select.value = previous;
+    if (!records.size) return;
     if (records.size > 1) {
+      const counts = new Map();
+      for (const { name } of records.values()) counts.set(name, (counts.get(name) ?? 0) + 1);
+      const placeholder = new Option(tr("DSP functions"), "");
+      placeholder.hidden = placeholder.disabled = true;
+      select.replaceChildren(placeholder);
+      surfaces.replaceChildren();
+      for (const { id, name, choiceDetail, mountFunction } of records.values()) {
+        const title = counts.get(name) > 1 ? name + " · " + (choiceDetail ?? id) : name;
+        if (mountFunction) {
+          select.add(new Option(title, id));
+        } else {
+          const tile = button(title, "button", "surfaces");
+          tile.dataset.surfaceId = id;
+          tile.addEventListener("click", () => openSelected(id));
+          surfaces.append(tile);
+        }
+      }
+      functions.hidden = select.options.length === 1;
+      surfaces.hidden = !surfaces.childElementCount;
       heading.hidden = true;
       heading.after(picker);
     }
-    if (records.size && !disconnect) openSelected();
+    if (!selectedId) openSelected(records.keys().next().value);
+    else syncSelection();
   }
 
   if (Array.isArray(session?.functions) && session.functions.length) {
     const { readAssignedFunction } = await import("./operator-functions.js");
     if (controller.signal.aborted) return { destroy };
-    label.textContent = tr("Function or surface");
     session.functions.forEach((entry, index) => {
       const record = readAssignedFunction(entry, index, session.recipient_revision);
       if (record) records.set(record.id, record);

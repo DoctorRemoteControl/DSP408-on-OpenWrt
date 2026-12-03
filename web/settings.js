@@ -2,6 +2,7 @@ import { channelProcessor } from "./settings-dynamics.js";
 import { hasDiagnostics, hasScalar, routerFir } from "./settings-capabilities.js";
 import { t } from "./i18n.js";
 import { button, channelLabel, feedback, status } from "./settings-fields.js";
+import { mountSurfaceShortcuts } from "./surface-shortcuts.js";
 import { mountWorkspaceNavigation } from "./workspace-navigation.js";
 
 export function mountSettings(device) {
@@ -43,6 +44,7 @@ export function mountSettings(device) {
   const presetControls = document.querySelector("#preset-controls");
   const faderControls = document.querySelector("#fader-controls");
   const surfaceControls = document.querySelector("#surface-controls");
+  let surfaceLibrary;
   const crossoverSelection = {
     channel: outputIds[0],
     select(channel) {
@@ -310,13 +312,13 @@ export function mountSettings(device) {
           const data = cache.read(spec, revision(), { periodic });
           return data && readMappingValue(device, widget, data);
         }
-        const library = mountSurfaceLibrary(surfaceControls, {
+        surfaceLibrary = mountSurfaceLibrary(surfaceControls, {
           runtime, readProfile: () => profiles.read().profile, getSurfacePublisher: device.getSurfacePublisher,
           display: widget => surfaceDisplay(widget, { online: device.surfaceOnline, meters: device.surfaceMeters, valueFor }),
           subscribe(listener) { updates.add(listener); return () => updates.delete(listener); },
         });
         const stop = device.subscribeSurfaceDisplay(notify);
-        return () => { stop(); library.destroy(); };
+        return () => { stop(); surfaceLibrary.destroy(); surfaceLibrary = undefined; };
       };
     },
   };
@@ -445,6 +447,21 @@ export function mountSettings(device) {
     return openView(next, { bank, channel, processor });
   }
 
+  mountSurfaceShortcuts([document.querySelector("#sidebar-shortcuts"), document.querySelector("#home-shortcuts")],
+    (id, shortcut) => {
+      if (device.linkEditorOnly) return;
+      const previous = device.activeView;
+      const previousSelection = { bank: group, channel: channelSelection.value, processor: groups[group].processor };
+      const restore = () => {
+        if (previous !== "surfaces") openView(previous, previousSelection);
+        if (shortcut.getClientRects().length) shortcut.focus({ preventScroll: true });
+        else document.querySelector("#navigation-menu").focus({ preventScroll: true });
+      };
+      openView("surfaces", { bank: "common", afterRender() {
+        workspaceNav.selected();
+        if (!surfaceLibrary.openShortcut(id, restore)) restore();
+      } });
+    });
   for (const tab of navigation.querySelectorAll("[data-group]")) {
     tab.addEventListener("click", () => {
       const bank = tab.dataset.group;

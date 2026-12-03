@@ -4,9 +4,9 @@ import { appendButton, button, element, feedback, makeField, option, status } fr
 import { createSurfaceEditor } from "./surface-editor.js";
 import { compileSurface } from "./surface-layout.js";
 import { mountSurfacePlayer } from "./surface-panel.js";
+import { readSurfaceLibrary, surfaceLibraryKey } from "./surface-shortcuts.js";
 import { showWorkspaceDialog } from "./workspace-fullscreen.js";
 
-const libraryKey = "dsp408.ui.surfaceLibrary.v1";
 const jsonText = surface => JSON.stringify(surface, null, 2) + "\n";
 
 function nextId(prefix, current) {
@@ -158,6 +158,8 @@ export function mountSurfaceLibrary(root, { runtime, display, subscribe, publish
   library.append(workspace, editorWindow);
 
   let current;
+  let unpinned = [];
+  let returnFromShortcut;
   let draft;
   let draftOrigin;
   let draftReference = "";
@@ -174,21 +176,24 @@ export function mountSurfaceLibrary(root, { runtime, display, subscribe, publish
   const report = (state, message) => feedback(editorWindow.open ? editorResult : result, state, message);
 
   function storedProfiles() {
-    const stored = JSON.parse(localStorage.getItem(libraryKey) ?? "{}");
+    const stored = readSurfaceLibrary();
     const saved = new Map();
     for (const surface of stored.surfaces ?? []) {
       const checked = compileSurface(surface);
       saved.set(checked.surface.id, checked);
     }
-    return { selected: stored.selected, saved };
+    return { selected: stored.selected, saved, unpinned: stored.unpinned ?? [] };
   }
 
-  function remember(stored, selectedId = current?.surface.id) {
+  function remember(stored, selectedId = current?.surface.id, excluded = readSurfaceLibrary().unpinned ?? []) {
     const selected = stored.get(selectedId) ?? stored.values().next().value;
-    localStorage.setItem(libraryKey, JSON.stringify({ selected: selected?.surface.id,
+    const hiddenIds = excluded.filter(id => stored.has(id));
+    localStorage.setItem(surfaceLibraryKey, JSON.stringify({ selected: selected?.surface.id, unpinned: hiddenIds,
       surfaces: Array.from(stored.values(), entry => entry.surface) }));
     current = selected;
+    unpinned = hiddenIds;
     profiles = stored;
+    window.dispatchEvent(new Event("surface-library-change"));
     renderLibrary();
   }
 
@@ -215,6 +220,17 @@ export function mountSurfaceLibrary(root, { runtime, display, subscribe, publish
       summary.setAttribute("role", "button");
       summary.setAttribute("aria-label", manageLabel);
       const menuActions = element("div", "surface-library-menu-actions");
+      const pinned = !unpinned.includes(entry.surface.id);
+      appendButton(menuActions, pinned ? t("Unpin surface") : t("Pin surface"), () => {
+        try {
+          const { saved, unpinned: excluded } = storedProfiles();
+          const ids = new Set(excluded);
+          if (pinned) ids.add(entry.surface.id);
+          else ids.delete(entry.surface.id);
+          remember(saved, current?.surface.id, [...ids]);
+          cards.querySelector(`[data-surface-id="${entry.surface.id}"] summary`)?.focus();
+        } catch { report("error", t("Could not save the surface in this browser.")); }
+      });
       appendButton(menuActions, t("Duplicate surface"), () => duplicatePreset(entry), "duplicate");
       appendButton(menuActions, t("Export JSON"), () => download(entry.surface), "export");
       appendButton(menuActions, t("Delete surface"), () => deletePreset(entry), "trash");
@@ -248,7 +264,7 @@ export function mountSurfaceLibrary(root, { runtime, display, subscribe, publish
     (cards.querySelector(`[data-surface-id="${id}"] [data-${action}-surface]`) ?? actions.querySelector("button")).focus();
   }
 
-  function openWorkspace(entry) {
+  function openWorkspace(entry, fullscreenOnOpen = false) {
     if (!entry || editorWindow.open) return;
     const wasOpen = workspace.open;
     const focusedSwitcher = document.activeElement === switcher.field;
@@ -257,7 +273,7 @@ export function mountSurfaceLibrary(root, { runtime, display, subscribe, publish
     workspace.setAttribute("aria-label", entry.surface.name);
     player = mountSurfacePlayer(playerRoot, { compiled: entry, runtime, display, subscribe, tools: switchTools,
       fullscreenToggle: fullscreen, onClose: closeWorkspace });
-    if (!wasOpen) showWorkspaceDialog(workspace, { toggle: fullscreen });
+    if (!wasOpen) showWorkspaceDialog(workspace, { toggle: fullscreen, fullscreen: fullscreenOnOpen });
     else if (focusedSwitcher) playerRoot.querySelector("[data-surface-tools-toggle]").focus({ preventScroll: true });
     workspace.scrollTop = 0;
   }
@@ -268,7 +284,11 @@ export function mountSurfaceLibrary(root, { runtime, display, subscribe, publish
     player = undefined;
     if (!workspace.open) return;
     workspace.close();
-    restoreFocus(id, "open");
+    if (returnFromShortcut) {
+      const restore = returnFromShortcut;
+      returnFromShortcut = undefined;
+      restore();
+    } else restoreFocus(id, "open");
   }
 
   function openEditor(entry, { isNew = false } = {}) {
@@ -485,19 +505,35 @@ export function mountSurfaceLibrary(root, { runtime, display, subscribe, publish
     }
   }
 
-  try {
-    const { selected, saved } = storedProfiles();
-    profiles = saved;
-    current = profiles.get(selected) ?? profiles.values().next().value;
-  } catch {
-    report("error", t("Could not load the saved surfaces."));
+  function loadLibrary() {
+    try {
+      const stored = storedProfiles();
+      profiles = stored.saved;
+      unpinned = stored.unpinned;
+      if (!workspace.open) current = profiles.get(current?.surface.id ?? stored.selected) ?? profiles.values().next().value;
+      renderLibrary();
+    } catch {
+      report("error", t("Could not load the saved surfaces."));
+    }
   }
+  function onStorage(event) {
+    if (event.key === surfaceLibraryKey || event.key === null) loadLibrary();
+  }
+  window.addEventListener("storage", onStorage);
   root.replaceChildren(library);
-  renderLibrary();
+  loadLibrary();
   return {
+    openShortcut(id, onClose) {
+      const entry = profiles.get(id);
+      if (!entry || editorWindow.open) return false;
+      returnFromShortcut = onClose;
+      openWorkspace(entry, true);
+      return true;
+    },
     sync() { player?.sync(); },
     destroy() {
       closed = true;
+      window.removeEventListener("storage", onStorage);
       player?.destroy();
       player = undefined;
       editor?.destroy();

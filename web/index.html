@@ -48,6 +48,7 @@
           <button id="nav-outputs" data-icon="output" type="button" data-group="outputs" aria-controls="output-tabs" data-i18n>Outputs</button>
           <div id="output-tabs" class="context-tabs" role="group" aria-labelledby="nav-outputs" hidden></div>
           <button id="nav-surfaces" data-icon="surfaces" type="button" data-view="surfaces" aria-controls="view-surfaces" data-i18n>Control surfaces</button>
+          <div id="sidebar-shortcuts" class="context-tabs" role="group" data-i18n-aria aria-label="Pinned surfaces" hidden></div>
           <button id="nav-assistant" data-icon="assistant" type="button" data-view="assistant" aria-controls="view-assistant" data-i18n>Assistant</button>
         </div>
         <button id="nav-links-only" data-icon="link" type="button" aria-controls="view-channel" data-i18n hidden>Channel links</button>
@@ -93,6 +94,7 @@
       </div>
 
       <div id="view-overview" class="view" role="region" aria-labelledby="nav-overview">
+        <div id="home-shortcuts" class="surface-shortcut-tiles" role="group" data-i18n-aria aria-label="Pinned surfaces" hidden></div>
         <div id="live-overview" class="live-overview">
           <div id="legacy-live-reads" class="channel-picker" hidden>
             <button id="read-live-status" data-icon="refresh" type="button" disabled data-i18n>Read channel status</button>
@@ -294,6 +296,7 @@
       </div>
     </div>
   </main>
+  <div id="offline-shortcuts" class="shell surface-shortcut-tiles" role="group" data-i18n-aria aria-label="Pinned surfaces" hidden></div>
   <section id="offline-faders" class="shell" aria-labelledby="open-offline-faders" hidden></section>
   <section id="offline-surfaces" class="shell" aria-labelledby="open-offline-surfaces" hidden></section>
 

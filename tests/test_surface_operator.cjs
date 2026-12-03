@@ -116,7 +116,7 @@ test("staff switches scoped surfaces and writes only through the live widget wit
   assert.equal(await stageWindow.locator('[data-surface-widget="meter"]').count(), 0);
   const scene = stageWindow.getByRole("button", { name: "Quiet scene" });
   await scene.click();
-  assert.ok(await stageWindow.getByLabel("Surface", { exact: true }).isVisible());
+  assert.ok(await stageWindow.getByRole("group", { name: "Surface", exact: true }).isVisible());
   assert.equal(linkReads, 0);
   assert.deepEqual(writes, []);
   await tools(stageWindow).click();
@@ -133,22 +133,22 @@ test("staff switches scoped surfaces and writes only through the live widget wit
   await stageWindow.getByText("This control cannot set Out1 to that value.").waitFor();
   const readsAfterWrite = linkReads;
   assert.equal(writes.length, 1);
-  const stagePicker = stageWindow.getByLabel("Surface", { exact: true });
+  const stagePicker = stageWindow.getByRole("group", { name: "Surface", exact: true });
   assert.ok(await stagePicker.isVisible());
   await tools(stageWindow).click();
   await stageWindow.getByRole("button", { name: "Full screen", exact: true }).click();
   await page.waitForFunction(() => document.fullscreenElement === document.documentElement);
-  await stagePicker.selectOption("foyer");
+  await stagePicker.getByRole("button", { name: "Foyer", exact: true }).click();
   await foyerWindow.waitFor();
   await assertVisibleNotice(foyerWindow, "This surface is no longer available. Reload the page to check your assignments.");
   foyerAvailable = true;
   await foyerWindow.locator('[data-surface-widget="meter"]').getByText("-26 dB").waitFor();
   assert.equal(await scene.count(), 0);
-  assert.ok(await foyerWindow.getByLabel("Surface", { exact: true }).isVisible());
+  assert.ok(await foyerWindow.getByRole("group", { name: "Surface", exact: true }).isVisible());
   await tools(foyerWindow).click();
   await foyerWindow.getByRole("button", { name: "Exit full screen", exact: true }).click();
   await page.waitForFunction(() => !document.fullscreenElement);
-  await foyerWindow.getByLabel("Surface", { exact: true }).selectOption("stage");
+  await foyerWindow.getByRole("group", { name: "Surface", exact: true }).getByRole("button", { name: "Stage", exact: true }).click();
   await stageWindow.waitFor();
   assert.equal(await stageWindow.locator("[data-surface-disable]").isVisible(), false);
   await scene.click();
@@ -174,7 +174,7 @@ test("staff switches scoped surfaces and writes only through the live widget wit
   await page.goto("https://surface-staff.test/operator.html?lang=de");
   await stageWindow.waitFor();
   assert.equal(await tools(stageWindow).getAttribute("aria-label"), "Bedienwerkzeuge");
-  await stageWindow.getByLabel("Oberfläche", { exact: true }).waitFor();
+  await stageWindow.getByRole("group", { name: "Oberfläche", exact: true }).waitFor();
   const signOut = stageWindow.getByRole("button", { name: "staff · Abmelden", exact: true });
   await signOut.click();
   await assertVisibleNotice(stageWindow, "Abmeldung fehlgeschlagen.");
@@ -184,7 +184,7 @@ test("staff switches scoped surfaces and writes only through the live widget wit
   assignedSurfaces = [foyer];
   await page.goto("https://surface-staff.test/operator.html?lang=en");
   await foyerWindow.locator('[data-surface-widget="meter"]').getByText("-26 dB").waitFor();
-  assert.equal(await page.getByLabel("Surface", { exact: true }).isVisible(), false);
+  assert.equal(await page.getByRole("group", { name: "Surface", exact: true }).isVisible(), false);
   assert.equal(await foyerWindow.getByRole("button", { name: "Full screen", exact: true }).isVisible(), false);
   await page.getByRole("button", { name: "staff · Sign out", exact: true }).waitFor();
 
@@ -293,16 +293,16 @@ test("staff adjusts an assigned leaf directly and retains access to a published 
   assert.deepEqual(writes, [{ operation: "gain", scope: "@function-0", widget: "out1",
     form: { channel: "Out1", value: "-16", settings_version: "21", fader_guard: "1", readback: "1" } }]);
 
-  const picker = page.getByRole("combobox", { name: "Function or surface", exact: true });
+  const picker = page.getByRole("combobox", { name: "DSP functions", exact: true });
   await picker.selectOption({ label: "Gain · stage-dsp · Out3" });
   await page.getByRole("group", { name: "Out3 · Other" }).getByText("-9 dB", { exact: true }).waitFor();
   await picker.selectOption({ label: "Gain · stage-dsp · Out1, Out2" });
   await main.getByText("-16 dB", { exact: true }).waitFor();
-  await picker.selectOption({ label: "Stage · booth" });
+  await page.getByRole("button", { name: "Stage · booth", exact: true }).click();
   await page.locator('[data-surface-widget="value"]').getByText("-16 dB").waitFor();
-  assert.equal(await picker.inputValue(), "booth");
-  await picker.selectOption({ label: "Stage · stage" });
-  assert.equal(await picker.inputValue(), "stage");
+  assert.equal(await page.getByRole("button", { name: "Stage · booth", exact: true }).getAttribute("aria-current"), "true");
+  await page.getByRole("button", { name: "Stage · stage", exact: true }).click();
+  assert.equal(await page.getByRole("button", { name: "Stage · stage", exact: true }).getAttribute("aria-current"), "true");
   assert.equal(await picker.getByRole("option", { name: "Mute · stage-dsp", exact: true }).count(), 1);
   await picker.selectOption("@function-1");
   await page.getByRole("group", { name: "Out2 · Fill" }).getByText("-1.5 dB", { exact: true }).waitFor();
@@ -343,7 +343,7 @@ test("staff adjusts an assigned leaf directly and retains access to a published 
   assert.equal(writes.length, 5);
   await main.locator('input[type="range"]:enabled').waitFor();
   assert.equal(await slider.evaluate(input => document.activeElement === input), true);
-  await picker.selectOption("stage");
+  await page.getByRole("button", { name: "Stage · stage", exact: true }).click();
   await page.locator('[data-surface-widget="value"]').getByText("-19.9 dB").waitFor();
   assert.equal(await page.getByRole("spinbutton").count(), 0);
 
@@ -356,7 +356,7 @@ test("staff adjusts an assigned leaf directly and retains access to a published 
   assert.equal(await main.getByRole("spinbutton").isDisabled(), true);
   await page.getByText(/Die Live-Steuerung benötigt synchronisierte Einstellungen/).waitFor();
   assert.equal(await page.getByRole("link", { name: "Benutzer" }).count(), 0);
-  assert.equal(await page.getByRole("combobox", { name: "Funktion oder Oberfläche" }).count(), 0);
+  assert.equal(await page.getByRole("combobox", { name: "DSP-Funktionen" }).count(), 0);
 
   session.manage_accounts = true;
   session.functions = [];
