@@ -2027,7 +2027,9 @@ static int update_user(struct store *store, const struct form *form)
         memmove(existing, existing + 1, (store->user_count - index) * sizeof(*existing));
         return mutation_response(save_accounts(store), false);
     }
-    if (strcmp(action, "save"))
+    if (!strcmp(action, "create") && existing)
+        return error_response("409 Conflict", "This username is already in use.");
+    if (strcmp(action, "create") && strcmp(action, "save"))
         return error_response("400 Bad Request", "Invalid user action.");
 
     const char *area_id = field(form, FIELD_AREA), *enabled = field(form, FIELD_ENABLED), *password = field(form, FIELD_PASSWORD);
@@ -2101,7 +2103,9 @@ static int update_area(struct store *store, const struct form *form)
         memmove(existing, existing + 1, (store->area_count - index) * sizeof(*existing));
         return mutation_response(save_accounts(store), false);
     }
-    if (strcmp(action, "save"))
+    if (!strcmp(action, "create") && existing)
+        return error_response("409 Conflict", "This area ID is already in use.");
+    if (strcmp(action, "create") && strcmp(action, "save"))
         return error_response("400 Bad Request", "Invalid area action.");
     struct area proposed = {0};
     if (!parse_area(&proposed, id, field(form, FIELD_NAME), field(form, FIELD_DEVICE), field(form, FIELD_CHANNELS),

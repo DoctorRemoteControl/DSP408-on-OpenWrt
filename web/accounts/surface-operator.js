@@ -4,7 +4,6 @@ import { button, element, feedback, status } from "./settings-fields.js";
 import { surfaceDisplay } from "./surface-display.js";
 import { compileSurface } from "./surface-layout.js";
 import { mountSurfacePlayer } from "./surface-panel.js";
-import { showWorkspaceDialog } from "./workspace-fullscreen.js";
 
 const idPattern = /^[a-z0-9][a-z0-9-]{0,23}$/;
 const channelPattern = /^(?:In[A-D]|Out[1-8])$/;
@@ -236,51 +235,44 @@ function connectSurface(root, notice, record, api, onUnauthorized, workspace) {
   };
 }
 
-export async function mountSurfaceOperator(root, { api, onUnauthorized, sessionTools, sessionStatus } = {}) {
+export async function mountSurfaceOperator(root, { api, onUnauthorized, heading } = {}) {
   const controller = new AbortController();
   const records = new Map();
-  const toolsHome = sessionTools?.parentElement;
-  const statusHome = sessionStatus?.parentElement;
-  const dialog = element("dialog", "workspace-dialog surface-workspace");
-  dialog.dataset.surfaceWorkspace = "";
   const content = element("div", "surface-workspace-content");
-  dialog.append(content);
   const notices = element("div", "account-surface-notices");
   const deviceNotice = status(notices, "control-feedback surface-operation-status");
-  const tools = element("div", "account-actions");
   const picker = element("div", "account-surface-picker");
   const select = element("select");
   select.id = "operator-surface-select";
   const label = element("label", "", tr("Surface"));
   label.htmlFor = select.id;
   picker.append(label, select);
-  const launcher = button(t("Open control window"));
-  // The dialog keeps its fullscreen listener while staff switch surfaces.
-  const fullscreenToggle = button(t("Full screen"));
-  launcher.hidden = true;
-  root.replaceChildren();
-  const catalogNotice = status(root);
-  root.append(launcher, dialog);
+  const fullscreenToggle = button("");
+  function syncFullscreen() {
+    fullscreenToggle.textContent = t(document.fullscreenElement ? "Exit full screen" : "Full screen");
+    fullscreenToggle.dataset.icon = document.fullscreenElement ? "collapse" : "expand";
+  }
+  syncFullscreen();
+  fullscreenToggle.hidden = !document.fullscreenEnabled;
+  document.addEventListener("fullscreenchange", syncFullscreen, { signal: controller.signal });
+  fullscreenToggle.addEventListener("click", async () => {
+    fullscreenToggle.disabled = true;
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen();
+      else await document.documentElement.requestFullscreen();
+    } catch {
+      feedback(catalogNotice, "error", t("Full screen unavailable"));
+    } finally {
+      fullscreenToggle.disabled = false;
+    }
+  }, { signal: controller.signal });
+  const catalogNotice = status(notices);
+  root.replaceChildren(notices, content);
 
   let disconnect;
-  function stopSurface() {
-    disconnect?.();
-    disconnect = undefined;
-    root.prepend(catalogNotice);
-    toolsHome?.append(sessionTools);
-    statusHome?.append(sessionStatus);
-  }
-
   function destroy() {
     controller.abort();
-    stopSurface();
-    if (dialog.open) dialog.close();
-  }
-
-  function closeWorkspace() {
-    stopSurface();
-    dialog.close();
-    launcher.focus();
+    disconnect?.();
   }
 
   function unauthorized() {
@@ -291,28 +283,15 @@ export async function mountSurfaceOperator(root, { api, onUnauthorized, sessionT
   function openSelected() {
     const record = records.get(select.value);
     if (!record) return;
-    const opening = !dialog.open;
-    if (opening) {
-      notices.prepend(catalogNotice);
-      if (sessionTools) tools.append(sessionTools);
-      if (sessionStatus) tools.append(sessionStatus);
-    }
     disconnect?.();
-    dialog.setAttribute("aria-label", record.compiled.surface.name);
+    heading.textContent = record.compiled.surface.name;
+    heading.closest("section").dataset.surfaceWorkspace = "";
     disconnect = connectSurface(content, deviceNotice, record, api, unauthorized, {
-      tools, externalStatus: notices, fullscreenToggle, onClose: closeWorkspace,
+      fullscreenToggle,
     });
-    if (opening) showWorkspaceDialog(dialog, { toggle: fullscreenToggle });
-    dialog.scrollTop = 0;
-    content.querySelector("[data-surface-tools-toggle]").focus({ preventScroll: true });
   }
 
   window.addEventListener("pagehide", destroy, { once: true, signal: controller.signal });
-  dialog.addEventListener("cancel", event => {
-    event.preventDefault();
-    closeWorkspace();
-  }, { signal: controller.signal });
-  launcher.addEventListener("click", openSelected, { signal: controller.signal });
   select.addEventListener("change", openSelected, { signal: controller.signal });
 
   feedback(catalogNotice, "pending", tr("Loading your surfaces…"));
@@ -337,8 +316,10 @@ export async function mountSurfaceOperator(root, { api, onUnauthorized, sessionT
         option.value = id;
         select.append(option);
       }
-      if (records.size > 1) tools.append(picker);
-      launcher.hidden = false;
+      if (records.size > 1) {
+        heading.hidden = true;
+        heading.after(picker);
+      }
       openSelected();
     }
   } catch (error) {

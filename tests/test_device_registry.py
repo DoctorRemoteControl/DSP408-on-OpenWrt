@@ -170,7 +170,7 @@ start_service
     def test_account_pages_and_their_dependencies_are_packaged(self):
         files = console_files(b"binary", 8443)
         for name in ("login.html", "accounts.html", "operator.html", "accounts.css", "accounts.js",
-                     "i18n.js", "db-steps.js", "style.css"):
+                     "account-session.js", "accounts-surfaces.js", "surface-operator.js", "i18n.js", "db-steps.js", "style.css"):
             with self.subTest(asset=name):
                 self.assertEqual(files[f"www/{name}"][1], 0o644)
 

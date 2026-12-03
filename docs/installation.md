@@ -147,7 +147,7 @@ The installer puts the application in `/etc/dsp408`, makes `dspctl`
 available on the SSH command path, and enables `/etc/init.d/dsp408`.
 Open [the login page](https://dsp.lan/) and sign in with username `admin`
 and password `admin`. Change this initial password under
-**Accounts and areas → admin → Set password**. The device-specific
+**Users → admin → New password** and save the account. The device-specific
 `dsp` password from the credential directory is used for maintenance on
 port 8443.
 
@@ -267,12 +267,15 @@ An existing account named `admin` keeps its own password. In that case,
 the built-in administrator signs in as `dsp`. The maintenance listener
 at port 8443 continues to use the device-specific `dsp` credentials.
 
-In **Accounts and areas**, select **New account** and enter a username,
-password and role. Choose a saved area for read-only, volume or technician
-access, or grant access to published control surfaces. The area defines the
-DSP and channel scope and the gain limits. Use **Set password** in the account
-list to give someone a new password. Changing a password or disabling an
-account invalidates its active sessions.
+Administrators and technicians land in the DSP console after signing in.
+Administrators can open **Users** in the navigation. Select **New account** or
+click a person's row to edit their access in place. For a volume account,
+select **Volume only**, then choose an area or create one with the desired
+outputs and gain limits. For example, assign Out8 with a maximum of −6 dB for
+a staff member who controls the hall level. Read-only and volume users go
+straight to their assigned channels. Use **New password** on an existing user
+to change their password. Changing a password or disabling an account
+invalidates its active sessions.
 
 | Role | Access |
 | --- | --- |
@@ -289,9 +292,9 @@ already available to their DSP and transport.
 
 ### Publish a control surface for staff
 
-Build an interface under **Control surfaces** in the shared console and select **Save surface**. Back in the library, select **Export JSON** in the surface's menu. In **Accounts and areas**, paste the JSON or open the file in **Published control surfaces**. Choose an area that contains the surface's DSP and channels, then publish it.
+Build an interface under **Control surfaces** in the shared console and select **Save surface**. Back in the library, select **Export JSON** in the surface's menu. In **Users**, expand **Published control surfaces**, paste the JSON or open the file. Choose an area that contains the surface's DSP and channels, then publish it.
 
-Create an account with the **Control surfaces** role. In **Surface grants**, select the account and a published surface, check the elements the account can use and save. Repeat for each surface. Signing in opens the first granted surface in its control window. Use **Surface tools** to select another assigned surface, read DSP values, enable live control or sign out. Selecting a surface leaves device settings untouched and requires a fresh read and live enable before changing values.
+Create or select a user and choose **Control surfaces**. In the user's editor, check the elements they can use on each published surface and save. After sign-in the first assigned surface opens directly. A selector at the top appears when the account can use multiple surfaces. Use **Surface tools** to read DSP values and enable live control. Switching surfaces requires a fresh read and live enable before changing values. The named sign-out button is in the page header.
 
 The account can read the DSP channels in the published surface's area. The element grants control what the surface displays and what it can change. On each write, the router checks the publication revision, area, element grant, operation, channel and absolute value limits. Area gain limits also apply. The verified gain and limiter write path uses the FIR408 V0113P LAN broker. A stale publication, revoked grant or changed device record stops a write. Adjust the published surface or its grants from the administration page.
 

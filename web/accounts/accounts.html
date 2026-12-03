@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#07110a">
-  <title data-account-text>DSP408 · Accounts and areas</title>
+  <title data-account-text>DSP408 · Users</title>
   <link rel="stylesheet" href="./theme.css">
   <link rel="stylesheet" href="./style.css">
   <link rel="stylesheet" href="./accounts.css">
@@ -28,10 +28,7 @@
   </header>
   <main class="shell account-content">
     <div class="account-section-head">
-      <div>
-        <h2 data-account-text>Accounts and areas</h2>
-        <p class="account-muted" id="signed-in"></p>
-      </div>
+      <h2 id="users-title" data-account-text>Users</h2>
       <div class="account-actions" id="accounts-nav" hidden>
         <a class="button-link" href="./devices.html?account=1" data-account-link data-account-text>Control panel</a>
         <button type="button" id="reload-accounts" data-account-text>Refresh</button>
@@ -39,23 +36,16 @@
       </div>
     </div>
     <p class="account-feedback" data-account-status role="status"></p>
-    <div class="account-columns" id="accounts-admin" hidden>
+    <div id="accounts-admin" hidden>
       <section class="account-card" aria-labelledby="users-title">
-        <div class="account-section-head">
-          <h3 id="users-title" data-account-text>Accounts</h3>
-          <button type="button" id="new-user" data-account-text>New account</button>
-        </div>
-        <ul class="account-list" id="user-list"></ul>
+        <button type="button" id="new-user" aria-controls="user-form" aria-expanded="false" data-account-text>New account</button>
+        <div id="new-user-slot"></div>
         <form id="user-form" class="account-editor" method="post" hidden>
           <fieldset>
             <legend id="user-editor-title" data-account-text>New account</legend>
             <label>
               <span data-account-text>Username</span>
               <input name="username" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="32" required>
-            </label>
-            <label id="user-password-field">
-              <span data-account-text>Password</span>
-              <input name="password" type="password" autocomplete="new-password" maxlength="256" required>
             </label>
             <div class="account-field" id="user-role-field">
               <label for="user-role" data-account-text>Permissions</label>
@@ -71,27 +61,40 @@
               <label for="user-area" data-account-text>Area</label>
               <select id="user-area" name="area" aria-describedby="user-area-hint"></select>
               <small id="user-area-hint"></small>
+              <dl class="account-scope" id="user-volume-scope" hidden>
+                <dt data-account-text>Outputs</dt><dd id="user-outputs"></dd>
+                <dt data-account-text>Minimum volume (dB)</dt><dd id="user-min"></dd>
+                <dt data-account-text>Maximum volume (dB)</dt><dd id="user-max"></dd>
+              </dl>
               <button type="button" class="button-secondary" id="user-new-area" data-account-text hidden>New area</button>
             </div>
             <div id="user-surface-field" class="account-field" hidden></div>
+            <label>
+              <span id="user-password-label" data-account-text>Password</span>
+              <input name="password" type="password" autocomplete="new-password" maxlength="256" required>
+            </label>
+            <label class="account-check">
+              <input name="enabled" type="checkbox" checked>
+              <span data-account-text>Account enabled</span>
+            </label>
             <div class="account-actions">
               <button type="submit" id="save-user" data-account-text>Save account</button>
               <button type="button" class="button-secondary" id="cancel-user" data-account-text>Cancel</button>
+              <button type="button" class="button-danger" id="delete-user" data-account-text hidden>Delete</button>
             </div>
           </fieldset>
         </form>
+        <ul class="account-list" id="user-list" aria-labelledby="users-title"></ul>
       </section>
-      <section class="account-card" aria-labelledby="areas-title">
-        <div class="account-section-head">
-          <h3 id="areas-title" data-account-text>Areas</h3>
-          <button type="button" id="new-area" data-account-text>New area</button>
-        </div>
+      <details class="account-card admin-disclosure" id="areas-admin">
+        <summary data-account-text>Areas</summary>
+        <button type="button" id="new-area" data-account-text>New area</button>
         <p id="no-areas" class="account-muted" data-account-text hidden>No areas configured.</p>
         <ul class="account-list" id="area-list"></ul>
         <form id="area-form" class="account-editor" method="post" hidden>
           <fieldset>
             <legend id="area-editor-title" data-account-text>New area</legend>
-            <label>
+            <label id="area-id-field">
               <span data-account-text>Area ID</span>
               <input name="id" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="24" required>
             </label>
@@ -99,11 +102,15 @@
               <span data-account-text>Name</span>
               <input name="name" autocomplete="off" maxlength="80" required>
             </label>
-            <label>
+            <label id="area-device-field">
               <span data-account-text>Device</span>
               <select name="device" required></select>
             </label>
-            <div class="account-field">
+            <fieldset id="area-outputs" hidden>
+              <legend data-account-text>Outputs</legend>
+              <div class="output-choices"></div>
+            </fieldset>
+            <div class="account-field" id="area-channel-field">
               <label for="area-channels" data-account-text>Allowed channels</label>
               <input id="area-channels" name="channels" autocapitalize="none" spellcheck="false" maxlength="96" aria-describedby="channels-hint" required>
               <small id="channels-hint" data-account-text>Use * for all channels, or list channels such as Out1, Out2 or InA.</small>
@@ -124,9 +131,11 @@
             </div>
           </fieldset>
         </form>
-      </section>
+      </details>
+      <details id="surface-admin" class="account-card admin-disclosure">
+        <summary data-account-text>Published control surfaces</summary>
+      </details>
     </div>
-    <section id="surface-admin" class="account-card" hidden></section>
     <noscript><p lang="en">Enable JavaScript to manage accounts.</p><p lang="de">Zum Verwalten der Konten JavaScript aktivieren.</p></noscript>
   </main>
 </body>

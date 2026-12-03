@@ -188,6 +188,18 @@ class AccountApiTest(unittest.TestCase):
         self.assertEqual(self.save_user(router_admin, username="admin", role="read", password="")[0], 200)
         self.assertEqual(self.login("admin", "synthetic /ä&+pass")[1]["role"], "read")
 
+    def test_create_conflicts_preserve_the_existing_account_and_area_limits(self):
+        admin, _ = self.login()
+        self.assertEqual(self.save_area(admin, action="create", max_gain="-6")[0], 200)
+        self.assertEqual(self.save_user(admin, action="create")[0], 200)
+        staff, session = self.login("sound", "synthetic /ä&+pass")
+        self.assertEqual(session["area"]["max_gain"], -6)
+        self.assertEqual(self.save_area(admin, action="create", name="Replacement", channels="Out8", max_gain="0")[0], 409)
+        self.assertEqual(self.save_user(admin, action="create", role="admin", area="", password="other")[0], 409)
+        self.assertEqual(self.invoke("session", cookie=staff)[2], session)
+        self.assertEqual(self.login("sound", "synthetic /ä&+pass")[1], session)
+        self.assertEqual(self.invoke("login", {"username": "sound", "password": "other"})[0], 401)
+
     def test_password_and_status_actions_preserve_current_rights_and_revoke_old_sessions(self):
         admin, _ = self.login()
         self.assertEqual(self.save_area(admin)[0], 200)

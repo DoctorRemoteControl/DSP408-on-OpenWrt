@@ -61,7 +61,7 @@ clips. The marker stays until a newer clip, a firmware change, or a page reload.
   workspace keeps your selection and draft. Leaving the Routing tab asks for
   confirmation if you have unapplied changes.
 - **Channels** shows gain, mute, name, delay, polarity and channel links.
-  In HTTPS edit mode, **Import FIR file** accepts text files with 512
+  Under **FIR**, choose **Draw filter** to design a filter. In HTTPS edit mode, **Import file** accepts text files with 512
   coefficients for `InA`, `InB` and `Out8`.
 - **EQ** opens the selected channel’s parametric EQ and its response curve.
   Choose **Full screen** to expand it. On a landscape phone, swipe up
@@ -103,7 +103,7 @@ clips. The marker stays until a newer clip, a firmware change, or a page reload.
   configuration blocks for DSP Raider, individual FIR windows for `InA`,
   and all 512 FIR coefficients for `InA`, `InB` and `Out8`. Choose
   **Prepare FIR backup**, then **Download FIR file** to get a text file
-  accepted by **Import FIR file**.
+  accepted by **FIR → Import file**. **Device settings → Tools** also opens the offline FIR Painter.
 
 The console enables write controls for the channels verified on the
 current firmware. The C program validates every input and confirms a
@@ -875,7 +875,7 @@ ssh -T archer-c50 flock -xn /tmp/dsp408-live-meters.lock.manual \
 
 In the browser, sign in over HTTPS and wait for the C50 to synchronize.
 Choose `InA` or `InB` under **Inputs**, or `Out8` under **Outputs**, then open
-**Channel settings → Import FIR file**. Save the current coefficients with **Device settings →
+**Channel settings → FIR → Import file**. Save the current coefficients with **Device settings →
 Prepare FIR backup → Download FIR file** before replacing a filter. For
 restoration, upload that text file and enter the stored name shown with
 the backup. The file contains only the coefficients. The output's

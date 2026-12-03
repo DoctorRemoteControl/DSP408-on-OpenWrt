@@ -115,7 +115,8 @@ class UpdateTest(unittest.TestCase):
             return sha256(files[f"www/{name}"][0]).hexdigest()[:12]
 
         for name, script in (("devices.html", "app.js"), ("index.html", "app.js"),
-                             ("login.html", "accounts.js")):
+                             ("login.html", "accounts.js"), ("accounts.html", "accounts.js"),
+                             ("operator.html", "accounts.js")):
             page = files[f"www/{name}"][0].decode()
             entry = f'<script type="module" src="./{script}?v={revision(script)}"'
             css = f'href="./style.css?v={revision("style.css")}"'
@@ -125,7 +126,7 @@ class UpdateTest(unittest.TestCase):
             self.assertIsNotNone(mapping)
             self.assertLess(mapping.start(), page.index(entry))
             imports = json.loads(mapping[1])["imports"]
-            for module in ("settings-channel.js", "settings-forms.js", "console-adapter.js"):
+            for module in ("settings-channel.js", "settings-forms.js", "console-adapter.js", "account-session.js"):
                 self.assertEqual(imports[f"./{module}"], f"./{module}?v={revision(module)}")
 
     def test_each_installed_page_loads_the_same_versioned_theme(self):

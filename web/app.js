@@ -1277,6 +1277,9 @@ function bindOfflineSettings(name, mount) {
 
 if (!host || host.state.connected) syncSettings = mountSettings(consoleDevice);
 else {
+  const tools = document.querySelector("#console-tools");
+  tools.classList.add("shell");
+  document.querySelector("#offline-faders").before(tools);
   const disconnected = {
     describe: () => ({ deviceId: null, identity: null, label: t("No DSP connected"), channels: [] }),
     capture: async () => { throw new Error(t("No DSP connected")); },

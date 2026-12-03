@@ -240,6 +240,14 @@
       </div>
       <div id="view-diagnostics" class="view" role="region" aria-labelledby="diagnostic-view-title" hidden>
         <h2 id="diagnostic-view-title" class="sr-only" data-i18n>Device settings</h2>
+        <section id="console-tools" class="control-card" aria-labelledby="console-tools-title">
+          <h3 id="console-tools-title" data-i18n>Tools</h3>
+          <div class="settings-actions">
+            <button id="open-offline-fir" type="button" data-icon="eq" aria-haspopup="dialog" data-i18n>FIR Painter</button>
+            <button id="open-offline-faders" type="button" data-icon="gain" aria-controls="offline-faders" aria-expanded="false" hidden data-i18n>Fader profiles</button>
+            <button id="open-offline-surfaces" type="button" data-icon="channel" aria-controls="offline-surfaces" aria-expanded="false" hidden data-i18n>Control surfaces</button>
+          </div>
+        </section>
         <p class="diagnostic-links"><a id="router-wlan" data-icon="wifi" hidden data-i18n>Router Wi-Fi settings</a>
           <a href="./openapi.json" data-icon="export" download data-i18n>Download the OpenAPI specification</a></p>
         <details id="assistant-settings" class="assistant-panel">
@@ -286,11 +294,6 @@
       </div>
     </div>
   </main>
-  <footer class="shell settings-actions">
-    <button id="open-offline-fir" type="button" data-icon="eq" aria-haspopup="dialog" data-i18n>Offline FIR Painter</button>
-    <button id="open-offline-faders" type="button" data-icon="gain" aria-controls="offline-faders" aria-expanded="false" hidden data-i18n>Fader profiles</button>
-    <button id="open-offline-surfaces" type="button" data-icon="channel" aria-controls="offline-surfaces" aria-expanded="false" hidden data-i18n>Control surfaces</button>
-  </footer>
   <section id="offline-faders" class="shell" aria-labelledby="open-offline-faders" hidden></section>
   <section id="offline-surfaces" class="shell" aria-labelledby="open-offline-surfaces" hidden></section>
 

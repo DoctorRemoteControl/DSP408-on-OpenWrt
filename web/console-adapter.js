@@ -1,4 +1,6 @@
-import { languageLink, locale, t } from "./i18n.js";
+import { language, languageLink, t } from "./i18n.js";
+import { bindSignOut, sessionHome } from "./account-session.js";
+import { button, feedback, status } from "./settings-fields.js";
 
 const endpoint = "./cgi-bin/dsp/v1";
 const selectionKey = "dsp408-openwrt-device";
@@ -129,15 +131,44 @@ function profile(target, snapshot, index, native, selection) {
     reads, writes, hasStatus, capabilities, nativeWrites: index.write ?? {} };
 }
 
-export function createHost() {
-  if (accountConsole) {
-    const account = document.createElement("button");
-    account.type = "button";
-    account.dataset.icon = "account";
-    account.textContent = locale.startsWith("de") ? "Konto" : "Account";
-    account.addEventListener("click", () => location.assign(languageLink("./login.html?view=menu")));
-    document.querySelector(".view-tabs")?.append(account);
+async function mountAccountNavigation() {
+  const nav = document.getElementById("workspace-nav");
+  if (!nav) return;
+  const signOut = button("", "button", "disconnect");
+  signOut.id = "sign-out";
+  signOut.hidden = true;
+  nav.append(signOut);
+  const notice = status(nav);
+  notice.hidden = true;
+  const report = message => {
+    notice.hidden = false;
+    feedback(notice, "error", message);
+  };
+  let session;
+  try {
+    session = await api("/account/session", { signal: AbortSignal.timeout(6000) });
+    if (!session.username || !["admin", "tech", "volume", "read", "surface"].includes(session.role))
+      throw new Error("Invalid account session");
+    if (session.role !== "admin" && session.role !== "tech") {
+      location.replace(languageLink(sessionHome(session.role)));
+      return;
+    }
+    if (session.role === "admin") {
+      const users = button(language === "de" ? "Benutzer" : "Users", "button", "account");
+      users.id = "nav-users";
+      users.addEventListener("click", () => location.assign(languageLink("./accounts.html")));
+      nav.querySelector(".view-tabs").append(users);
+    }
+  } catch {
+    report(language === "de" ? "Benutzerkonto konnte nicht geladen werden." : "Could not load the account.");
   }
+  bindSignOut(signOut, session, () => api("/account/logout", { method: "POST", body: {} }),
+    () => report(language === "de" ? "Abmeldung fehlgeschlagen." : "Could not sign out."));
+  signOut.hidden = false;
+}
+
+export function createHost() {
+  if (accountConsole) void mountAccountNavigation();
   let registryRequest, legacy = false, current;
   const observations = new Map();
   const probes = new Set();

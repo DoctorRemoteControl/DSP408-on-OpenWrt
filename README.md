@@ -29,7 +29,7 @@ Open **Assistant** on the connected console, enter your OpenAI API key, and sele
 
 1. If the C50 still runs TP-Link firmware, follow the [OpenWrt setup for the Archer C50 (EU) v6](docs/archer-c50-openwrt.md).
 2. Connect the FIR408 to a LAN port. Build the MIPS binary and install the service and its HTTPS credentials. [Installation guide](docs/installation.md)
-3. Connect your phone or computer to the C50's LAN. On a fresh account installation, sign in with `admin` / `admin` and set your own password in **Accounts and areas**. [DSP408 console](https://dsp.lan/) · [Direct IP address](https://192.168.0.2/)
+3. Connect your phone or computer to the C50's LAN. On a fresh account installation, sign in with `admin` / `admin`, open **Users** in the control panel and select **admin** to set your own password. [DSP408 console](https://dsp.lan/) · [Direct IP address](https://192.168.0.2/)
 4. Open **Soundcheck meters** for all twelve channels.
 
 On a phone, open **Menu** to reach the sidebar. Open **Inputs**, choose a channel and select **Compressor**, or open

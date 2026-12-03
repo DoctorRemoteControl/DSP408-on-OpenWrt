@@ -29,6 +29,7 @@ test("OpenWrt opens USB preset controls from the multi-device overview and forwa
     const url = new URL(request.url());
     const file = url.pathname.slice(1);
     const base = "cgi-bin/dsp/v1/devices";
+    if (file === "cgi-bin/dsp/v1/account/session") return route.fulfill({ json: { username: "admin", role: "admin" } });
     if (file.startsWith(base)) {
       const [id, operation] = file.slice(base.length + 1).split("/");
       const device = id === mini.id ? mini : tcp;
@@ -89,10 +90,11 @@ test("OpenWrt opens USB preset controls from the multi-device overview and forwa
   ]);
   await page.setViewportSize({ width: 360, height: 740 });
   await page.locator("#navigation-menu").click();
-  const account = page.locator("#navigation-drawer").getByRole("button", { name: "Account", exact: true });
-  assert.equal(await account.getAttribute("data-icon"), "account");
-  await page.route("https://openwrt.test/login.html?*", route => route.fulfill({ contentType: "text/html", body: "" }));
-  await account.click();
-  await page.waitForURL(url => url.pathname === "/login.html" && url.searchParams.get("view") === "menu");
+  const drawer = page.locator("#navigation-drawer");
+  await drawer.getByRole("button", { name: "admin · Sign out", exact: true }).waitFor();
+  const users = drawer.getByRole("button", { name: "Users", exact: true });
+  await page.route("https://openwrt.test/accounts.html?*", route => route.fulfill({ contentType: "text/html", body: "" }));
+  await users.click();
+  await page.waitForURL(url => url.pathname === "/accounts.html");
   assert.equal(new URL(page.url()).searchParams.get("lang"), "en");
 });

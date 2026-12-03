@@ -28,9 +28,12 @@ export function createChannelView(device, settings, forms, channelSelect, channe
   const { beginView, sameView, onStatusUpdate, updateChannelLabels, readDeviceStatus,
     readStructured, firImportSupported } = settings;
   const { enableForms, manualRead, registerForm, valueFields } = forms;
-  const importForms = new WeakMap();
 
-  async function showLiveChannelStatus(basic, fir, channel, token) {
+  // The host contract makes the device-wide operation list optional.
+  const allowsFirUpload = () => !device.host || !device.host.readOnly &&
+    (!Array.isArray(device.host.writes) || device.canWriteOp("fir-upload"));
+
+  async function showLiveChannelStatus(basic, channel, token) {
     await device.ready;
     while (liveWrites && sameView(token) && device.pendingWork.length) {
       await Promise.allSettled(device.pendingWork);
@@ -38,16 +41,10 @@ export function createChannelView(device, settings, forms, channelSelect, channe
     if (!sameView(token)) return;
     updateChannelLabels(device.channels);
     const current = device.channels.get(channel);
-    const canImport = current && liveWrites && firImportSupported(channel);
     if (!current) {
       feedback(status(controlCard(basic, t("Channel status"))), "error", t("Read the channel status under Overview → Gain first"));
     } else {
       basicSettings(basic, channel, token, current, !liveWrites || !writableStatus());
-    }
-    if (canImport) {
-      firImportControls(fir, channel, token);
-    } else if (routerFir(device)) {
-      firFileNameControl(controlCard(fir, t("FIR filename")), channel, token);
     }
   }
 
@@ -121,11 +118,9 @@ export function createChannelView(device, settings, forms, channelSelect, channe
     };
   }
 
-  function showCachedChannelStatus(basic, fir, channel, token) {
+  function showCachedChannelStatus(basic, channel, token) {
     let previousMode;
-    let previousImport;
     let updateBasic;
-    let updateImport;
     const render = () => {
       const current = device.channels.get(channel);
       const canEditFirmware = liveWrites && device.firmware === device.capabilities?.firmware;
@@ -142,16 +137,6 @@ export function createChannelView(device, settings, forms, channelSelect, channe
       }
       updateBasic?.(current);
       previousMode = mode;
-
-      const canImport = Boolean(current && canEditFirmware && firImportSupported(channel, false));
-      if (canImport !== previousImport) {
-        fir.replaceChildren();
-        updateImport = undefined;
-        if (canImport) updateImport = firImportControls(fir, channel, token);
-        else if (routerFir(device)) firFileNameControl(controlCard(fir, t("FIR filename")), channel, token);
-        previousImport = canImport;
-      }
-      updateImport?.();
     };
     onStatusUpdate(render);
     render();
@@ -168,12 +153,10 @@ export function createChannelView(device, settings, forms, channelSelect, channe
     }, cachedSettings);
   }
 
-  function firImportControls(grid, channel, token) {
-    const panel = controlCard(grid, t("Import FIR file"));
+  function firImportControls(panel, channel, token, openImport) {
     if (outputIds.includes(channel)) {
       panel.append(element("p", "control-feedback", t("The filter takes effect in FIR mode.")));
     }
-    firFileNameControl(panel, channel, token);
     const form = element("form", "control-form");
     const fields = element("fieldset", "settings-fields");
     const { label: fileLabel, field: fileField } = makeField({ label: t("FIR file"), type: "file" });
@@ -196,7 +179,7 @@ export function createChannelView(device, settings, forms, channelSelect, channe
       fileField.value = "";
     };
     const validName = (name) => firNamePattern.test(name) && Boolean(name.trim());
-    const canWrite = () => sameView(token) && firImportSupported(channel);
+    const canWrite = () => sameView(token) && form.isConnected && allowsFirUpload() && firImportSupported(channel);
     const render = () => {
       if (selection?.settingsVersion !== undefined && selection.settingsVersion !== device.cachedSettingsVersion) {
         discardSelection();
@@ -241,7 +224,7 @@ export function createChannelView(device, settings, forms, channelSelect, channe
         errorMessage = error instanceof TypeError ? t("The file must contain UTF-8 text") : error.message;
       }
 
-      if (!sameView(token) || fileField.files[0] !== file) return;
+      if (!sameView(token) || !form.isConnected || fileField.files[0] !== file) return;
       if (errorMessage) {
         feedback(result, "error", t("“{0}” · {1}", file.name, errorMessage));
       } else {
@@ -252,18 +235,21 @@ export function createChannelView(device, settings, forms, channelSelect, channe
       return selection?.file === file;
     }
     fileField.addEventListener("change", reviewFile);
-    importForms.set(grid, async (file) => {
-      if (!canWrite() || !form.isConnected || uploading) throw new Error(t("Channel settings are not ready"));
+    async function prepare(file) {
+      if (!canWrite() || uploading) throw new Error(t("Channel settings are not ready"));
       const transfer = new DataTransfer();
       transfer.items.add(file);
       fileField.files = transfer.files;
       const ready = await reviewFile();
-      if (ready) requestAnimationFrame(() => {
-        apply.scrollIntoView({ block: "nearest" });
-        (apply.disabled ? nameField : apply).focus({ preventScroll: true });
-      });
+      if (ready) {
+        openImport(true);
+        requestAnimationFrame(() => {
+          apply.scrollIntoView({ block: "nearest" });
+          (apply.disabled ? nameField : apply).focus({ preventScroll: true });
+        });
+      }
       return ready;
-    });
+    }
     nameField.addEventListener("input", render);
 
     form.addEventListener("submit", async (event) => {
@@ -317,7 +303,68 @@ export function createChannelView(device, settings, forms, channelSelect, channe
         render();
       }
     });
-    return render;
+    return { render, prepare };
+  }
+
+  function mountChannelFir(workspace, channel, token) {
+    const panel = controlCard(workspace, "FIR");
+    const title = panel.querySelector("h3");
+    title.id = "channel-fir-title";
+    panel.setAttribute("aria-labelledby", title.id);
+    const actions = element("div", "settings-actions");
+    const draw = button(t("Draw filter"), "button", "eq");
+    draw.setAttribute("aria-haspopup", "dialog");
+    const choose = button(t("Import file"), "button", "import");
+    let storedName;
+    const files = element("div", "channel-fir-file");
+    files.id = "channel-fir-import";
+    choose.setAttribute("aria-controls", files.id);
+    actions.append(draw, choose);
+    panel.append(actions, files);
+
+    function openImport(open) {
+      files.hidden = !open;
+      choose.setAttribute("aria-expanded", String(open));
+    }
+    choose.addEventListener("click", () => openImport(files.hidden));
+    let upload;
+    draw.addEventListener("click", async () => {
+      const { openFirPainter } = await import("./fir-painter.js");
+      if (sameView(token) && !draw.hidden) {
+        openFirPainter({ channel, prepareUpload: firImportSupported(channel) ? upload?.prepare : undefined });
+      }
+    });
+
+    openImport(false);
+    function sync() {
+      const advertised = firImportSupported(channel, false);
+      const canDraw = advertised || device.firmware === "FIR408 V0113P" &&
+        (outputIds.includes(channel) || channel === "InA" || channel === "InB");
+      const canImport = advertised && device.channels.has(channel) && device.firmware === device.capabilities?.firmware &&
+        (!liveConsole || liveWrites) && allowsFirUpload();
+      const showName = canImport || liveConsole && routerFir(device);
+      draw.hidden = !canDraw;
+      panel.hidden = !canDraw && !showName;
+      const label = canDraw ? "FIR" : t("FIR filename");
+      if (title.textContent !== label) title.textContent = label;
+      if (showName && !storedName) {
+        storedName = element("div");
+        files.before(storedName);
+        firFileNameControl(storedName, channel, token);
+      } else if (!showName && storedName) {
+        storedName.remove();
+        storedName = undefined;
+      }
+      choose.hidden = !canImport;
+      if (canImport !== Boolean(upload)) {
+        openImport(false);
+        files.replaceChildren();
+        upload = canImport ? firImportControls(files, channel, token, openImport) : undefined;
+      }
+      upload?.render();
+    }
+    onStatusUpdate(sync);
+    sync();
   }
 
   return function showChannel(preferredField) {
@@ -326,9 +373,8 @@ export function createChannelView(device, settings, forms, channelSelect, channe
     channelControls.replaceChildren();
     const workspace = element("div", "channel-workspace");
     const basic = element("div");
-    const fir = element("div", "channel-fir-file");
     const links = element("div", "control-grid");
-    workspace.append(basic, fir, links);
+    workspace.append(basic);
     const syncLinks = mountChannelLinks(links, device, settings, token, channel);
     if (syncLinks) onStatusUpdate(syncLinks);
     // Reads can finish after the channel opens. Focus the requested field once it exists.
@@ -344,35 +390,21 @@ export function createChannelView(device, settings, forms, channelSelect, channe
       focusField.observe(basic, { childList: true, subtree: true, attributes: true, attributeFilter: ["disabled"] });
     }
     if (device.linkEditorOnly) {
+      workspace.append(links);
       channelControls.append(workspace);
       return;
     }
 
-    const painter = button(t("FIR Painter"), "button", "eq");
-    painter.className = "channel-painter-launch";
-    painter.setAttribute("aria-haspopup", "dialog");
-    const updatePainter = () => {
-      const firProfile = device.firmware === "FIR408 V0113P";
-      painter.hidden = !(firImportSupported(channel, false) ||
-        firProfile && (outputIds.includes(channel) || channel === "InA" || channel === "InB"));
-    };
+    mountChannelFir(workspace, channel, token);
+    workspace.append(links);
     const toolbar = element("div", "channel-toolbar");
     if (!liveConsole) reloadButton(toolbar, refresh);
-    toolbar.append(painter);
     workspace.prepend(toolbar);
-    updatePainter();
-    onStatusUpdate(updatePainter);
-    painter.addEventListener("click", async () => {
-      const { openFirPainter } = await import("./fir-painter.js");
-      if (!sameView(token) || painter.hidden) return;
-      const prepareUpload = firImportSupported(channel) ? importForms.get(fir) : undefined;
-      openFirPainter({ channel, prepareUpload });
-    });
 
     if (liveConsole) {
       channelControls.append(workspace);
-      if (cachedSettings) showCachedChannelStatus(basic, fir, channel, token);
-      else void showLiveChannelStatus(basic, fir, channel, token);
+      if (cachedSettings) showCachedChannelStatus(basic, channel, token);
+      else void showLiveChannelStatus(basic, channel, token);
       return () => focusField?.disconnect();
     }
 
@@ -396,7 +428,6 @@ export function createChannelView(device, settings, forms, channelSelect, channe
           if (updateBasic) updateBasic(channels.get(channel), true);
           else updateBasic = basicSettings(basic, channel, token, channels.get(channel));
           enableForms(workspace);
-          if (firImportSupported(channel) && !fir.firstChild) firImportControls(fir, channel, token);
           feedback(result, "", "");
         } catch (error) {
           if (sameView(token)) feedback(result, "error", t("Read failed · {0}", error.message));

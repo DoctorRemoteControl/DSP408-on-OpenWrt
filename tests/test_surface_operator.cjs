@@ -95,8 +95,8 @@ test("staff switches scoped surfaces and writes only through the live widget wit
     return route.fulfill({ json: { ok: true, settings_version: String(++version) } });
   });
   await page.goto("https://surface-staff.test/operator.html?lang=en");
-  const stageWindow = page.getByRole("dialog", { name: "Stage", exact: true });
-  const foyerWindow = page.getByRole("dialog", { name: "Foyer", exact: true });
+  const stageWindow = page.locator("[data-surface-workspace]").and(page.getByRole("region", { name: "Stage", exact: true }));
+  const foyerWindow = page.locator("[data-surface-workspace]").and(page.getByRole("region", { name: "Foyer", exact: true }));
   const tools = workspace => workspace.locator("[data-surface-tools-toggle]");
   await stageWindow.waitFor();
   assert.equal(await tools(stageWindow).getAttribute("aria-label"), "Surface tools");
@@ -104,7 +104,7 @@ test("staff switches scoped surfaces and writes only through the live widget wit
   assert.equal(await stageWindow.locator('[data-surface-widget="meter"]').count(), 0);
   const scene = stageWindow.getByRole("button", { name: "Quiet scene" });
   await scene.click();
-  assert.equal(await stageWindow.getByLabel("Surface", { exact: true }).isVisible(), false);
+  assert.ok(await stageWindow.getByLabel("Surface", { exact: true }).isVisible());
   assert.equal(linkReads, 0);
   assert.deepEqual(writes, []);
   await tools(stageWindow).click();
@@ -122,7 +122,7 @@ test("staff switches scoped surfaces and writes only through the live widget wit
   const readsAfterWrite = linkReads;
   assert.equal(writes.length, 1);
   const stagePicker = stageWindow.getByLabel("Surface", { exact: true });
-  assert.equal(await stagePicker.isVisible(), false);
+  assert.ok(await stagePicker.isVisible());
   await tools(stageWindow).click();
   await stageWindow.getByRole("button", { name: "Full screen", exact: true }).click();
   await page.waitForFunction(() => document.fullscreenElement === document.documentElement);
@@ -132,7 +132,7 @@ test("staff switches scoped surfaces and writes only through the live widget wit
   foyerAvailable = true;
   await foyerWindow.locator('[data-surface-widget="meter"]').getByText("-26 dB").waitFor();
   assert.equal(await scene.count(), 0);
-  assert.equal(await foyerWindow.getByLabel("Surface", { exact: true }).isVisible(), false);
+  assert.ok(await foyerWindow.getByLabel("Surface", { exact: true }).isVisible());
   await tools(foyerWindow).click();
   await foyerWindow.getByRole("button", { name: "Exit full screen", exact: true }).click();
   await page.waitForFunction(() => !document.fullscreenElement);
@@ -143,28 +143,31 @@ test("staff switches scoped surfaces and writes only through the live widget wit
   assert.equal(linkReads, readsAfterWrite);
   assert.equal(writes.length, 1);
 
-  await page.keyboard.press("Escape");
-  await stageWindow.waitFor({ state: "hidden" });
-  await page.getByText("Signed in as staff").waitFor();
-  await page.getByRole("button", { name: "Open control window" }).click();
-  await stageWindow.waitFor();
-  assert.equal(writes.length, 1);
+  assert.equal(await page.getByRole("dialog").count(), 0);
+  assert.equal(await page.getByRole("button", { name: "Open control window" }).count(), 0);
+  await page.getByRole("button", { name: "staff · Sign out", exact: true }).waitFor();
 
   await page.goto("https://surface-staff.test/operator.html?lang=de");
   await stageWindow.waitFor();
   assert.equal(await tools(stageWindow).getAttribute("aria-label"), "Bedienwerkzeuge");
-  await tools(stageWindow).click();
   await stageWindow.getByLabel("Oberfläche", { exact: true }).waitFor();
-  const signOut = stageWindow.getByRole("button", { name: "Abmelden" });
+  const signOut = stageWindow.getByRole("button", { name: "staff · Abmelden", exact: true });
   await signOut.click();
   await assertVisibleNotice(stageWindow, "Abmeldung fehlgeschlagen.");
   await signOut.click();
   await page.getByText("Signed out").waitFor();
 
+  assignedSurfaces = [foyer];
+  await page.goto("https://surface-staff.test/operator.html?lang=en");
+  await foyerWindow.locator('[data-surface-widget="meter"]').getByText("-26 dB").waitFor();
+  assert.equal(await page.getByLabel("Surface", { exact: true }).isVisible(), false);
+  assert.equal(await foyerWindow.getByRole("button", { name: "Full screen", exact: true }).isVisible(), false);
+  await page.getByRole("button", { name: "staff · Sign out", exact: true }).waitFor();
+
   assignedSurfaces = [];
   await page.goto("https://surface-staff.test/operator.html?lang=en");
   await page.getByText("No surfaces are assigned to your account.").waitFor();
   assert.equal(await page.getByRole("dialog").count(), 0);
-  await page.getByRole("button", { name: "Sign out" }).waitFor();
+  await page.getByRole("button", { name: "staff · Sign out", exact: true }).waitFor();
   assert.equal(writes.length, 1);
 });

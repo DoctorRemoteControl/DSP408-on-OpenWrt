@@ -13,34 +13,22 @@
   <script type="module" src="./accounts.js"></script>
 </head>
 <body data-account-page="operator">
-  <header class="masthead">
-    <div class="shell account-header">
-      <div class="brand">
-        <span class="brand-mark" aria-hidden="true"></span>
-        <div class="brand-copy">
-          <h1>DSP408</h1>
-          <p class="firmware">Archer C50</p>
-        </div>
-      </div>
-      <select id="ui-language" aria-label="Language / Sprache">
-        <option value="en" lang="en">English</option>
-        <option value="de" lang="de">Deutsch</option>
-      </select>
-    </div>
-  </header>
   <main class="shell account-content operator-content">
     <section id="operator" aria-labelledby="operator-title" hidden>
-      <div class="account-section-head">
+      <header class="account-section-head">
         <div>
-          <h2 id="operator-title" data-account-text>Volume</h2>
+          <h1 id="operator-title" data-account-text>Volume</h1>
           <p class="account-muted" id="operator-area"></p>
-          <p class="account-muted" id="signed-in"></p>
         </div>
         <div class="account-actions">
           <button type="button" id="refresh" data-account-text>Refresh</button>
+          <select id="ui-language" aria-label="Language / Sprache">
+            <option value="en" lang="en">English</option>
+            <option value="de" lang="de">Deutsch</option>
+          </select>
           <button type="button" id="sign-out" data-account-text>Sign out</button>
         </div>
-      </div>
+      </header>
       <p class="account-muted" id="operator-limits"></p>
       <p class="account-muted" id="volume-availability" role="status" hidden></p>
       <div id="operator-channels" class="operator-channels"></div>

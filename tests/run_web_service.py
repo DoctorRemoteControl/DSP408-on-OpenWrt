@@ -133,6 +133,9 @@ def console_files(binary: bytes | Path, https_port: int, project: Path = PROJECT
     if adapter.is_file():
         files["www/console-adapter.js"] = (adapter.read_bytes(), 0o644)
         files["www/devices.html"] = (page_with_attributes(web / "index.html", b'data-console-host="true"'), 0o644)
+    session = web / "account-session.js"
+    if session.is_file():
+        files["www/account-session.js"] = (session.read_bytes(), 0o644)
     account_assets = web / "accounts"
     if account_assets.is_dir():
         for name in ("login.html", "operator.html", "accounts.html", "accounts.js", "accounts-surfaces.js",

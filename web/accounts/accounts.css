@@ -94,8 +94,51 @@
   gap: .7rem;
 }
 
-#admin-home .account-actions {
-  margin-top: 1rem;
+#operator > header {
+  align-items: center;
+  gap: .35rem .75rem;
+  padding-block: .35rem .5rem;
+  border-bottom: 1px solid var(--line);
+}
+
+#operator > header > div {
+  min-width: 0;
+  max-width: 100%;
+}
+
+#operator-title {
+  display: block;
+  font: 650 clamp(1.15rem, 3vw, 1.55rem)/1.2 var(--font-ui);
+  letter-spacing: normal;
+  overflow-wrap: anywhere;
+  text-shadow: none;
+}
+
+#operator-area:empty, #operator-limits:empty, .operator-content > .account-feedback:empty {
+  display: none;
+}
+
+#operator .account-actions {
+  gap: .35rem;
+}
+
+#operator #ui-language {
+  width: auto;
+}
+
+#operator .account-actions button {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+#operator .account-surface-picker select {
+  max-width: 100%;
+  min-height: var(--control-size);
+}
+
+main.operator-content {
+  gap: .35rem;
+  padding-block-start: max(.45rem, env(safe-area-inset-top));
 }
 
 .account-feedback {
@@ -289,4 +332,142 @@
 .surface-grant-elements {
   display: grid;
   gap: .35rem;
+}
+
+[data-account-page="accounts"] .account-content {
+  max-width: 48rem;
+  gap: .65rem;
+}
+
+#accounts-admin {
+  display: grid;
+  gap: .65rem;
+}
+
+.admin-disclosure {
+  padding-block: .35rem;
+}
+
+.admin-disclosure > summary {
+  padding-block: .7rem;
+  min-height: var(--control-size);
+  cursor: pointer;
+  font-weight: 650;
+}
+
+.admin-disclosure[open] {
+  padding-bottom: 1rem;
+}
+
+.admin-disclosure .account-editor,
+.user-editor-slot .account-editor {
+  display: grid;
+  gap: .8rem;
+}
+
+#user-list > li {
+  display: block;
+  padding: 0;
+}
+
+#user-list .user-summary {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr)) .55rem;
+  align-items: baseline;
+  gap: .25rem .7rem;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  min-height: var(--control-size);
+  padding: .65rem .45rem;
+  text-align: start;
+  overflow-wrap: anywhere;
+  color: var(--text);
+  border: 0;
+  background: transparent;
+}
+
+#user-list button.user-summary::after {
+  content: "";
+  align-self: center;
+  width: .4rem;
+  height: .4rem;
+  border: solid var(--muted);
+  border-width: 1.5px 1.5px 0 0;
+  transform: rotate(45deg);
+}
+
+#user-list button.user-summary[aria-expanded="true"]::after {
+  transform: rotate(135deg);
+}
+
+#user-list button.user-summary:hover,
+#user-list button.user-summary[aria-expanded="true"] {
+  background: var(--surface-hover);
+}
+
+.user-summary span {
+  color: var(--muted);
+  font-weight: 400;
+  font-size: .9rem;
+}
+
+.user-editor-slot:not(:empty) .account-editor {
+  margin: 0 0 .75rem;
+  padding: .85rem .5rem;
+  background: var(--surface-deep);
+}
+
+#new-user-slot:has(#user-form:not([hidden])) {
+  margin-top: .75rem;
+}
+
+.user-editor-slot .account-feedback:not(:empty) {
+  padding-bottom: .65rem;
+}
+
+.account-scope {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: baseline;
+  gap: .3rem .8rem;
+  margin: .25rem 0;
+  font-size: .9rem;
+}
+
+.account-scope dt {
+  color: var(--muted);
+}
+
+.account-scope dd {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.output-choices, .user-grant-group .surface-grant-elements {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 7rem), 1fr));
+  gap: .2rem .55rem;
+}
+
+#user-surface-field .user-grant-group {
+  padding: .35rem .65rem;
+  border: 1px solid var(--line);
+}
+
+.user-grant-group legend {
+  margin: 0;
+  padding: 0 .25rem;
+  overflow-wrap: anywhere;
+}
+
+#delete-user {
+  margin-inline-start: auto;
+}
+
+@media (max-width: 30rem) {
+  #user-list .user-summary {
+    gap: .25rem .4rem;
+  }
 }

@@ -1,9 +1,9 @@
 import { formatMessage, initLanguage, language, languageLink, locale } from "./i18n.js";
 import { storedDbStep } from "./db-steps.js";
+import { bindSignOut, rememberLoginName, sessionHome } from "./account-session.js";
 
 const messages = {
   "DSP408 · Sign in": "DSP408 · Anmelden",
-  "DSP408 · Accounts and areas": "DSP408 · Konten und Bereiche",
   "DSP408 · Control surfaces": "DSP408 · Bedienoberflächen",
   "DSP408 · Volume": "DSP408 · Lautstärke",
   "Sign in": "Anmelden",
@@ -14,8 +14,14 @@ const messages = {
   "Administration": "Verwaltung",
   "Control panel": "Bedienkonsole",
   "Control surfaces": "Bedienoberflächen",
-  "Accounts and areas": "Konten und Bereiche",
-  "Accounts": "Konten",
+  "DSP408 · Users": "DSP408 · Benutzer",
+  "Users": "Benutzer",
+  "Published control surfaces": "Veröffentlichte Bedienoberflächen",
+  "New password": "Neues Passwort",
+  "Account enabled": "Konto aktiviert",
+  "Outputs": "Ausgänge",
+  "Choose at least one output.": "Wähle mindestens einen Ausgang aus.",
+  "Could not load control surfaces.": "Die Bedienoberflächen konnten nicht geladen werden.",
   "Areas": "Bereiche",
   "Area": "Bereich",
   "Area ID": "Bereichs-ID",
@@ -32,20 +38,9 @@ const messages = {
   "Administrator": "Administration",
   "Router administrator": "Router-Administratorkonto",
   "Permissions": "Rechte",
-  "Enabled": "Aktiv",
   "Disabled": "Deaktiviert",
   "New account": "Neues Konto",
   "New area": "Neuer Bereich",
-  "Edit permissions": "Rechte ändern",
-  "Edit permissions for {0}": "Rechte für {0} ändern",
-  "Set password": "Passwort setzen",
-  "Set password for {0}": "Passwort für {0} setzen",
-  "Deactivate": "Deaktivieren",
-  "Deactivate {0}": "{0} deaktivieren",
-  "Activate": "Aktivieren",
-  "Activate {0}": "{0} aktivieren",
-  "Surface permissions": "Oberflächenfreigaben",
-  "Surface permissions for {0}": "Oberflächenfreigaben für {0}",
   "Edit area": "Bereich bearbeiten",
   "Edit": "Bearbeiten",
   "Edit {0}": "{0} bearbeiten",
@@ -54,8 +49,6 @@ const messages = {
   "Delete account {0}?": "Konto {0} löschen?",
   "Delete area {0}?": "Bereich {0} löschen?",
   "Save account": "Konto speichern",
-  "Save permissions": "Rechte speichern",
-  "Save password": "Passwort speichern",
   "Save area": "Bereich speichern",
   "Cancel": "Abbrechen",
   "Choose an area": "Bereich auswählen",
@@ -96,18 +89,11 @@ const messages = {
   "Saving …": "Wird gespeichert …",
   "Account saved.": "Konto gespeichert.",
   "Account saved. Its surface permissions still need to be saved.": "Konto gespeichert. Seine Oberflächenfreigaben müssen noch gespeichert werden.",
-  "Ask another administrator to change your permissions and assign a surface.": "Bitte einen anderen Admin, deine Rechte zu ändern und dir eine Oberfläche zuzuweisen.",
-  "Choose at least one element for this account.": "Wähle mindestens ein Element für dieses Konto aus.",
-  "Password updated.": "Passwort geändert.",
-  "Account deactivated.": "Konto deaktiviert.",
-  "Account activated.": "Konto aktiviert.",
   "Area saved.": "Bereich gespeichert.",
   "Account deleted.": "Konto gelöscht.",
   "Area deleted.": "Bereich gelöscht.",
   "The change was saved. Refresh the lists to see it.": "Die Änderung wurde gespeichert. Aktualisiere die Listen, um sie anzuzeigen.",
   "Could not save the account.": "Das Konto konnte nicht gespeichert werden.",
-  "Could not set the password.": "Das Passwort konnte nicht gesetzt werden.",
-  "Could not update the account status.": "Der Kontostatus konnte nicht geändert werden.",
   "Could not save the area.": "Der Bereich konnte nicht gespeichert werden.",
   "Could not delete the account.": "Das Konto konnte nicht gelöscht werden.",
   "Could not delete the area. The area may still be assigned to an account.": "Der Bereich konnte nicht gelöscht werden. Möglicherweise ist er noch einem Konto zugewiesen.",
@@ -193,49 +179,20 @@ async function session() {
 }
 
 function routeSession(current) {
-  if (current.role === "tech") go("./devices.html?account=1");
-  else if (current.role !== "admin") go("./operator.html");
-  else go("./");
+  go(sessionHome(current.role));
 }
 
 function activeUser(current) {
-  byId("signed-in").textContent = tr("Signed in as {0}", current.username);
-  byId("sign-out").addEventListener("click", async event => {
-    const button = event.currentTarget;
-    button.disabled = true;
-    show("Signing out …");
-    try {
-      await account("logout", {});
-      go("./");
-    } catch (error) {
-      problem(error, "Could not sign out.");
-      button.disabled = false;
-    }
-  });
+  bindSignOut(byId("sign-out"), current, () => account("logout", {}), error => problem(error, "Could not sign out."));
 }
 
 async function login() {
   const form = byId("login");
   const fields = form.querySelector("fieldset");
   const entered = form.elements;
-  const menu = new URLSearchParams(location.search).get("view") === "menu";
-  function showSession(current) {
-    const admin = current.role === "admin";
-    if (admin || (menu && current.role === "tech")) {
-      byId("login-panel").hidden = true;
-      byId("admin-home").hidden = false;
-      byId("admin-title").textContent = tr(admin ? "Administration" : "Account");
-      byId("manage-accounts").hidden = !admin;
-      activeUser(current);
-      show();
-    } else {
-      routeSession(current);
-    }
-  }
-
   show("Checking sign-in …");
   try {
-    showSession(await session());
+    routeSession(await session());
     return;
   } catch (error) {
     show(error.httpStatus === 401 ? "" : "Could not check the sign-in.", error.httpStatus !== 401);
@@ -246,9 +203,11 @@ async function login() {
     fields.disabled = true;
     show("Signing in …");
     try {
-      const current = await account("login", body);
+      const result = await account("login", body);
+      const current = validSession(result) ? result : await session();
+      rememberLoginName(current, body.username);
       form.reset();
-      showSession(validSession(current) ? current : await session());
+      routeSession(current);
     } catch (error) {
       if (error.httpStatus === 401) show("Invalid username or password.", true);
       else problem(error, "Could not sign in.");
@@ -288,12 +247,13 @@ async function operator(current) {
     document.title = tr("DSP408 · Control surfaces");
     byId("operator").hidden = false;
     byId("operator-title").textContent = tr("Control surfaces");
+    byId("operator").querySelector("header").after(feedback);
     byId("operator-channels").hidden = byId("refresh").hidden = true;
     root.hidden = false;
     activeUser(current);
     show();
     await mountSurfaceOperator(root, { api, onUnauthorized: () => go("./"),
-      sessionTools: byId("sign-out"), sessionStatus: feedback });
+      heading: byId("operator-title") });
     return;
   }
   if (current.role !== "volume" && current.role !== "read") {
@@ -555,117 +515,189 @@ async function admin(current) {
   const newUser = byId("new-user");
   const newArea = byId("new-area");
   const reload = byId("reload-accounts");
-  const { mountFirstSurface, mountSurfaceAdmin } = await import("./accounts-surfaces.js");
-  const firstSurface = mountFirstSurface(byId("user-surface-field"));
-  let users = [];
-  let areas = [];
-  let devices = [];
-  let busy = false;
-  let surfaceAdmin;
-  let userMode = "new";
-  let editedRole;
+  const editorSlot = document.createElement("div");
+  editorSlot.className = "user-editor-slot";
+  editorSlot.append(userForm);
+  byId("new-user-slot").append(editorSlot);
+  const { mountUserGrants, mountSurfaceAdmin } = await import("./accounts-surfaces.js");
+  const grants = mountUserGrants(byId("user-surface-field"));
+  const catalog = mountSurfaceAdmin(byId("surface-admin"), { account, openLogin: () => go("./"), reloadCatalog });
+  const rows = new Map();
+  let users = [], areas = [], devices = [];
+  let editing = null, busy = false;
 
   function userAreas(value = userFields.area.value) {
-    const { role } = userFields;
-    const showPermissions = userMode !== "password";
-    const visible = showPermissions && role.value !== "admin" && role.value !== "surface";
-    byId("user-area-field").hidden = !visible;
-    byId("user-surface-field").hidden = !showPermissions || role.value !== "surface" || editedRole === "surface";
-    userFields.area.disabled = !visible;
-    userFields.area.required = visible;
+    const role = userFields.role.value;
+    const scoped = ["read", "tech", "volume"].includes(role);
+    byId("user-area-field").hidden = !scoped;
+    byId("user-surface-field").hidden = role !== "surface";
+    userFields.area.disabled = !scoped;
+    userFields.area.required = scoped;
     const eligible = areas.filter(area => {
-      if (role.value === "tech") return area.channels === "*";
-      if (role.value === "volume") return channelsIn(area).every(id => outputId.test(id)) && channelsIn(area).length > 0;
-      return visible;
+      if (role === "tech") return area.channels === "*";
+      if (role === "volume") return channelsIn(area).length > 0 && channelsIn(area).every(id => outputId.test(id));
+      return scoped;
     });
     userFields.area.replaceChildren(option("", tr("Choose an area")),
       ...eligible.map(area => option(area.id, area.name)));
     userFields.area.value = eligible.some(area => area.id === value) ? value : "";
-    byId("user-new-area").hidden = !visible || Boolean(eligible.length);
-    const hint = role.value === "tech" ? "Technicians need an area with all channels (*)."
-      : role.value === "volume" ? "Volume accounts need an area with a list of outputs." : "";
+    byId("user-new-area").hidden = !scoped;
+    const hint = role === "tech" ? "Technicians need an area with all channels (*)."
+      : role === "volume" ? "Volume accounts need an area with a list of outputs." : "";
     byId("user-area-hint").textContent = tr(hint);
+    showScope();
+  }
+
+  function showScope() {
+    const area = areas.find(item => item.id === userFields.area.value);
+    const visible = Boolean(area && userFields.role.value === "volume");
+    byId("user-volume-scope").hidden = !visible;
+    if (visible) {
+      byId("user-outputs").textContent = channelsIn(area).join(", ");
+      byId("user-min").textContent = db(gainLimit(area.min_gain));
+      byId("user-max").textContent = db(gainLimit(area.max_gain));
+    }
   }
 
   function areaDevices(value = areaFields.device.value) {
     areaFields.device.replaceChildren(option("", tr("Choose a device")),
       ...devices.map(device => option(device.id, device.label)));
-    areaFields.device.value = devices.some(device => device.id === value) ? value : "";
+    const single = areaForm.parentNode === editorSlot && devices.length === 1;
+    byId("area-device-field").hidden = single;
+    areaFields.device.value = single ? devices[0].id : devices.some(device => device.id === value) ? value : "";
   }
 
-  function editUser(user, mode = user ? "rights" : "new") {
-    if (busy) return;
-    userMode = mode;
-    editedRole = user?.role;
+  function newAreaId(name) {
+    const stem = name.toLowerCase().normalize("NFKD").replace(/\p{M}/gu, "").replace(/ß/g, "ss")
+      .replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "area";
+    const taken = new Set(areas.map(item => item.id));
+    for (let count = 1; ; count++) {
+      const suffix = count === 1 ? "" : "-" + count;
+      const id = stem.slice(0, 24 - suffix.length).replace(/-+$/, "") + suffix;
+      if (!taken.has(id)) return id;
+    }
+  }
+
+  function closeArea() {
+    const inline = areaForm.parentNode === editorSlot;
+    areaForm.reset();
+    areaForm.hidden = true;
+    byId("areas-admin").append(areaForm);
+    byId("save-user").disabled = false;
+    return inline;
+  }
+
+  function placeEditor() {
+    const row = editing && rows.get(editing.username);
+    const trigger = row ?? newUser;
+    if (row) row.after(editorSlot);
+    else byId("new-user-slot").append(editorSlot);
+    for (const button of [newUser, ...rows.values()]) {
+      button.setAttribute("aria-expanded", String(!userForm.hidden && button === trigger));
+    }
+    return trigger;
+  }
+
+  function closeUser() {
+    if (areaForm.parentNode === editorSlot) closeArea();
+    const trigger = editing && rows.get(editing.username);
     userForm.reset();
-    firstSurface.reset();
-    userForm.hidden = false;
+    userForm.hidden = true;
+    editing = null;
+    content.before(feedback);
+    placeEditor();
+    return trigger ?? newUser;
+  }
+
+  function editUser(user) {
+    if (busy) return;
+    if (!userForm.hidden && (user?.username ?? null) === (editing?.username ?? null)) {
+      closeUser().focus();
+      return;
+    }
+    closeUser();
+    editing = user ?? null;
+    const self = user?.username === current.username;
     userFields.username.readOnly = Boolean(user);
     userFields.username.value = user?.username ?? "";
     userFields.role.value = user?.role ?? "read";
-    userFields.role.disabled = byId("user-role-field").hidden = mode === "password";
-    userFields.password.disabled = byId("user-password-field").hidden = mode === "rights";
-    byId("user-editor-title").textContent = tr(mode === "password" ? "Set password" : user ? "Edit permissions" : "New account");
-    byId("save-user").textContent = tr(mode === "password" ? "Save password" : user ? "Save permissions" : "Save account");
+    userFields.role.disabled = self;
+    userFields.password.required = !user;
+    userFields.enabled.checked = user?.enabled ?? true;
+    userFields.enabled.disabled = self;
+    byId("user-password-label").textContent = tr(user ? "New password" : "Password");
+    byId("user-editor-title").textContent = user ? tr("Edit {0}", user.username) : tr("New account");
+    byId("delete-user").hidden = !user || self;
+    if (user) byId("delete-user").setAttribute("aria-label", tr("Delete {0}", user.username));
+    grants.edit(user?.username ?? "");
+    userForm.hidden = false;
+    placeEditor();
     userAreas(user?.area ?? "");
-    (mode === "password" ? userFields.password : user ? userFields.role : userFields.username).focus();
+    editorSlot.append(feedback);
+    show();
+    (user ? (self ? userFields.password : userFields.role) : userFields.username).focus();
   }
 
-  function editArea(area) {
+  function editArea(area, inline = false) {
     if (busy) return;
-    areaForm.reset();
+    closeArea();
+    if (inline) {
+      editorSlot.append(areaForm);
+      byId("save-user").disabled = true;
+    }
     areaForm.hidden = false;
     areaFields.id.readOnly = Boolean(area);
+    byId("area-id-field").hidden = areaFields.id.disabled = inline;
     areaFields.id.value = area?.id ?? "";
     areaFields.name.value = area?.name ?? "";
-    areaFields.channels.value = area?.channels ?? "";
+    const role = inline ? userFields.role.value : "";
+    byId("area-outputs").hidden = role !== "volume";
+    byId("area-channel-field").hidden = areaFields.channels.disabled = role === "volume";
+    areaFields.channels.readOnly = role === "tech";
+    areaFields.channels.value = area?.channels ?? (role === "tech" ? "*" : "");
     areaFields.min_gain.value = area?.min_gain ?? "-60";
     areaFields.max_gain.value = area?.max_gain ?? "0";
     byId("area-editor-title").textContent = tr(area ? "Edit area" : "New area");
     areaDevices(area?.device ?? "");
-    (area ? areaFields.name : areaFields.id).focus();
+    areaForm.after(feedback);
+    show();
+    (inline || area ? areaFields.name : areaFields.id).focus();
   }
 
-  function closeEditor(form, focus) {
-    form.reset();
-    form.hidden = true;
-    focus.focus();
-  }
-
-  async function load() {
-    const [userData, areaData, registry] = await Promise.all([account("users"), account("areas"), api("/devices")]);
-    if (![userData.users, areaData.areas, registry.devices].every(Array.isArray)) throw new Error("Invalid account data.");
-    users = userData.users;
-    areas = areaData.areas;
-    devices = registry.devices;
-    userAreas();
-    areaDevices();
-    await surfaceAdmin?.setAccountData({ users, areas });
+  function renderUsers() {
     const namedAdmin = users.some(user => user.username === "admin" && !user.bootstrap);
-    if (users.some(user => user.bootstrap && user.username === current.username)) {
-      byId("signed-in").textContent = tr("Signed in as {0}", namedAdmin ? current.username : "admin");
-    }
-    userList.replaceChildren();
-    for (const user of users) {
-      const area = areas.find(item => item.id === user.area);
-      const state = user.enabled ? "Enabled" : "Disabled";
-      const description = user.bootstrap ? [tr("Router administrator")] : [tr(roleNames[user.role]), tr(state)];
-      if (area) description.push(area.name);
-      const actions = user.bootstrap ? [] : [
-        ["Edit permissions", "Edit permissions for {0}", user.username, () => editUser(user)],
-        ["Set password", "Set password for {0}", user.username, () => editUser(user, "password")],
-        ...(user.role === "surface" ? [["Surface permissions", "Surface permissions for {0}", user.username,
-          () => { if (!busy) surfaceAdmin?.focusGrant(user.username); }]] : []),
-        user.enabled ? ["Deactivate", "Deactivate {0}", user.username, () => switchAccount(user, false)]
-          : ["Activate", "Activate {0}", user.username, () => switchAccount(user, true)],
-        ["Delete", "Delete {0}", user.username, () => {
-          if (!busy && confirm(tr("Delete account {0}?", user.username))) {
-            mutate("users", { action: "delete", username: user.username }, "Account deleted.", "Could not delete the account.");
-          }
-        }],
-      ];
-      listEntry(userList, user.bootstrap && !namedAdmin ? "admin" : user.username, description.join(" · "), actions);
-    }
+    rows.clear();
+    const items = users.map(user => {
+      const row = document.createElement("li");
+      const summary = document.createElement(user.bootstrap ? "div" : "button");
+      summary.className = "user-summary";
+      const username = document.createElement("strong");
+      username.textContent = user.bootstrap && !namedAdmin ? "admin" : user.username;
+      const role = document.createElement("span");
+      role.textContent = tr(user.bootstrap ? "Router administrator" : roleNames[user.role]);
+      if (!user.enabled) role.textContent += " · " + tr("Disabled");
+      const area = document.createElement("span");
+      const ids = user.role === "surface" ? grants.assignedAreas(user.username) : [user.area];
+      area.textContent = ids.filter(Boolean).map(id => areas.find(item => item.id === id)?.name ?? id).join(", ") || "—";
+      summary.append(username, role, area);
+      if (!user.bootstrap) {
+        summary.type = "button";
+        summary.setAttribute("aria-label", tr("Edit {0}", user.username));
+        role.id = "user-summary-role-" + user.username;
+        area.id = "user-summary-area-" + user.username;
+        summary.setAttribute("aria-describedby", role.id + " " + area.id);
+        summary.setAttribute("aria-controls", userForm.id);
+        summary.addEventListener("click", () => editUser(user));
+        rows.set(user.username, summary);
+      }
+      row.append(summary);
+      return row;
+    });
+    userList.replaceChildren(...items);
+    placeEditor();
+  }
+
+  function renderAreas() {
     areaList.replaceChildren();
     byId("no-areas").hidden = Boolean(areas.length);
     for (const area of areas) {
@@ -676,11 +708,40 @@ async function admin(current) {
         ["Edit", "Edit {0}", area.name, () => editArea(area)],
         ["Delete", "Delete {0}", area.name, () => {
           if (!busy && confirm(tr("Delete area {0}?", area.name))) {
-            mutate("areas", { action: "delete", id: area.id }, "Area deleted.",
+            void mutate("areas", { action: "delete", id: area.id }, "Area deleted.",
               "Could not delete the area. The area may still be assigned to an account.");
           }
         }],
       ]);
+    }
+  }
+
+  async function reloadCatalog() {
+    const [surfaces, access] = await Promise.all([account("surfaces"), account("surface-grants")]);
+    if (![surfaces.surfaces, access.grants].every(Array.isArray)) throw new Error("Could not load control surfaces.");
+    grants.setCatalog(surfaces.surfaces, access.grants);
+    catalog.setCatalog(surfaces.surfaces, areas);
+    renderUsers();
+  }
+
+  async function load() {
+    const [userData, areaData, registry] = await Promise.all([account("users"), account("areas"), api("/devices")]);
+    if (![userData.users, areaData.areas, registry.devices].every(Array.isArray)) throw new Error("Invalid account data.");
+    users = userData.users;
+    areas = areaData.areas;
+    devices = registry.devices;
+    if (editing && !users.some(user => user.username === editing.username)) closeUser();
+    userAreas();
+    areaDevices();
+    renderAreas();
+    try {
+      await reloadCatalog();
+    } catch (error) {
+      // User and area management remain available when the surface catalog is offline.
+      if (error.httpStatus === 401) throw error;
+      renderUsers();
+      content.hidden = false;
+      throw new Error("Could not load control surfaces.");
     }
     content.hidden = false;
   }
@@ -688,9 +749,8 @@ async function admin(current) {
   function setBusy(value) {
     busy = value;
     content.setAttribute("aria-busy", String(value));
+    content.inert = value;
     reload.disabled = value;
-    userForm.querySelector("fieldset").disabled = value;
-    areaForm.querySelector("fieldset").disabled = value;
   }
 
   async function refresh() {
@@ -707,89 +767,143 @@ async function admin(current) {
     }
   }
 
-  function switchAccount(user, enabled) {
-    void mutate("users", { action: "enabled", username: user.username, enabled: enabled ? "1" : "0" },
-      enabled ? "Account activated." : "Account deactivated.", "Could not update the account status.");
-  }
-
-  async function mutate(resource, payload, success, failure, initialGrant) {
+  async function mutate(resource, payload, success, failure) {
     if (busy) return;
     setBusy(true);
     show("Saving …");
     try {
-      await account(resource, payload);
-      if (resource === "users" && payload.action !== "enabled" &&
-          (payload.action === "save" || userFields.username.value === payload.username)) {
-        closeEditor(userForm, newUser);
+      try {
+        await account(resource, payload);
+      } catch (error) {
+        const autoId = resource === "areas" && payload.action === "create" && areaForm.parentNode === editorSlot;
+        if (!autoId || error.httpStatus !== 409 || error.message !== "This area ID is already in use.") throw error;
+        // A concurrent creation took our proposed ID. Keep both drafts and use the next available ID.
+        const data = await account("areas");
+        if (!Array.isArray(data.areas)) throw error;
+        areas = data.areas;
+        payload.id = newAreaId(payload.name);
+        await account(resource, payload);
       }
-      if (resource === "areas" && (payload.action === "save" || areaFields.id.value === payload.id)) {
-        closeEditor(areaForm, newArea);
-      }
-      let pendingGrant;
-      if (initialGrant) {
-        try {
-          await account("surface-grants", { action: "save", username: payload.username,
-            id: initialGrant.id, widgets: initialGrant.widgets.join(",") });
-        } catch (error) {
-          if (error.httpStatus === 401) {
-            go("./");
-            return;
-          }
-          pendingGrant = initialGrant;
-        }
+      let focus;
+      if (resource === "users") {
+        closeUser();
+        focus = newUser;
+      } else if (payload.action !== "delete" || areaFields.id.value === payload.id) {
+        const inline = closeArea();
+        focus = inline ? userFields.area : newArea;
+        if (inline) editorSlot.append(feedback);
+        else byId("areas-admin").append(feedback);
       }
       try {
         await load();
-        if (pendingGrant) {
-          surfaceAdmin?.focusGrant(payload.username, pendingGrant);
-          show("Account saved. Its surface permissions still need to be saved.", true);
-        } else show(success);
+        if (focus === userFields.area) userAreas(payload.id);
+        show(success);
       } catch (error) {
-        problem(error, pendingGrant ? "Account saved. Its surface permissions still need to be saved."
-          : "The change was saved. Refresh the lists to see it.");
+        problem(error, "The change was saved. Refresh the lists to see it.");
       }
+      setBusy(false);
+      focus?.focus();
     } catch (error) {
+      setBusy(false);
       problem(error, failure);
+    }
+  }
+
+  async function saveUser() {
+    if (busy || areaForm.parentNode === editorSlot) return;
+    const username = userFields.username.value.trim();
+    const password = userFields.password.value;
+    const role = userFields.role.value;
+    const area = userFields.area.disabled ? "" : userFields.area.value;
+    const enabled = userFields.enabled.checked;
+    if (!usernameId.test(username)) {
+      return invalid(userFields.username, "Use letters or digits, followed by up to 31 letters, digits, dots, hyphens or underscores.");
+    }
+    if (!editing && (["dsp", "admin"].includes(username) || users.some(user => user.username === username))) {
+      return invalid(userFields.username, "This username is already in use.");
+    }
+    if (encoder.encode(password).length > 256) return invalid(userFields.password, "Enter a password of at most 256 UTF-8 bytes.");
+    if (editing?.username === current.username && (role !== "admin" || !enabled)) {
+      return show("This action is outside your account permissions.", true);
+    }
+    const rightsChanged = !editing || role !== editing.role || area !== (editing.area ?? "");
+    const statusChanged = !editing || enabled !== editing.enabled;
+    const draft = role === "surface" ? grants.changes() : [];
+    let payload;
+    if (rightsChanged || (statusChanged && password)) {
+      payload = { action: editing ? "save" : "create", username, role, area };
+      if (password) payload.password = password;
+      if (statusChanged) payload.enabled = enabled ? "1" : "0";
+    } else if (statusChanged) payload = { action: "enabled", username, enabled: enabled ? "1" : "0" };
+    else if (password) payload = { action: "password", username, password };
+
+    setBusy(true);
+    show("Saving …");
+    try {
+      if (payload) {
+        await account("users", payload);
+        const record = { username, role, area, enabled };
+        if (!editing) {
+          editing = record;
+          users.push(record);
+        } else {
+          Object.assign(editing, record);
+        }
+        userFields.username.readOnly = true;
+        userFields.password.value = "";
+        userFields.password.required = false;
+        byId("user-password-label").textContent = tr("New password");
+        byId("user-editor-title").textContent = tr("Edit {0}", username);
+        byId("delete-user").hidden = username === current.username;
+        byId("delete-user").setAttribute("aria-label", tr("Delete {0}", username));
+        renderUsers();
+      }
+      for (const change of draft) {
+        const body = { action: change.widgets.length ? "save" : "delete", username, id: change.id };
+        if (change.widgets.length) body.widgets = change.widgets.join(",");
+        try {
+          await account("surface-grants", body);
+        } catch (error) {
+          if (error.httpStatus === 401) go("./");
+          else show("Account saved. Its surface permissions still need to be saved.", true);
+          return;
+        }
+        grants.saved(username, change);
+      }
+      closeUser();
+      try {
+        await load();
+        show("Account saved.");
+      } catch (error) {
+        problem(error, "The change was saved. Refresh the lists to see it.");
+      }
+      setBusy(false);
+      (rows.get(username) ?? newUser).focus();
+    } catch (error) {
+      problem(error, "Could not save the account.");
     } finally {
       setBusy(false);
+      if (!userForm.hidden) byId("save-user").focus();
     }
   }
 
   userForm.addEventListener("submit", event => {
     event.preventDefault();
-    const username = userFields.username.value.trim();
-    const { role, area, password } = userFields;
-    if (!usernameId.test(username)) {
-      return invalid(userFields.username, "Use letters or digits, followed by up to 31 letters, digits, dots, hyphens or underscores.");
-    }
-    if (userMode === "new" && (["dsp", "admin"].includes(username) || users.some(user => user.username === username))) {
-      return invalid(userFields.username, "This username is already in use.");
-    }
-    if (encoder.encode(password.value).length > 256) return invalid(password, "Enter a password of at most 256 UTF-8 bytes.");
-    if (userMode === "password") {
-      void mutate("users", { action: "password", username, password: password.value }, "Password updated.", "Could not set the password.");
-      return;
-    }
-    const grant = byId("user-surface-field").hidden ? undefined : firstSurface.selection();
-    if (grant && !grant.widgets.length) return show("Choose at least one element for this account.", true);
-    if (grant && username === current.username) {
-      return show("Ask another administrator to change your permissions and assign a surface.", true);
-    }
-    mutate("users", {
-      action: "save", username, role: role.value, area: area.disabled ? "" : area.value,
-      ...(userMode === "new" ? { enabled: "1", password: password.value } : {}),
-    }, "Account saved.", "Could not save the account.", grant);
+    void saveUser();
   });
 
   areaForm.addEventListener("submit", event => {
     event.preventDefault();
     const { id, name, device, channels, min_gain: min, max_gain: max } = areaFields;
-    const key = id.value.trim();
     const label = name.value.trim();
-    const allowed = channels.value.split(",").map(channel => channel.trim());
+    const key = id.disabled ? newAreaId(label) : id.value.trim();
+    const outputs = byId("area-outputs");
+    const allowed = outputs.hidden ? channels.value.split(",").map(channel => channel.trim()) :
+      [...outputs.querySelectorAll("input:checked")].map(input => input.value);
     if (!areaId.test(key)) return invalid(id, "Use lowercase letters or digits, followed by up to 23 lowercase letters, digits or hyphens.");
     if (!id.readOnly && areas.some(area => area.id === key)) return invalid(id, "This area ID is already in use.");
     if (!label || encoder.encode(label).length > 80) return invalid(name, "Enter a name of at most 80 UTF-8 bytes.");
+    if (!allowed.length) return invalid(outputs.querySelector("input"), "Choose at least one output.");
     if (!(allowed.length === 1 && allowed[0] === "*") &&
         (new Set(allowed).size !== allowed.length || allowed.some(channel => !channelId.test(channel)))) {
       return invalid(channels, "Enter each channel once or use *.");
@@ -798,25 +912,45 @@ async function admin(current) {
     if (!decimal.test(min.value)) return invalid(min, "Use decimal numbers for the volume limits.");
     if (!decimal.test(max.value)) return invalid(max, "Use decimal numbers for the volume limits.");
     if (min.valueAsNumber > max.valueAsNumber) return invalid(min, "Minimum volume cannot exceed maximum volume.");
-    mutate("areas", {
-      action: "save", id: key, name: label, device: device.value, channels: allowed.join(","),
-      min_gain: min.value, max_gain: max.value,
-    }, "Area saved.", "Could not save the area.");
+    void mutate("areas", { action: id.readOnly ? "save" : "create", id: key, name: label, device: device.value, channels: allowed.join(","),
+      min_gain: min.value, max_gain: max.value }, "Area saved.", "Could not save the area.");
   });
 
-  userFields.role.addEventListener("change", () => userAreas());
+  for (let i = 1; i <= 8; i++) {
+    const label = document.createElement("label");
+    label.className = "account-check";
+    const input = document.createElement("input");
+    input.type = "checkbox";
+    input.value = "Out" + i;
+    label.append(input, input.value);
+    byId("area-outputs").querySelector(".output-choices").append(label);
+  }
+
+  userFields.role.addEventListener("change", () => {
+    if (areaForm.parentNode === editorSlot) closeArea();
+    userAreas();
+  });
+  userFields.area.addEventListener("change", showScope);
   newUser.addEventListener("click", () => editUser());
   newArea.addEventListener("click", () => editArea());
-  byId("user-new-area").addEventListener("click", () => editArea());
-  byId("cancel-user").addEventListener("click", () => closeEditor(userForm, newUser));
-  byId("cancel-area").addEventListener("click", () => closeEditor(areaForm, newArea));
+  byId("user-new-area").addEventListener("click", () => editArea(null, true));
+  byId("cancel-user").addEventListener("click", () => closeUser().focus());
+  byId("cancel-area").addEventListener("click", () => {
+    if (closeArea()) {
+      editorSlot.append(feedback);
+      byId("user-new-area").focus();
+    } else newArea.focus();
+    show();
+  });
+  byId("delete-user").addEventListener("click", () => {
+    if (!busy && editing && editing.username !== current.username && confirm(tr("Delete account {0}?", editing.username))) {
+      void mutate("users", { action: "delete", username: editing.username }, "Account deleted.", "Could not delete the account.");
+    }
+  });
   reload.addEventListener("click", refresh);
   byId("accounts-nav").hidden = false;
   activeUser(current);
   await refresh();
-  surfaceAdmin = mountSurfaceAdmin(byId("surface-admin"), { account, openLogin: () => go("./"),
-    onSurfaces: firstSurface.setSurfaces });
-  await surfaceAdmin.setAccountData({ users, areas });
 }
 
 async function start() {

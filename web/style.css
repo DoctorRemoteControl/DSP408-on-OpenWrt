@@ -1205,8 +1205,8 @@ h2::after {
   scroll-margin-block-start: 4.8rem;
 }
 
-.channel-fir-file {
-  display: contents;
+.channel-fir-file:not([hidden]) {
+  margin-top: .65rem;
 }
 
 .control-card h3 {

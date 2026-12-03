@@ -1,0 +1,158 @@
+// Run after 'make' with playwright-core and CHROMIUM_PATH available.
+const assert = require("node:assert/strict");
+const { spawn } = require("node:child_process");
+const { once } = require("node:events");
+const path = require("node:path");
+const { createInterface } = require("node:readline");
+const test = require("node:test");
+const { chromium } = require("playwright-core");
+
+test("native account sessions route all five roles and enforce Anna's selected outputs and −6 dB ceiling", async t => {
+  const server = spawn("python3", [path.join(__dirname, "account_browser_fixture.py")], { stdio: ["pipe", "pipe", "inherit"] });
+  const exit = once(server, "exit");
+  t.after(async () => { server.stdin.end(); await exit; });
+  const lines = createInterface({ input: server.stdout });
+  const [origin] = await Promise.race([once(lines, "line"), exit.then(() => { throw Error("Account fixture exited"); })]);
+  lines.close();
+
+  const chrome = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
+  t.after(() => chrome.close());
+  const page = await chrome.newPage({ ignoreHTTPSErrors: true, viewport: { width: 390, height: 844 } });
+  page.setDefaultTimeout(7500);
+  const errors = [];
+  page.on("pageerror", error => errors.push(error.message));
+  const password = "browser-fixture-password";
+
+  async function login(username, landing, lang = "en") {
+    await page.goto(origin + "/?lang=" + lang);
+    const form = page.locator("#login");
+    await form.getByLabel(lang === "de" ? "Benutzername" : "Username", { exact: true }).fill(username);
+    await form.getByLabel(lang === "de" ? "Passwort" : "Password", { exact: true }).fill(password);
+    await form.getByRole("button", { name: lang === "de" ? "Anmelden" : "Sign in" }).click();
+    await page.waitForURL(url => url.pathname === landing && url.searchParams.get("lang") === lang);
+    if (landing === "/devices.html") {
+      assert.equal(new URL(page.url()).searchParams.get("account"), "1");
+      await page.locator("#navigation-menu").click();
+    }
+  }
+
+  async function logout(username, lang = "en") {
+    await page.getByRole("button", { name: username + " · " + (lang === "de" ? "Abmelden" : "Sign out"), exact: true }).click();
+    await page.locator("#login input[name=username]:enabled").waitFor();
+    assert.equal((await api("account/session")).status, 401);
+  }
+
+  async function api(endpoint, form) {
+    return page.evaluate(async ({ endpoint, form }) => {
+      const method = form ? "POST" : "GET";
+      const r = await fetch("/cgi-bin/dsp/v1/" + endpoint, { method,
+        headers: { "X-HTTP-Method-Override": method }, body: form ? new URLSearchParams(form) : undefined });
+      return { status: r.status, data: await r.json() };
+    }, { endpoint, form });
+  }
+  async function seed(resource, fields) {
+    const response = await api("account/" + resource, { action: "save", ...fields });
+    assert.equal(response.status, 200, JSON.stringify(response.data));
+  }
+
+  await login("admin", "/devices.html");
+  await page.getByRole("button", { name: "Users", exact: true }).click();
+  await page.waitForURL(url => url.pathname === "/accounts.html");
+  const catalog = page.locator("#areas-admin");
+  await catalog.locator("summary").click();
+  await catalog.getByRole("button", { name: "New area", exact: true }).click();
+  const area = page.locator("#area-form");
+  await area.getByLabel("Area ID", { exact: true }).fill("booth");
+  await area.getByLabel("Name", { exact: true }).fill("Main rack");
+  await area.getByRole("combobox", { name: /^Device\b/ }).selectOption("default");
+  await area.getByLabel("Allowed channels", { exact: true }).fill("*");
+  await area.getByRole("button", { name: "Save area", exact: true }).click();
+  await area.waitFor({ state: "hidden" });
+  for (const [username, role, area] of [["Pat", "tech", "booth"], ["Alex", "read", "booth"], ["Sam", "surface", ""]]) {
+    await seed("users", { username, role, area, password, enabled: "1" });
+  }
+
+  const panel = { version: 1, id: "booth-level", name: "Booth signal", columns: 1,
+    profile: { version: 1, name: "Signal", nodes: [], bindings: [] }, scenes: [],
+    widgets: [{ id: "signal", type: "meter", label: "Booth level", channel: "Out8" }] };
+  await seed("surfaces", { id: panel.id, area: "booth", json: JSON.stringify(panel), policy: "" });
+  await seed("surface-grants", { username: "Sam", id: panel.id, widgets: "signal" });
+  await page.getByRole("button", { name: "New account", exact: true }).click();
+  const user = page.locator("#user-form");
+  await user.getByLabel("Username", { exact: true }).fill("Anna");
+  await user.getByLabel("Password", { exact: true }).fill(password);
+  await user.getByLabel("Permissions", { exact: true }).selectOption("volume");
+  await user.getByRole("button", { name: "New area", exact: true }).click();
+  assert.equal(await area.getByLabel("Area ID", { exact: true }).isVisible(), false);
+  assert.equal(await area.getByRole("combobox", { name: /^Device\b/ }).isVisible(), false);
+  await area.getByLabel("Name", { exact: true }).fill("Booth");
+  await area.getByRole("checkbox", { name: "Out8", exact: true }).check();
+  await area.getByLabel("Minimum volume (dB)").fill("-30");
+  await area.getByLabel("Maximum volume (dB)").fill("-6");
+  // A second administrator creates the next candidate after this page loaded its area list.
+  await seed("areas", { id: "booth-2", name: "Another booth", device: "default",
+    channels: "Out7", min_gain: "-60", max_gain: "-12" });
+  const creates = [];
+  const recordCreate = response => {
+    const request = response.request();
+    if (new URL(request.url()).pathname.endsWith("/account/areas") && request.method() === "POST") {
+      const form = new URLSearchParams(request.postData());
+      creates.push([form.get("action"), form.get("id"), response.status()]);
+    }
+  };
+  page.on("response", recordCreate);
+  await area.getByRole("button", { name: "Save area", exact: true }).click();
+  await page.waitForFunction(() => document.querySelector("#user-area").value === "booth-3");
+  page.off("response", recordCreate);
+  assert.deepEqual(creates, [["create", "booth-2", 409], ["create", "booth-3", 200]]);
+  assert.equal(await user.getByLabel("Username", { exact: true }).inputValue(), "Anna");
+  await user.getByRole("button", { name: "Save account", exact: true }).click();
+  const edit = page.getByRole("button", { name: "Edit Anna", exact: true });
+  await edit.waitFor();
+  await edit.click();
+  assert.equal(await user.getByLabel("Permissions", { exact: true }).inputValue(), "volume");
+  assert.equal(await user.getByLabel("Area", { exact: true }).inputValue(), "booth-3");
+  const areas = (await api("account/areas")).data.areas;
+  assert.deepEqual(areas.map(({ id, name, channels }) => [id, name, channels]).sort(),
+    [["booth", "Main rack", "*"], ["booth-2", "Another booth", "Out7"], ["booth-3", "Booth", "Out8"]]);
+  assert.equal(await user.locator("#user-outputs").innerText(), "Out8");
+  assert.equal(await user.locator("#user-max").innerText(), "−6.0 dB");
+  await logout("admin");
+
+  await login("Anna", "/operator.html");
+  await page.locator("#operator-channels .channel-id").getByText("Out8", { exact: true }).waitFor();
+  assert.deepEqual(await page.locator("#operator-channels .channel-id").allTextContents(), ["Out8"]);
+  assert.match(await page.locator("#operator-limits").innerText(), /−30\.0 dB.*−6\.0 dB/);
+  const session = (await api("account/session")).data;
+  assert.equal(session.area.max_gain, -6);
+  assert.equal((await api("account/users")).status, 403);
+  const snapshot = (await api("devices/default/cached-status")).data;
+  const gain = { channel: "Out8", value: "-5", settings_version: snapshot.settings_version, readback: "1" };
+  assert.equal((await api("devices/default/gain", gain)).status, 403);
+  assert.equal((await api("devices/default/gain", { ...gain, channel: "Out7", value: "-6" })).status, 403);
+  assert.equal((await api("devices/default/gain", { ...gain, value: "-6" })).status, 200);
+  await page.getByRole("button", { name: "Refresh", exact: true }).click();
+  await page.locator("#operator-channels .channel-gain").getByText("−6.0 dB", { exact: true }).waitFor();
+  assert.equal(await page.locator("#operator-channels .gain-up").getAttribute("aria-disabled"), "true");
+  await logout("Anna");
+
+  await login("Pat", "/devices.html", "de");
+  assert.equal(await page.getByRole("button", { name: "Benutzer", exact: true }).count(), 0);
+  assert.equal((await api("account/users")).status, 403);
+  await page.goto(origin + "/login.html?view=menu&lang=de");
+  await page.waitForURL(url => url.pathname === "/devices.html" && url.searchParams.get("lang") === "de");
+  await page.locator("#navigation-menu").click();
+  await logout("Pat", "de");
+
+  for (const name of ["Alex", "Sam"]) {
+    await login(name, "/operator.html");
+    assert.equal(await page.getByRole("button", { name: "Users", exact: true }).count(), 0);
+    if (name === "Sam") {
+      const surface = page.getByRole("region", { name: "Booth signal", exact: true }).locator('[data-surface-widget="signal"]');
+      await surface.waitFor();
+      assert.equal(await page.getByLabel("Surface", { exact: true }).isVisible(), false);
+    }
+    await logout(name);
+  }
+  assert.deepEqual(errors, []);
+});
