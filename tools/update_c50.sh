@@ -54,6 +54,17 @@ replace_from_ram() {
     cp -p "$1" "$stage/incoming" && mv -f "$stage/incoming" "$2"
 }
 
+install_from_ram() {
+    if replace_from_ram "$1" "$2"; then
+        return 0
+    fi
+    # The service is stopped. Reclaim only a release file whose exact original
+    # is already in the rollback set before retrying on a nearly full overlay.
+    rm -f -- "$stage/incoming" && [ -f "$3" ] && [ -f "$2" ] &&
+        [ ! -L "$2" ] && cmp -s "$3" "$2" &&
+        rm -f -- "$2" && replace_from_ram "$1" "$2"
+}
+
 restore_from_ram() {
     if [ -f "$2" ] && cmp -s "$1" "$2" &&
             [ "$(ls -ld "$1" | cut -c2-10)" = "$(ls -ld "$2" | cut -c2-10)" ]; then
@@ -280,7 +291,7 @@ done
 while IFS= read -r file; do
     target="$(update_target "$file")"
     if [ "$from_ram" -eq 1 ]; then
-        replace_from_ram "$unpacked/$file" "$target"
+        install_from_ram "$unpacked/$file" "$target" "$backups/$file"
     else
         mv -f "$stage/new/$file" "$target"
     fi

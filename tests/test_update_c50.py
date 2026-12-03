@@ -630,6 +630,45 @@ class UpdateTest(unittest.TestCase):
         run_update(command, verify)
         verify()
 
+    def test_ram_update_reuses_space_of_a_verified_old_file_and_restores_it_on_failure(self):
+        base, init = self.service()
+        binary = base / "dsp408-info"
+        binary.write_bytes(b"old executable")
+        binary.chmod(0o751)
+        transaction = self.transaction(base, init)
+        # Simulate flash that fits either executable, but never both at once.
+        limit = """cp() {
+            case "$3" in
+                */new/*) return 1 ;;
+                */incoming) case "$2" in
+                    */dsp408-info) if [ -e "BASE_PATH/dsp408-info" ]; then
+                        echo partial > "$3"
+                        return 1
+                    fi ;;
+                esac ;;
+            esac
+            command cp "$@"
+        }
+        . "$0"
+        """.replace("BASE_PATH", str(base))
+        command = [*transaction[:2], "-c", limit, *transaction[2:]]
+
+        def ready():
+            self.assertTrue(binary.read_bytes().startswith(b"#!/bin/sh"))
+            self.assertEqual((base / "www/app.js").read_bytes(), b"new")
+
+        def reject():
+            ready()
+            raise ValueError("readiness failed")
+
+        with self.assertRaisesRegex(ValueError, "readiness failed"):
+            run_update(command, reject)
+        self.assertEqual(binary.read_bytes(), b"old executable")
+        self.assertEqual(binary.stat().st_mode & 0o777, 0o751)
+        self.assertEqual((base / "www/app.js").read_bytes(), b"old")
+        run_update(command, ready)
+        ready()
+
     def test_rollback_copies_the_original_when_a_hard_link_is_unavailable(self):
         base, init = self.service()
         app = base / "www/app.js"
