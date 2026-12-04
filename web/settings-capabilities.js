@@ -5,6 +5,11 @@ export function routerFir(device) {
     (!device.firmware && device.cachedSettings));
 }
 
+export function canReadFirBackup(device, channel) {
+  if (device.host) return device.canRead("fir-backup", channel);
+  return routerFir(device) && device.firmware === "FIR408 V0113P" && ["InA", "InB", "Out8"].includes(channel);
+}
+
 export function hasScalar(device, channel, op, key, channels = device.channels) {
   if (!device.host) return !device.linkEditorOnly;
   const readable = device.readChannels?.[op];

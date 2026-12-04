@@ -19,7 +19,7 @@ async function makeHost(t, { readOnly = false, singleDevice = false, offline = f
       return new Response(JSON.stringify({ error: "DSP offline" }), { status: 503 });
     }
     if (!op) return ready({ write_enabled: !readOnly,
-      read: { "presets-json": {}, "active-preset-slot": {}, "crossovers-json": {}, "peq-json": {} },
+      read: { "presets-json": {}, "active-preset-slot": {}, "crossovers-json": {}, "peq-json": {}, "fir-backup": {} },
       write: { gain: faderGuard ? { optional_form: ["settings_version", "readback", "fader_guard"] } : {},
         peq: extendedGuard ? { optional_form: ["settings_version", "fader_guard", "fader_target"] } : {},
         "preset-recall": {}, "preset-store": {} } });
@@ -32,7 +32,9 @@ async function makeHost(t, { readOnly = false, singleDevice = false, offline = f
       slots: [{ slot: "U01", name: "Stage", available: true }, { slot: "U02", name: "", available: false }] });
     if (op === "active-preset-slot") return ready({ firmware: "4x4MINI V010", slot: "U01" });
     if (options.method === "POST") return ready({ ok: true });
-    return ready({ firmware: id === "amp" ? (!compact && (faderGuard || extendedGuard) ? "FIR408 V0113P" : "DSP204 V0104") : "4x4MINI V010", channels: id === "amp" ? tcpChannels : usbChannels });
+    const fir = id === "amp" && !compact && (faderGuard || extendedGuard);
+    return ready({ firmware: id === "amp" ? (fir ? "FIR408 V0113P" : "DSP204 V0104") : "4x4MINI V010",
+      channels: fir ? [...tcpChannels, { id: "Out8", level_db: -12 }] : id === "amp" ? tcpChannels : usbChannels });
   });
   const { createHost } = await import(adapter);
   return { host: createHost(), calls };
@@ -147,6 +149,16 @@ test("read-only HTTP metadata suppresses device writes", async t => {
   assert.equal((await host.describe()).readOnly, true);
   assert.deepEqual((await host.request("capabilities")).write_channels["--set-gain"], []);
   await assert.rejects(host.request("gain", { method: "POST", body: { channel: "Out1", value: "-2" } }));
+});
+
+test("registered firmware exposes FIR backup only on verified LAN channels", async t => {
+  const { host } = await makeHost(t, { faderGuard: true });
+  const amp = await host.describe();
+  assert.ok(amp.reads.includes("fir-backup"));
+  const capabilities = await host.request("capabilities");
+  assert.deepEqual(capabilities.readChannels["fir-backup"], ["InA", "InB", "Out8"]);
+  await host.selectDevice("mini");
+  assert.ok(!(await host.describe()).reads.includes("fir-backup"));
 });
 
 test("Fader gain writes use the advertised versioned broker guard", async t => {

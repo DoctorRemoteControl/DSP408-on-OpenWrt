@@ -4,7 +4,8 @@ import { FIR_MAX_BYTES, parseFirText } from "./fir-design.js";
 import { button, channelLabel, controlCard, directChoiceField, element, errorCard, feedback, firTapCount, gainRange,
   makeField, numberField, readOnlyValues, reloadButton, status } from "./settings-fields.js";
 import { mountChannelLinks } from "./settings-diagnostics.js";
-import { hasScalar, routerFir } from "./settings-capabilities.js";
+import { canReadFirBackup, hasScalar, routerFir } from "./settings-capabilities.js";
+import { openFirCurve } from "./settings-fir-curve.js";
 
 export const firImportSize = FIR_MAX_BYTES;
 const firNamePattern = /^[\x20-\x7E]{1,8}$/;
@@ -314,12 +315,14 @@ export function createChannelView(device, settings, forms, channelSelect, channe
     const actions = element("div", "settings-actions");
     const draw = button(t("Draw filter"), "button", "eq");
     draw.setAttribute("aria-haspopup", "dialog");
+    const view = button(t("View FIR curve"), "button", "eq");
+    view.setAttribute("aria-haspopup", "dialog");
     const choose = button(t("Import file"), "button", "import");
     let storedName;
     const files = element("div", "channel-fir-file");
     files.id = "channel-fir-import";
     choose.setAttribute("aria-controls", files.id);
-    actions.append(draw, choose);
+    actions.append(view, draw, choose);
     panel.append(actions, files);
 
     function openImport(open) {
@@ -328,6 +331,15 @@ export function createChannelView(device, settings, forms, channelSelect, channe
     }
     choose.addEventListener("click", () => openImport(files.hidden));
     let upload;
+    let closeCurve;
+    view.addEventListener("click", () => {
+      const { targetIdentity, firmware } = device;
+      const isCurrent = () => sameView(token) && targetIdentity === device.targetIdentity &&
+        firmware === device.firmware && canReadFirBackup(device, channel);
+      if (!targetIdentity || !firmware || !isCurrent()) return;
+      closeCurve?.();
+      closeCurve = openFirCurve(device, channel, firmware, isCurrent);
+    });
     draw.addEventListener("click", async () => {
       const { openFirPainter } = await import("./fir-painter.js");
       if (sameView(token) && !draw.hidden) {
@@ -343,9 +355,12 @@ export function createChannelView(device, settings, forms, channelSelect, channe
       const canImport = advertised && device.channels.has(channel) && device.firmware === device.capabilities?.firmware &&
         (!liveConsole || liveWrites) && allowsFirUpload();
       const showName = canImport || liveConsole && routerFir(device);
+      const canView = canReadFirBackup(device, channel);
+      view.hidden = !canView;
+      view.disabled = !device.firmware || !device.targetIdentity;
       draw.hidden = !canDraw;
-      panel.hidden = !canDraw && !showName;
-      const label = canDraw ? "FIR" : t("FIR filename");
+      panel.hidden = !canView && !canDraw && !showName;
+      const label = canView || canDraw ? "FIR" : t("FIR filename");
       if (title.textContent !== label) title.textContent = label;
       if (showName && !storedName) {
         storedName = element("div");
@@ -365,6 +380,7 @@ export function createChannelView(device, settings, forms, channelSelect, channe
     }
     onStatusUpdate(sync);
     sync();
+    return () => closeCurve?.();
   }
 
   return function showChannel(preferredField) {
@@ -395,7 +411,11 @@ export function createChannelView(device, settings, forms, channelSelect, channe
       return;
     }
 
-    mountChannelFir(workspace, channel, token);
+    const closeFir = mountChannelFir(workspace, channel, token);
+    const dispose = () => {
+      focusField?.disconnect();
+      closeFir();
+    };
     workspace.append(links);
     const toolbar = element("div", "channel-toolbar");
     if (!liveConsole) reloadButton(toolbar, refresh);
@@ -405,7 +425,7 @@ export function createChannelView(device, settings, forms, channelSelect, channe
       channelControls.append(workspace);
       if (cachedSettings) showCachedChannelStatus(basic, channel, token);
       else void showLiveChannelStatus(basic, channel, token);
-      return () => focusField?.disconnect();
+      return dispose;
     }
 
     const result = status(workspace);
@@ -437,6 +457,6 @@ export function createChannelView(device, settings, forms, channelSelect, channe
       });
     }
     refresh();
-    return () => focusField?.disconnect();
+    return dispose;
   };
 }

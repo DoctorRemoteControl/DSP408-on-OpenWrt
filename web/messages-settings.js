@@ -96,6 +96,8 @@ export const settingsMessages = {
   "The filter takes effect in FIR mode.": "Der Filter wirkt im FIR-Modus.",
   "FIR Painter": "FIR-Painter",
   "Draw filter": "Filter zeichnen",
+  "View FIR curve": "FIR-Kurve anzeigen",
+  "FIR curve · {0}": "FIR-Kurve · {0}",
   "Import file": "Datei importieren",
   "FIR Painter · {0}": "FIR-Painter · {0}",
   "Target curve": "Zielkurve",

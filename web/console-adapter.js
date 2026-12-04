@@ -93,6 +93,7 @@ function profile(target, snapshot, index, native, selection) {
   } else if (firmware === "FIR408 V0113P") {
     reads = Object.keys(index.read ?? {}).filter(operation => !operation.startsWith("wlan-") &&
       !["test-tone", "output-compressors", "output-compressors-json", "link-edit-capabilities"].includes(operation));
+    if (reads.includes("fir-backup")) readChannels["fir-backup"] = ["InA", "InB", "Out8"].filter(id => ids.includes(id));
     if (canWrite && native?.firmware === firmware) {
       for (const [operation, channels] of Object.entries(native.write_channels ?? {})) {
         if (Object.hasOwn(index.write ?? {}, operation.slice(6))) writeChannels[operation] = channels.filter(id => ids.includes(id));

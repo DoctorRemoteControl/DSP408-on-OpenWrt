@@ -45,6 +45,38 @@
 .fir-grid line { stroke: var(--line); stroke-width: 1; }
 .fir-grid line.fir-zero { stroke: var(--plot-axis); }
 .fir-grid text { font: 11px var(--mono); fill: var(--muted); }
+.fir-curve-dialog {
+  box-sizing: border-box;
+  width: min(42rem, calc(100vw - 1rem));
+  max-height: calc(100dvh - 1rem);
+  margin: auto;
+  padding: 0;
+  overflow: auto;
+  color: inherit;
+  background: var(--surface-deep);
+  border: 1px solid var(--line);
+  border-radius: .7rem;
+}
+.fir-curve-dialog::backdrop { background: var(--dialog-shadow); }
+.fir-curve-dialog > header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: .6rem;
+  padding: .5rem .75rem;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+}
+.fir-curve-dialog h2 { margin: 0; font-size: 1.15rem; }
+.fir-curve-content { padding: .65rem .75rem; }
+.fir-curve-content .control-feedback { margin: 0; }
+.fir-curve-graph {
+  display: block;
+  width: 100%;
+  height: clamp(9rem, 55dvh, 18rem);
+  margin-top: .35rem;
+}
+.fir-curve-graph [data-curve] { stroke: var(--green); stroke-width: 2; stroke-linejoin: round; }
 .fir-painter [data-curve] { stroke: var(--trace); stroke-width: 2; stroke-linejoin: round; }
 .fir-painter :is([data-curve="target"], [data-legend="target"]) { --trace: var(--fir-target); }
 .fir-painter :is([data-curve="calculated"], [data-legend="calculated"]) { --trace: var(--fir-calculated); }

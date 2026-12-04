@@ -9,13 +9,18 @@ import { checkedTestTone, testToneSineChoices, testToneSources, testToneValues, 
 
 export const firWindowField = numberField(t("Window number"), 0, 39, 1);
 
-export function formatFirBackup(data, channel) {
+export function checkedFirBackup(data, channel) {
   const coefficients = data?.coefficients;
   if (data?.channel !== channel || typeof data.name !== "string" ||
       !Array.isArray(coefficients) || coefficients.length !== firTapCount ||
       coefficients.some((value) => typeof value !== "number" || !Number.isFinite(Math.fround(value)))) {
     throw new Error(t("Invalid FIR backup for {0}", channel));
   }
+  return data;
+}
+
+export function formatFirBackup(data, channel) {
+  const { coefficients } = checkedFirBackup(data, channel);
   // String(-0) formats as "0", but FIR verification compares each coefficient bit for bit.
   const values = coefficients.map((value) => Object.is(value, -0) ? "-0.0" : String(value));
   const metadata = JSON.stringify({ firmware: data.firmware, channel, name: data.name }, null, 2);
