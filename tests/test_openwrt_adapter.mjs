@@ -49,6 +49,41 @@ test("single-device startup shares the registry and makes only one fallback mete
   assert.equal(calls.filter(({ op }) => op === "live-meters").length, 1);
 });
 
+test("the registered picker identifies a syncing FIR from its own cache without enabling controls", async t => {
+  const devices = [
+    { id: "default", label: "DSP408", transport: "tcp" },
+    { id: "foh", label: "FOH", transport: "tcp" },
+    { id: "mini", label: "Stage Mini", transport: "usb" },
+  ];
+  const calls = [];
+  t.mock.method(globalThis, "fetch", (url, options) => {
+    assert.equal(options.method, "GET");
+    const path = new URL(url, "https://router/").pathname.split("/devices")[1];
+    calls.push(path);
+    if (!path) return ready({ devices });
+    if (path === "/default/cached-status") return ready({ state: "syncing", status: { firmware: "FIR408 V0113P" } });
+    return new Response("{}", { status: 503 });
+  });
+  const { createHost } = await import(adapter);
+  const host = createHost();
+  const state = await host.describe();
+  assert.equal(state.connected, false);
+  assert.equal(state.readOnly, true);
+  const targets = await host.listTargets("registered");
+  assert.match(targets[0].label, /FIR408 V0113P/);
+  assert.match(targets[0].label, /sync/i);
+  assert.deepEqual(targets.slice(1).map(target => target.label), ["FOH", "Stage Mini"]);
+  assert.ok(!calls.includes("/mini/cached-status"));
+});
+
+test("the registered picker lists the current firmware alongside a configured alias", async t => {
+  const { host } = await makeHost(t);
+  const state = await host.describe();
+  assert.equal(state.connected, true);
+  const [target] = await host.listTargets("registered");
+  assert.equal(target.label, "Rack amplifier · DSP204 V0104");
+});
+
 test("monitoring different devices uses separate meter routes and preserves channel readings", async t => {
   const { host, calls } = await makeHost(t);
   assert.deepEqual((await host.listDevices()).map(({ id }) => id), ["amp", "mini"]);

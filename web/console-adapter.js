@@ -44,6 +44,13 @@ function binding() {
   return globalThis.crypto.getRandomValues(new Uint32Array(4)).join("-");
 }
 
+function deviceLabel(target, firmware, includeVersion) {
+  if (!firmware) return target.label;
+  const model = firmware.split(" ")[0];
+  if (target.id === "default" && target.label === "DSP408") return includeVersion ? firmware : model;
+  return includeVersion && target.label !== firmware ? target.label + " · " + firmware : target.label;
+}
+
 function presetConflict() {
   const error = new Error(t("Preset settings changed. Read settings again."));
   error.httpStatus = 409;
@@ -136,7 +143,7 @@ function profile(target, snapshot, index, native, selection) {
       }
     }
   }
-  return { ...identity, identity, connected: true, readOnly: !writes.length, inputs, outputs,
+  return { ...identity, label: deviceLabel(target, firmware, false), identity, connected: true, readOnly: !writes.length, inputs, outputs,
     reads, writes, hasStatus, capabilities, nativeWrites };
 }
 
@@ -232,7 +239,7 @@ export function createHost() {
       observations.set(id, { connected: true, firmware: snapshot.firmware, time: Date.now() });
       return snapshot;
     } catch (error) {
-      if (!signal?.aborted) observations.set(id, { connected: false, time: Date.now() });
+      if (!signal?.aborted) observations.set(id, { ...observations.get(id), connected: false, time: Date.now() });
       throw error;
     }
   }
@@ -318,7 +325,29 @@ export function createHost() {
     },
     selectDevice,
     readDeviceMeters,
-    async listTargets(transport) { return transport === "registered" ? registry() : []; },
+    async listTargets(transport) {
+      if (transport !== "registered") return [];
+      const devices = await registry();
+      const selectedId = selected || devices[0]?.id;
+      const selectedTarget = devices.find(target => target.id === selectedId);
+      let cached;
+      if (selectedTarget?.transport === "tcp" && !observations.get(selectedId)?.connected) {
+        cached = await api(`${path(selectedId)}/cached-status`, { signal: AbortSignal.timeout(2000) }).catch(() => null);
+      }
+      return devices.map(target => {
+        const observed = observations.get(target.id);
+        const snapshot = target.id === selectedId ? cached : null;
+        const recorded = snapshot?.status?.firmware;
+        const cachedFirmware = typeof recorded === "string" ? recorded.trim() : "";
+        const firmware = observed?.connected ? observed.firmware : cachedFirmware || observed?.firmware;
+        const label = deviceLabel(target, firmware, true);
+        if (firmware && !observed?.connected) {
+          const state = snapshot?.state === "syncing" ? t("Syncing channel settings …") : t("Disconnected");
+          return { ...target, label: label + " · " + state };
+        }
+        return { ...target, label };
+      });
+    },
     async connect(target) {
       if (target?.transport !== "registered") throw new Error(t("No device available"));
       await selectDevice(target.id);
