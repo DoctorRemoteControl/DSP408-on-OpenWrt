@@ -1,11 +1,11 @@
 import { channelProcessor } from "./settings-dynamics.js";
 import { hasDiagnostics, hasScalar, routerFir } from "./settings-capabilities.js";
 import { t } from "./i18n.js";
-import { button, channelLabel, feedback, status } from "./settings-fields.js";
+import { channelLabel, feedback, status } from "./settings-fields.js";
 import { mountSurfaceShortcuts } from "./surface-shortcuts.js";
 import { mountWorkspaceNavigation } from "./workspace-navigation.js";
 
-export function mountSettings(device) {
+export function mountSettings(device, channelTabs) {
   const { inputIds, outputIds, liveConsole, liveWrites, request,
     operationUrl, refreshStatus, getCapabilities, showReadError, writableStatus } = device;
   const navigation = document.querySelector(".view-nav");
@@ -20,15 +20,10 @@ export function mountSettings(device) {
   let group = "common";
   let collapsedBank;
   const channelSelection = { get value() { return groups[group].channel; } };
-  const channelButtons = new Map();
   for (const [key, ids] of [["inputs", inputIds], ["outputs", outputIds]]) {
     document.querySelector(`#nav-${key}`).disabled = ids.length === 0;
     for (const id of ids) {
-      const tab = button(id);
-      tab.dataset.channelTab = id;
-      tab.setAttribute("aria-controls", "channel-tools");
-      groups[key].tabs.append(tab);
-      channelButtons.set(id, tab);
+      groups[key].tabs.append(channelTabs.get(id).tab);
     }
   }
   if (device.host) {
@@ -108,10 +103,7 @@ export function mountSettings(device) {
   }
 
   function updateChannelLabels(channels) {
-    for (const [id, tab] of channelButtons) {
-      const label = channelLabel(channels, id);
-      if (tab.textContent !== label) tab.textContent = label;
-    }
+    for (const [id, row] of channelTabs) row.setName(channelLabel(channels, id));
   }
 
   function supportsCrossover(channel) {
@@ -161,7 +153,7 @@ export function mountSettings(device) {
       bank.tabs.hidden = onlyLinks || (browsing ? workspaceNav.expandedBank !== key : key !== group || utility || key === collapsedBank);
       if (key !== "common") tab.setAttribute("aria-expanded", String(!bank.tabs.hidden));
     }
-    for (const [id, tab] of channelButtons) markCurrent(tab, !utility && channel === id);
+    for (const [id, { tab }] of channelTabs) markCurrent(tab, !utility && channel === id);
     channelTools.hidden = !inChannel || onlyLinks || utility;
     document.querySelector("#nav-eq").hidden = !inChannel || !supportsPeq(channel);
     document.querySelector("#nav-crossover").hidden = !inChannel || !supportsCrossover(channel);
@@ -473,7 +465,7 @@ export function mountSettings(device) {
       } else if (openBank(bank)) workspaceNav.selected();
     });
   }
-  for (const [id, tab] of channelButtons) {
+  for (const [id, { tab }] of channelTabs) {
     tab.addEventListener("click", () => {
       if (openBank(inputIds.includes(id) ? "inputs" : "outputs", id)) workspaceNav.selected();
     });

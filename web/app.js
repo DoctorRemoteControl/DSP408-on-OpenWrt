@@ -3,6 +3,7 @@ import { matchesFrequencyReadback } from "./filter-frequency.js";
 import { createMeterIndicators } from "./meter-indicators.js";
 import { createLevelLeds, displayedMeterLevel } from "./level-leds.js";
 import { mountSurfaceShortcuts } from "./surface-shortcuts.js";
+import { createChannelTab } from "./workspace-navigation.js";
 import { mountSettings } from "./settings.js";
 import { addGainPrecision, configureGainSlider, gainAtPosition, gainPosition, gainRange, submitOnChange } from "./settings-fields.js";
 import { showWorkspaceDialog } from "./workspace-fullscreen.js";
@@ -59,7 +60,10 @@ const preset = document.querySelector("#preset");
 const liveReading = document.querySelector("#live-reading");
 const liveMeterReading = document.querySelector("#live-meter-reading");
 const liveMeterStatus = document.querySelector("#live-meter-status");
-const levelLeds = createLevelLeds(document.querySelector("#level-leds"), inputIds, outputIds);
+const channelTabs = new Map([...inputIds, ...outputIds].map(id => [id, createChannelTab(id)]));
+const levelLeds = createLevelLeds(document.querySelector("#level-leds"), inputIds, outputIds, current => {
+  for (const row of channelTabs.values()) row.setCurrent(current);
+});
 
 const cards = new Map();
 let currentChannels = new Map();
@@ -301,7 +305,9 @@ function renderMeter(card, sample) {
     ? `≤ ${formatDb(minimumLevel)}`
     : formatDb(value);
   card.level.title = editorScale ? t("Firmware meter scale") : "";
-  card.meter.style.setProperty("--level", `${percentage}%`);
+  const width = `${percentage}%`;
+  card.meter.style.setProperty("--level", width);
+  channelTabs.get(card.id).setLevel(Number.isFinite(value) ? card.level.textContent : undefined, width);
   card.showIndicators(sample);
 }
 
@@ -318,6 +324,7 @@ function renderChannelSettings(card, item) {
     card.name.setAttribute("aria-label", t("Open settings for {0}", label));
   }
   card.gain = item.gain_db;
+  channelTabs.get(card.id).setGain(Number.isFinite(card.gain) ? formatDb(card.gain) : "—");
   card.muted = item.muted;
   card.phase.textContent = phases.get(item.phase) ?? "—";
   card.delay.textContent = Number.isFinite(item.delay_ms) ? `${delayFormat.format(item.delay_ms)} ms` : "— ms";
@@ -1289,7 +1296,7 @@ function bindOfflineSettings(name, mount) {
   return { open, close, get visible() { return Boolean(mounted); } };
 }
 
-if (!host || host.state.connected) syncSettings = mountSettings(consoleDevice);
+if (!host || host.state.connected) syncSettings = mountSettings(consoleDevice, channelTabs);
 else {
   const tools = document.querySelector("#console-tools");
   tools.classList.add("shell");

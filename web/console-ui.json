@@ -1,7 +1,7 @@
 {
-  "revision": "c2949693b1d14e80f836436a3b5787d26883447c",
+  "revision": "94643fa33da1019e0968459f6a8a660d9be061e9",
   "sha256": {
-    "app.js": "7c373d523c91c84a5cfb937d9b028a5ff87841b01eaa2111fb56a40146b2bdd2",
+    "app.js": "05a0dc51f38b2de09ecf16ec44b5fd438fcf6a124d158b70fc5492c568708f3d",
     "assistant-chat.js": "96da775a7950db5a5e74062cdd4917780ed8d5b5792c7e8ee1a51247130b293b",
     "assistant-device.js": "c36b247d1a63a23a15e993715feb144d89d6a0a743581ff0c4f24579ec40ff2c",
     "assistant-faders.js": "33925aaa3667d445f264d70c316278abc4a678e8a06f5f9ecdc24944a7dd1733",
@@ -24,7 +24,7 @@
     "fir-painter.js": "2f4bff467b50e4ace090145249c2616065f70de18e0b6b72ca399ddb5a54d267",
     "i18n.js": "2713b108feaa08eda2f784673f31c3ac3b1596fd2cba8e9df00077fa8aae2957",
     "index.html": "7c31f636980c0b5818d7e3e78d28a48851c8a9309921456567698ceea4e65ea1",
-    "level-leds.js": "768eedb364720991f758c866c557cba9e98a0eb1d0b4b2e980664996dd17de0b",
+    "level-leds.js": "3e0dc582b74c3d6a516de5dd232ea7dfbed6be22da662c1a8bc635ae3c7ee02d",
     "live.html": "bbfb8c630df7e4d9619573e9ed38f45fff48cd7fd94c067d44d80d51d4081700",
     "live.js": "fc7f4bb172af983d6220158b6d2cc076c8c8b10f10e2a1847937d9794c2db642",
     "mapping-parameters.js": "5b62eb98278fadc37c08358b727b26e7fc5df9ac6d34bf52b3d33553d78b5e8a",
@@ -61,8 +61,8 @@
     "settings-links.js": "b1e4655ab088b3334f463eb222c9ccbd48cf43d75470d824f4f9c931d9cc082d",
     "settings-presets.js": "a8d09d42f5d1c221fee47148095d922f1477e87b3b4ce2b10bc659db7a9ae58a",
     "settings-routing.js": "9d8b2d9e51ef2b481ecce07f161812d02b961ae8466fd99fc4d7abcd9ad96b1c",
-    "settings.js": "fd8c5bdc602f30ce0a0f46c6fb0ed5ec5b6ce3a52d57ec9d19b60b5a380a3f58",
-    "style.css": "2aefc53097950ce88396a36793cbd16e9ba6d3ad7b9ceea4bbacd9b0d466a6a1",
+    "settings.js": "30f5eedfaadce7b6a2b17aa310f14f0655f19d2f43a25467e1f3b12ee566f103",
+    "style.css": "bd9aa4378e4438dabf44fd8e95b68e90af7fa3605e3990ef1931358d305b40a3",
     "surface-display.js": "572aa751bd506d4727c7fc4ab7340b3ef006e5c3eb43d23a129d027ddf36b64d",
     "surface-editor.js": "5a82e834d7c521be052b888323f0d0b429f41359b8f52028db6305377dc48ad0",
     "surface-layout.js": "09fe921170414fd14920f57743e0c0d7ce81a3b49f1d6c00058b5791c5ffa637",
@@ -74,6 +74,6 @@
     "test-tone.js": "af2e37f0ad2bd28b5f5f47ba17dbf7798139b374e99cbf51960f9ab75688e082",
     "theme.css": "2856a8fce97e714706f5c196ce2fe76cd45a1d48839549476d705f945dece22f",
     "workspace-fullscreen.js": "06b17a99ac44da2f240344e8f56d49b57920fe97140ae5339b6849b7a2f4fd42",
-    "workspace-navigation.js": "ca48d1d143e7f18d0802af6fc98c4964c674e41d5f7d805957717ff514e22e45"
+    "workspace-navigation.js": "1d4f6d895cc052a45ec521639ba712e6366881c1f7a23486ab31ad7dde6bd261"
   }
 }

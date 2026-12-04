@@ -1,3 +1,51 @@
+import { t } from "./i18n.js";
+import { button, element } from "./settings-fields.js";
+
+export function createChannelTab(id) {
+  const tab = button("");
+  tab.dataset.channelTab = id;
+  tab.setAttribute("aria-controls", "channel-tools");
+  const name = element("span", "channel-tab-name", id);
+  const gain = element("span", "channel-tab-gain", "—");
+  const meter = element("span", "channel-tab-meter");
+  name.id = "channel-tab-name-" + id;
+  tab.setAttribute("aria-labelledby", name.id);
+  meter.setAttribute("aria-hidden", "true");
+  tab.append(name, gain, meter);
+  let current = false;
+  let level;
+  function describe() {
+    const available = current && level !== undefined;
+    meter.toggleAttribute("data-current", available);
+    const reading = available ? t("Level") + " " + level : t("No current level");
+    const text = t("Gain") + " " + gain.textContent + " · " + reading;
+    if (tab.getAttribute("aria-description") !== text) tab.setAttribute("aria-description", text);
+  }
+  describe();
+  return {
+    tab,
+    setName(label) {
+      if (name.textContent !== label) name.textContent = label;
+      if (tab.title !== label) tab.title = label;
+    },
+    setGain(value) {
+      if (gain.textContent === value) return;
+      gain.textContent = value;
+      describe();
+    },
+    setLevel(text, width) {
+      if (meter.style.getPropertyValue("--level") !== width) meter.style.setProperty("--level", width);
+      if (level === text) return;
+      level = text;
+      describe();
+    },
+    setCurrent(value) {
+      current = value;
+      describe();
+    },
+  };
+}
+
 // The same navigation buttons serve the desktop sidebar and the modal phone menu.
 export function mountWorkspaceNavigation(syncNavigation) {
   const nav = document.getElementById("workspace-nav");

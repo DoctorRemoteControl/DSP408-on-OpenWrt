@@ -320,6 +320,35 @@ main {
   box-shadow: none;
 }
 
+.view-nav button[data-channel-tab] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-content: center;
+  gap: .22rem .45rem;
+  padding: .3rem .45rem;
+}
+.channel-tab-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.channel-tab-gain { color: var(--text-secondary); font-size: .72rem; white-space: nowrap; }
+.channel-tab-meter {
+  grid-column: 1 / -1;
+  height: 3px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: repeating-linear-gradient(120deg, var(--surface-deep) 0 3px, var(--meter-stale) 3px 5px);
+}
+.channel-tab-meter[data-current] { background: var(--meter-border); }
+.channel-tab-meter[data-current]::before {
+  content: "";
+  display: block;
+  width: var(--level, 0%);
+  height: 100%;
+  background: var(--green);
+}
+
 @media (min-width: 701px) and (pointer: fine) {
   .view-nav .context-tabs button { min-height: 2rem; }
 }

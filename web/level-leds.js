@@ -16,7 +16,7 @@ export function displayedMeterLevel(sample) {
   return editorLevel === undefined ? sample?.level_db : editorLevel;
 }
 
-export function createLevelLeds(container, inputIds, outputIds) {
+export function createLevelLeds(container, inputIds, outputIds, onCurrentChange) {
   const doc = container.ownerDocument;
   const lamps = new Map();
   let current = false;
@@ -96,6 +96,7 @@ export function createLevelLeds(container, inputIds, outputIds) {
     clearTimeout(expiry);
     if (current !== value) {
       current = value;
+      onCurrentChange?.(value);
       for (const lamp of lamps.values()) paint(lamp);
     }
     if (value && durationMs > 0) expiry = setTimeout(() => setCurrent(false), durationMs);
