@@ -1,15 +1,12 @@
 import { formatMessage, initLanguage, language, locale } from "./i18n.js";
 import { storedDbStep } from "./db-steps.js";
-import { accountLink, bindSignOut, rememberLoginName, sessionHome } from "./account-session.js";
+import { account, accountLink, api, bindSignOut, roleNames, routeSession, session, sessionMessages } from "./account-session.js";
 
 const messages = {
-  "DSP408 · Sign in": "DSP408 · Anmelden",
+  ...sessionMessages,
   "DSP408 · Control surfaces": "DSP408 · Bedienoberflächen",
   "DSP408 · Volume": "DSP408 · Lautstärke",
-  "Sign in": "Anmelden",
   "Sign out": "Abmelden",
-  "Username": "Benutzername",
-  "Password": "Passwort",
   "Account": "Konto",
   "Administration": "Verwaltung",
   "Control panel": "Bedienkonsole",
@@ -83,15 +80,8 @@ const messages = {
   "Decrease volume on {0}": "Lautstärke senken für {0}",
   "Signed in as {0}": "Angemeldet als {0}",
   "Allowed volume range from {0} to {1}": "Erlaubter Lautstärkebereich von {0} bis {1}",
-  "Checking sign-in …": "Anmeldung wird geprüft …",
-  "Signing in …": "Anmeldung läuft …",
   "Signing out …": "Abmeldung läuft …",
-  "Invalid username or password.": "Benutzername oder Passwort ist ungültig.",
-  "Too many sign-in attempts. Try again shortly.": "Zu viele Anmeldeversuche. Versuche es in Kürze erneut.",
-  "Could not check the sign-in.": "Die Anmeldung konnte nicht geprüft werden.",
-  "Could not sign in.": "Anmeldung fehlgeschlagen.",
   "Could not sign out.": "Abmeldung fehlgeschlagen.",
-  "This action is outside your account permissions.": "Dein Konto hat für diese Aktion keine Berechtigung.",
   "The assigned area or device is unavailable.": "Der zugewiesene Bereich oder das Gerät ist nicht verfügbar.",
   "Volume changes require a FIR408 V0113P connected over LAN.": "Lautstärkeänderungen erfordern einen FIR408 V0113P mit LAN-Verbindung.",
   "Volume changes are unavailable until the DSP settings have synchronized.": "Lautstärkeänderungen sind erst nach der Synchronisierung der DSP-Einstellungen verfügbar.",
@@ -134,8 +124,6 @@ const messages = {
   "Enter a password of at most 256 UTF-8 bytes.": "Gib ein Passwort mit höchstens 256 UTF‑8-Bytes ein.",
 };
 
-const roleNames = { admin: "Administrator", tech: "Technician", volume: "Volume only", read: "Read-only", surface: "Control surfaces" };
-const endpoint = "./cgi-bin/dsp/v1";
 const outputId = /^Out[1-8]$/;
 const channelId = /^(?:In[A-D]|Out[1-8])$/;
 const areaId = /^[a-z0-9][a-z0-9-]{0,23}$/;
@@ -169,79 +157,8 @@ function translate(root) {
   for (const template of root.querySelectorAll("template")) translate(template.content);
 }
 
-async function api(path, body, { headers, signal, validateFaderBinding } = {}) {
-  const method = body === undefined ? "GET" : "POST";
-  signal?.throwIfAborted();
-  validateFaderBinding?.();
-  const response = await fetch(endpoint + path, {
-    method,
-    headers: { ...headers, "X-HTTP-Method-Override": method },
-    signal,
-    credentials: "same-origin",
-    cache: "no-store",
-    redirect: "error",
-    body: body === undefined ? undefined : new URLSearchParams(body),
-  });
-  const result = await response.json().catch(() => null);
-  if (!response.ok || !result || result.error) {
-    const error = new Error(result?.error ?? `HTTP ${response.status}`);
-    error.httpStatus = response.status;
-    throw error;
-  }
-  return result;
-}
-
-const account = (operation, body, options) => api(`/account/${operation}`, body, options);
-
-function validSession(data) {
-  return typeof data.username === "string" && Object.hasOwn(roleNames, data.role);
-}
-
-async function session() {
-  const result = await account("session");
-  if (!validSession(result)) throw new Error("Invalid session.");
-  return result;
-}
-
-function routeSession(current, requestedView) {
-  go((current.role === "admin" || current.manage_accounts === true) && requestedView === "accounts" ? "./accounts.html" : sessionHome(current.role));
-}
-
 function activeUser(current) {
   bindSignOut(byId("sign-out"), current, () => account("logout", {}), error => problem(error, "Could not sign out."));
-}
-
-async function login() {
-  const form = byId("login");
-  const fields = form.querySelector("fieldset");
-  const entered = form.elements;
-  const requestedView = new URLSearchParams(location.search).get("view");
-  show("Checking sign-in …");
-  try {
-    routeSession(await session(), requestedView);
-    return;
-  } catch (error) {
-    show(error.httpStatus === 401 ? "" : "Could not check the sign-in.", error.httpStatus !== 401);
-  }
-  form.addEventListener("submit", async event => {
-    event.preventDefault();
-    const body = { username: entered.username.value.trim(), password: entered.password.value };
-    fields.disabled = true;
-    show("Signing in …");
-    try {
-      const result = await account("login", body);
-      const current = validSession(result) ? result : await session();
-      rememberLoginName(current, body.username);
-      form.reset();
-      routeSession(current, requestedView);
-    } catch (error) {
-      if (error.httpStatus === 401) show("Invalid username or password.", true);
-      else problem(error, "Could not sign in.");
-      fields.disabled = false;
-      entered.password.focus();
-    }
-  });
-  fields.disabled = false;
 }
 
 function channelsIn(area) {
@@ -999,10 +916,6 @@ async function start() {
   translate(document);
   for (const link of document.querySelectorAll("[data-account-link]")) link.href = accountLink(link.href);
   const page = document.body.dataset.accountPage;
-  if (page === "login") {
-    await login();
-    return;
-  }
   show("Checking sign-in …");
   const current = await session();
   if (page === "accounts") await admin(current);

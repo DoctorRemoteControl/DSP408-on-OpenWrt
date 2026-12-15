@@ -81,8 +81,9 @@ function connectSurface(root, notice, record, api, onUnauthorized, workspace) {
   const { allowedWidgets, allowsChannel, bindings, policy } = record;
   const controller = new AbortController();
   const isCurrent = () => !controller.signal.aborted;
-  const prefix = `/devices/${record.device}/`;
-  const headers = { "X-DSP408-Surface": record.id, "X-DSP408-Surface-Revision": record.revision };
+  // OpenWrt uhttpd does not forward arbitrary headers to CGI. The server
+  // checks these selectors against the signed-in user's current grants.
+  const prefix = `/devices/${record.device}/surfaces/${record.id}/${record.revision}/`;
   const visibleWidgets = record.widgets.filter(widget => allowedWidgets.has(widget.id));
   const wantsMeters = visibleWidgets.some(widget => widget.type === "meter" || widget.source === "clip");
   const state = { online: false, firmware: undefined, channels: new Map(), meters: new Map() };
@@ -122,14 +123,14 @@ function connectSurface(root, notice, record, api, onUnauthorized, workspace) {
 
   async function request(operation, { body, method, signal, widgetId, validateFaderBinding } = {}) {
     const binding = method === "POST";
-    if (!isCurrent() || (binding && (!allowedWidgets.has(widgetId) || !validateFaderBinding))) {
+    if (!isCurrent() || (binding && (!allowedWidgets.has(widgetId) || !idPattern.test(widgetId) || !validateFaderBinding))) {
       throw new DOMException("The surface is no longer selected.", "AbortError");
     }
     validateFaderBinding?.();
     const requestSignal = AbortSignal.any([controller.signal, AbortSignal.timeout(binding ? 15000 : 6000), ...(signal ? [signal] : [])]);
-    const requestHeaders = binding ? { ...headers, "X-DSP408-Surface-Widget": widgetId } : headers;
+    const target = binding ? `${widgetId}/${operation}` : operation;
     try {
-      return await api(prefix + operation, body, { headers: requestHeaders, signal: requestSignal, validateFaderBinding });
+      return await api(prefix + target, body, { signal: requestSignal, validateFaderBinding });
     } catch (error) {
       if (isCurrent() && error.httpStatus === 401) onUnauthorized();
       throw error;

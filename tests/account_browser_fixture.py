@@ -29,7 +29,10 @@ class Handler(BaseHTTPRequestHandler):
         path = urlsplit(self.path)
         if path.path.startswith("/cgi-bin/dsp/"):
             size = int(self.headers.get("Content-Length", 0))
-            env = {"HTTP_" + key.upper().replace("-", "_"): value for key, value in self.headers.items()}
+            # uhttpd exports selected headers only. Custom X-DSP408-* fields
+            # never reach the native CGI on the Archer C50.
+            env = {"HTTP_" + key.upper().replace("-", "_"): value for key, value in self.headers.items()
+                   if key.lower() in {"host", "origin", "cookie", "x-http-method-override"}}
             env.update(REQUEST_METHOD=self.command, PATH_INFO=path.path.removeprefix("/cgi-bin/dsp"),
                        HTTPS="on", SERVER_PORT=str(self.server.server_port), REMOTE_ADDR=self.client_address[0],
                        QUERY_STRING=path.query, CONTENT_TYPE=self.headers.get("Content-Type", ""),

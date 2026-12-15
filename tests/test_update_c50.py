@@ -44,7 +44,8 @@ class UpdateTest(unittest.TestCase):
         project.mkdir()
         web = project / "web"
         web.mkdir()
-        for name in ("index.html", "app.js", "settings.js", "style.css", "openapi.json"):
+        (web / "openapi.json").write_text('{"openapi": "3.1.0"}')
+        for name in ("index.html", "app.js", "settings.js", "style.css"):
             (web / name).write_text("<body></body>" if name == "index.html" else name)
         (project / "dsp408-wlan.sh").write_text("#!/bin/sh\n")
         (project / "Makefile").write_text(
@@ -115,6 +116,12 @@ class UpdateTest(unittest.TestCase):
                     data = re.sub(rb'(\.(?:js|css))\?v=[0-9a-f]{12}', rb'\1', data)
                 self.assertEqual(sha256(data).hexdigest(), digest)
 
+    def test_router_packs_the_complete_openapi_document_without_pretty_printing(self):
+        source = (PROJECT / "web/openapi.json").read_bytes()
+        packed = console_files(b"binary", 8443)["www/openapi.json"][0]
+        self.assertEqual(json.loads(packed), json.loads(source))
+        self.assertEqual(len(packed.splitlines()), 1)
+
     def test_account_console_versions_entry_assets_and_lazy_channel_modules(self):
         files = console_files(b"binary", 8443)
 
@@ -122,7 +129,7 @@ class UpdateTest(unittest.TestCase):
             return sha256(files[f"www/{name}"][0]).hexdigest()[:12]
 
         for name, script in (("devices.html", "app.js"), ("index.html", "app.js"),
-                             ("login.html", "accounts.js"), ("accounts.html", "accounts.js"),
+                             ("login.html", "login.js"), ("accounts.html", "accounts.js"),
                              ("operator.html", "accounts.js")):
             page = files[f"www/{name}"][0].decode()
             entry = f'<script type="module" src="./{script}?v={revision(script)}"'
@@ -133,8 +140,32 @@ class UpdateTest(unittest.TestCase):
             self.assertIsNotNone(mapping)
             self.assertLess(mapping.start(), page.index(entry))
             imports = json.loads(mapping[1])["imports"]
-            for module in ("settings-channel.js", "settings-forms.js", "console-adapter.js", "account-session.js"):
+            modules = ["account-session.js", "language.js"]
+            if name == "login.html":
+                self.assertEqual(set(imports), {"./account-session.js", "./language.js", "./login.js"})
+            else:
+                modules.extend(["settings-channel.js", "settings-forms.js", "console-adapter.js"])
+            for module in modules:
                 self.assertEqual(imports[f"./{module}"], f"./{module}?v={revision(module)}")
+
+    def test_static_pages_version_nested_imports_but_keep_the_full_map_for_lazy_loading(self):
+        files = {
+            "www/page.html": (b'<script type="module" src="./start.js"></script>', 0o644),
+            "www/start.js": (b'import "../child.js";', 0o644),
+            "www/child.js": (b"export { a } from './leaf.js';", 0o644),
+            "www/leaf.js": (b'export const a = 1;', 0o644),
+            "www/other.js": (b'export const b = 2;', 0o644),
+        }
+
+        def page():
+            assets = files.copy()
+            version_web_pages(assets)
+            return assets["www/page.html"][0]
+
+        self.assertIn(b"./leaf.js?v=", page())
+        self.assertNotIn(b"./other.js", page())
+        files["www/leaf.js"] = (b'export const a = name => import(name);', 0o644)
+        self.assertIn(b"./other.js?v=", page())
 
     def test_account_links_share_a_version_that_tracks_markup_and_assets(self):
         names = ("www/login.html", "www/devices.html", "www/accounts.html", "www/operator.html")

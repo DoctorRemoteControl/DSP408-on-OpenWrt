@@ -30,7 +30,11 @@ async function accountBrowser(t, flags = []) {
   const chrome = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH,
     args: ["--ignore-certificate-errors-spki-list=" + pin] });
   t.after(() => chrome.close());
-  const page = await chrome.newPage({ viewport: { width: 390, height: 844 } });
+  return client(chrome, origin);
+}
+
+async function client(chrome, origin, touch = false) {
+  const page = await chrome.newPage({ viewport: { width: 390, height: 844 }, isMobile: touch, hasTouch: touch });
   page.setDefaultTimeout(7500);
   const errors = [];
   page.on("pageerror", error => errors.push(error.message));
@@ -68,8 +72,72 @@ async function accountBrowser(t, flags = []) {
     assert.equal(response.status, 200, JSON.stringify(response.data));
   }
 
-  return { page, origin, password, errors, login, logout, api, seed };
+  return { page, origin, password, errors, login, logout, api, seed, phone: () => client(chrome, origin, true) };
 }
+
+test("sign-in loads only the language and authentication modules before a session exists", async t => {
+  const { page, origin, errors } = await accountBrowser(t);
+  const scripts = [];
+  page.on("request", request => {
+    if (request.resourceType() === "script") scripts.push(new URL(request.url()).pathname);
+  });
+  await page.goto(origin + "/?lang=de");
+  await page.getByLabel("Benutzername", { exact: true }).waitFor();
+  await page.locator("#login input[name=username]:enabled").waitFor();
+  assert.deepEqual(scripts.sort(), ["/account-session.js", "/language.js", "/login.js"]);
+  await page.getByRole("button", { name: "Anmelden", exact: true }).waitFor();
+  assert.deepEqual(errors, []);
+});
+
+test("a touch operator can adjust a stereo fader while a separate desktop session reads the confirmed gains", async t => {
+  const desk = await accountBrowser(t);
+  const phone = await desk.phone();
+  await desk.page.setViewportSize({ width: 1280, height: 900 });
+  await desk.login("admin", "/accounts.html", "en", "/accounts.html");
+  await desk.page.locator("#accounts-admin:visible").waitFor();
+  const stereo = ["InA", "InB"];
+  const surface = {
+    version: 1, id: "pair", name: "Stereo panel", columns: 1, scenes: [],
+    profile: { version: 1, name: "Pair",
+      nodes: [{ id: "main", type: "fader", min: -60, max: 0, initial: 0 }],
+      bindings: stereo.map(channel => ({ source: "main", channel, deviceId: "@selected", parameter: "gain", mode: "absolute" })) },
+    widgets: [{ id: "both", label: "Stereo gain", type: "fader", control: "main" }],
+  };
+  await desk.page.evaluate(surface =>
+    localStorage.setItem("dsp408.ui.surfaceLibrary.v1", JSON.stringify({ surfaces: [surface] })), surface);
+  await desk.page.getByRole("button", { name: "New account", exact: true }).click();
+  const form = desk.page.locator("#user-form");
+  await form.getByLabel("Username", { exact: true }).fill("operator");
+  await form.getByLabel("Password", { exact: true }).fill(desk.password);
+  await form.getByRole("checkbox", { name: surface.name, exact: true }).check();
+  await form.getByRole("button", { name: "Save account", exact: true }).click();
+  await form.waitFor({ state: "hidden" });
+  await phone.login("operator", "/operator.html");
+  const field = phone.page.locator('[data-surface-widget="both"] input[type="number"]:enabled');
+  await field.waitFor();
+  assert.equal((await phone.api("account/users")).status, 403);
+  const cached = async () => (await desk.api("devices/default/cached-status")).data;
+  const before = await cached();
+  const outside = { channel: "InC", value: "-14", readback: "1", settings_version: before.settings_version };
+  assert.equal((await phone.api("devices/default/gain", outside)).status, 403);
+  const gain = (sample, id) => sample.status.channels.find(row => row.id === id).gain_db;
+  await field.tap();
+  await field.fill("-18");
+  await field.press("Enter");
+  const deadline = Date.now() + 10000;
+  let after;
+  do {
+    after = await cached();
+    if (after.state === "ready" && stereo.every(id => gain(after, id) === -18)) break;
+    await delay(150);
+  } while (Date.now() < deadline);
+  assert.deepEqual(stereo.map(id => gain(after, id)), [-18, -18]);
+  assert.equal(gain(after, "InC"), gain(before, "InC"));
+  await phone.page.reload();
+  await field.waitFor();
+  assert.equal(Number(await field.inputValue()), -18);
+  assert.deepEqual([...desk.errors, ...phone.errors], []);
+});
 
 test("native account sessions route all five roles and enforce Anna's selected outputs and −6 dB ceiling", async t => {
   const { page, origin, password, errors, login, logout, api, seed } = await accountBrowser(t, ["--prime-old-panel"]);
@@ -288,6 +356,14 @@ test("a delegated manager can assign a function while their own DSP access stays
   ]);
   assert.equal((await api("account/users")).status, 403);
   assert.equal(await page.getByRole("link", { name: "Users", exact: true }).isVisible(), false);
+  const mute = page.getByRole("button", { name: "Mute", exact: true });
+  await mute.click({ trial: true });
+  const previous = await mute.getAttribute("aria-pressed");
+  assert.ok(["true", "false"].includes(previous));
+  const confirmed = page.waitForResponse(response => response.url().endsWith("/out2/mute"));
+  await mute.click();
+  assert.equal((await confirmed).status(), 200);
+  await page.getByRole("button", { name: "Mute", exact: true, pressed: previous === "false" }).waitFor();
   await logout("floor");
   assert.deepEqual(errors, []);
 });

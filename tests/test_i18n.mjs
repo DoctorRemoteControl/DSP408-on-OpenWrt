@@ -43,7 +43,7 @@ test("a cancelled switch preserves the selection; blocked storage still allows a
   globalThis.document = { documentElement: {}, querySelectorAll: () => [], getElementById: () => select };
   globalThis.location = { href: "http://router:8080/?test=1&lang=de#ui", search: "?test=1&lang=de", replace(url) { navigated = url; } };
   Object.defineProperty(globalThis, "localStorage", { configurable: true, get() { throw new Error("Storage unavailable"); } });
-  const { initLanguage, languageLink } = await import("../web/i18n.js?blocked-storage");
+  const { initLanguage, languageLink } = await import("../web/language.js?blocked-storage");
   let allow = false;
   initLanguage({ canSwitch: () => allow });
   assert.equal(select.value, "de");
@@ -73,7 +73,7 @@ test("a stored port-to-port language handoff leaves a bookmark with the current 
   globalThis.location = { href: "https://router:8443/wlan.html?test=1&lang=de#networks", search: "?test=1&lang=de" };
   globalThis.localStorage = { setItem(key, value) { stored = value; } };
   globalThis.history = { state: null, replaceState(state, unused, url) { cleanUrl = String(url); } };
-  const { initLanguage } = await import("../web/i18n.js?persisted-handoff");
+  const { initLanguage } = await import("../web/language.js?persisted-handoff");
   initLanguage();
   assert.equal(stored, "de");
   assert.equal(cleanUrl, "https://router:8443/wlan.html?test=1#networks");

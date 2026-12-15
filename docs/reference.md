@@ -442,6 +442,25 @@ wireless configuration.
 The console controls one configured DSP. For remote access, configure a
 VPN such as WireGuard on OpenWrt and verify peer reachability separately.
 
+### Account control surfaces
+
+The operator page uses the HTTPS account session and a device-specific path.
+OpenWrt uhttpd forwards only selected headers to CGI, so the operator puts the
+surface ID and revision in the path. Writes also identify the widget.
+
+```text
+GET  /cgi-bin/dsp/v1/devices/{device}/surfaces/{id}/{revision}/{operation}
+POST /cgi-bin/dsp/v1/devices/{device}/surfaces/{id}/{revision}/{widget}/{operation}
+```
+
+The session cookie remains required. These identifiers select the grant to
+check. The server verifies the assigned device, channels, widget, operation
+and limits before a write. Direct function grants use `@function-{index}`
+and the account's recipient revision. Surface controls use the published
+surface revision. Both require the current DSP settings version and fader
+guard for changes. The CGI also accepts the prior header-based selectors
+on servers that forward them. A request combining both forms is rejected.
+
 ### Read operations
 
 The read-only API is available at `http://192.168.0.2:8080`. Set the

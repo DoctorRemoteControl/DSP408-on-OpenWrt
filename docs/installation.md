@@ -86,19 +86,20 @@ when updating the service.
     -addext 'basicConstraints=critical,CA:TRUE' \
     -addext 'keyUsage=critical,keyCertSign,cRLSign'
   openssl x509 -in ca.pem -outform DER -out DSP408-CA.cer
-  openssl req -new -newkey rsa:2048 -nodes -sha256 \
+  openssl req -new -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -sha256 \
     -subj '/CN=dsp408.lan' -keyout server-key.pem -out server.csr
   cat > server.ext <<'CERT'
 basicConstraints=critical,CA:FALSE
-keyUsage=critical,digitalSignature,keyEncipherment
+keyUsage=critical,digitalSignature
 extendedKeyUsage=serverAuth
 subjectAltName=IP:192.168.0.2,DNS:dsp.lan,DNS:dsp408.lan,DNS:archer-c50.lan
 CERT
   openssl x509 -req -in server.csr -CA ca.pem -CAkey ca-key.pem \
     -CAcreateserial -sha256 -days 365 -extfile server.ext -out server.pem
   openssl verify -CAfile ca.pem -purpose sslserver -verify_ip 192.168.0.2 server.pem
+  openssl verify -CAfile ca.pem -purpose sslserver -verify_hostname dsp.lan server.pem
   openssl x509 -in server.pem -outform DER -out server.crt
-  openssl rsa -in server-key.pem -traditional -outform DER -out server.key
+  openssl ec -in server-key.pem -outform DER -out server.key
 
   dsp_password=$(openssl rand -hex 16)
   printf 'Username: dsp\nPassword: %s\n' "$dsp_password" > DSP408-access.txt
@@ -231,6 +232,23 @@ C50's LAN. Enable DHCP and DNS on that LAN so phones can use the console
 without an upstream network. Register `dsp.lan` in dnsmasq with the C50's
 LAN address. The HTTPS certificate must cover `dsp.lan` and the LAN IP.
 Install the public CA certificate on each client that needs HTTPS access.
+
+On a Linux PC with two networks, a manual C50 connection may have no DNS
+server. With NetworkManager and systemd-resolved, first check whether
+`resolvectl query dsp.lan` resolves the C50 address. If it fails, direct
+only the DSP names to the router on the dedicated C50 profile. Replace
+`C50`, `eth1` and the address with your connection name, interface and LAN IP.
+
+```sh
+nmcli connection modify C50 ipv4.never-default yes ipv4.dns 192.168.0.2 \
+  ipv4.dns-search '~dsp.lan,~dsp408.lan'
+nmcli device reapply eth1
+resolvectl query dsp.lan
+curl --cacert "$HOME/.local/share/dsp408/web-access/ca.pem" https://dsp.lan/release.json
+```
+
+An exception saved for the IP address in Firefox is specific to that address.
+Check the browser's trust for the local CA when switching to the DNS name.
 
 On an installation using ports 8080 and 8443, create the
 `/etc/dsp408/standalone-web` file to also serve the device console at
@@ -411,6 +429,11 @@ language is selected. This lets a browser request the current page even if it
 cached the same route before the update. JavaScript and stylesheet URLs
 include content hashes, so browsers can reuse assets that match the installed
 release.
+
+The login page loads the language selector and sign-in code separately from
+the DSP controls. The installed OpenAPI document uses compact JSON. Use the
+release manifest to verify the installed bytes and the repository copy for
+the formatted specification.
 
 The updater applies the release over SSH. It waits up to 12 seconds for
 the settings lock before stopping the service, then up to 12 seconds for

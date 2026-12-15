@@ -18,7 +18,7 @@ from urllib.parse import urlencode
 from run_c50 import remote, ssh
 from run_web_live import install as install_ram_console, live_instance_marker
 from run_web_preview import API_PATH, PROJECT, cleanup
-from run_web_service import CONTROL_COMMAND, EMPTY_STATUS_SAMPLE, FIRST_ADMIN, SERVICE_BASE, service_archive
+from run_web_service import CONTROL_COMMAND, EMPTY_STATUS_SAMPLE, FIRST_ADMIN, SERVICE_BASE, packed_spec, service_archive
 
 
 LISTEN = "192.168.0.2"
@@ -159,7 +159,7 @@ def verify_service(sample, context, authorization, *, expected_spec=None, device
         if status != 200 or [item["id"] for item in json.loads(body)["devices"]] != expected:
             raise ValueError("The configured device registry was not served.")
     if expected_spec is None:
-        expected_spec = (PROJECT / "web" / "openapi.json").read_bytes()
+        expected_spec = packed_spec((PROJECT / "web" / "openapi.json").read_bytes())
     if console("/openapi.json", limit=len(expected_spec) + 1) != (200, expected_spec):
         raise ValueError("The console did not return the matching OpenAPI document.")
 

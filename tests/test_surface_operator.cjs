@@ -75,13 +75,14 @@ test("staff switches scoped surfaces and writes only through the live widget wit
         file.endsWith(".svg") ? "image/svg+xml" : "text/javascript";
       return route.fulfill({ contentType, body: await readFile(asset) });
     }
-    const [, device, operation] = file.slice(api.length).split("/");
+    const [, device, routeName, scope, revision, ...parts] = file.slice(api.length).split("/");
+    const operation = parts.pop();
     const current = [stage, foyer].find(record => record.device === device);
-    const headers = request.headers();
-    assert.equal(headers["x-dsp408-surface"], current.id);
-    assert.equal(headers["x-dsp408-surface-revision"], current.revision);
-    assert.equal(headers["x-http-method-override"], request.method());
-    if (request.method() === "GET") assert.equal(headers["x-dsp408-surface-widget"], undefined);
+    assert.equal(routeName, "surfaces");
+    assert.equal(scope, current.id);
+    assert.equal(revision, current.revision);
+    assert.equal(request.headers()["x-http-method-override"], request.method());
+    assert.equal(parts.length, request.method() === "GET" ? 0 : 1);
     if (current === foyer) {
       if (operation === "cached-status") return route.fulfill({ status: 404, json: { error: "Unavailable" } });
       assert(["status", "live-meters"].includes(operation));
@@ -101,7 +102,7 @@ test("staff switches scoped surfaces and writes only through the live widget wit
     }
     assert.ok(["gain", "mute"].includes(operation));
     const form = Object.fromEntries(new URLSearchParams(request.postData()));
-    writes.push({ widget: headers["x-dsp408-surface-widget"], form });
+    writes.push({ widget: parts[0], form });
     if (operation === "mute") muted = form.value === "on";
     else gain = Number(form.value);
     return route.fulfill({ json: { ok: true, settings_version: String(++version) } });
@@ -226,11 +227,11 @@ test("staff adjusts an assigned leaf directly and retains access to a published 
         file.endsWith(".svg") ? "image/svg+xml" : "text/javascript";
       return route.fulfill({ contentType, body });
     }
-    const operation = file.slice(api.length).split("/")[2];
-    const headers = req.headers();
-    const scope = headers["x-dsp408-surface"];
-    assert.equal(headers["x-dsp408-surface-revision"], surfaces.find(record => record.id === scope)?.revision ?? recipient);
-    if (req.method() === "GET") assert.equal(headers["x-dsp408-surface-widget"], undefined);
+    const [, , routeName, scope, revision, ...parts] = file.slice(api.length).split("/");
+    const operation = parts.pop();
+    assert.equal(routeName, "surfaces");
+    assert.equal(revision, surfaces.find(record => record.id === scope)?.revision ?? recipient);
+    assert.equal(parts.length, req.method() === "GET" ? 0 : 1);
     const status = { firmware, channels: [{ id: "Out1", name: "Main", gain_db: gain, muted },
       { id: "Out2", name: "Fill", gain_db: -12 }, { id: "Out3", name: "Other", gain_db: -9 }] };
     const settings_version = String(version);
@@ -251,7 +252,7 @@ test("staff adjusts an assigned leaf directly and retains access to a published 
         channel, enabled: channel === "InA" ? routeA : channel === "InD", gain_db: 0 })) }] } });
     assert.equal(req.method(), "POST");
     const form = Object.fromEntries(new URLSearchParams(req.postData()));
-    writes.push({ operation, scope, widget: headers["x-dsp408-surface-widget"], form });
+    writes.push({ operation, scope, widget: parts[0], form });
     if (operation === "gain") gain = Number(form.value);
     else if (operation === "mute") muted = form.value === "on";
     else if (operation === "limiter") threshold = Number(form.value);

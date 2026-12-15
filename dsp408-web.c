@@ -1115,8 +1115,11 @@ int run_web_cgi(const char *binary, const char *address, const char *port,
     const char *query = getenv("QUERY_STRING");
     const char *path = getenv("PATH_INFO");
     const char *path_operation = NULL;
+    static const char surface_prefix[] = "/v1/surfaces/";
+    bool surface_path = path && !strncmp(path, surface_prefix, sizeof(surface_prefix) - 1);
+    char route[256];
     bool versioned = path && strcmp(path, "/v1") == 0;
-    if (path && *path && !versioned) {
+    if (path && *path && !versioned && !surface_path) {
         if (strncmp(path, "/v1/", 4) != 0 || !operation_token(path + 4))
             return response_error("404 Not Found", "Unknown API path.");
         path_operation = path + 4;
@@ -1132,15 +1135,37 @@ int run_web_cgi(const char *binary, const char *address, const char *port,
     struct dsp_account account;
     const char *base = getenv("DSP408_ACCOUNT_BASE");
     struct surface_control_scope control = { 0 };
+    if (surface_path && (!scoped || !base))
+        return response_error("403 Forbidden", "This route requires a surface account.");
     if (base) {
         const char *runtime = getenv("DSP408_ACCOUNT_RUNTIME");
         const char *cookie = getenv("HTTP_COOKIE");
         if (!runtime || !dsp_account_session(base, runtime, cookie, &account))
             return response_error("401 Unauthorized", "Sign in to continue.");
+        if (surface_path && account.role != DSP_ROLE_SURFACE)
+            return response_error("403 Forbidden", "This route requires a surface account.");
         if (account.role == DSP_ROLE_SURFACE) {
             control = (struct surface_control_scope){ .base = base, .runtime = runtime, .cookie = cookie,
                 .id = getenv("HTTP_X_DSP408_SURFACE"), .revision = getenv("HTTP_X_DSP408_SURFACE_REVISION"),
                 .widget = getenv("HTTP_X_DSP408_SURFACE_WIDGET") };
+            if (surface_path) {
+                /* uhttpd omits custom surface headers. Both transports use the
+                 * same grant checks, and a request must use only one of them. */
+                if (control.id || control.revision || control.widget)
+                    return response_error("403 Forbidden", "Ambiguous control surface.");
+                const char *suffix = path + sizeof(surface_prefix) - 1;
+                size_t length = strnlen(suffix, sizeof(route));
+                if (length == sizeof(route))
+                    return response_error("404 Not Found", "Unknown API path.");
+                memcpy(route, suffix, length + 1);
+                char *next = route;
+                control.id = strsep(&next, "/");
+                control.revision = strsep(&next, "/");
+                control.widget = write ? strsep(&next, "/") : NULL;
+                if (!next || !operation_token(next) || (write && !*control.widget))
+                    return response_error("404 Not Found", "Unknown API path.");
+                path_operation = next;
+            }
             if (!scoped || !control.id || !control.revision ||
                 !dsp_surface_scope(base, runtime, cookie, control.id, control.revision, &account))
                 return response_error("403 Forbidden", "This control surface is outside your account permissions.");

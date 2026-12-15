@@ -91,14 +91,29 @@ def page_with_attributes(path: Path, attributes: bytes) -> bytes:
     return page
 
 
+def page_imports(files, page, imports):
+    """Keep the complete map for lazy consoles. Static pages need only their own modules."""
+    used = {}
+    pending = [page]
+    while pending:
+        source = pending.pop()
+        if re.search(rb"\bimport\s*\(", source):
+            return imports
+        # All host pages and ES modules are installed at the web root.
+        for name in re.findall(rb"""["']\.\.?/([\w.-]+\.js)["']""", source):
+            key = "./" + name.decode("ascii")
+            if key in imports and key not in used:
+                used[key] = imports[key]
+                pending.append(files["www/" + key[2:]][0])
+    return used or imports
+
+
 def version_web_pages(files):
     urls = {
         "./" + name.removeprefix("www/"): "./" + name.removeprefix("www/") + "?v=" + sha256(data).hexdigest()[:12]
         for name, (data, _) in files.items() if name.startswith("www/") and name.endswith((".js", ".css"))
     }
     imports = {source: url for source, url in urls.items() if source.endswith(".js")}
-    import_map = (b'<script type="importmap">' +
-                  json.dumps({"imports": imports}, sort_keys=True, separators=(",", ":")).encode() + b"</script>")
 
     def version_reference(match):
         source = match[2].decode("ascii")
@@ -109,6 +124,9 @@ def version_web_pages(files):
     for name, (page, mode) in files.items():
         if not name.startswith("www/") or not name.endswith(".html"):
             continue
+        mapping = {"imports": page_imports(files, page, imports)}
+        import_map = (b'<script type="importmap">' +
+                      json.dumps(mapping, sort_keys=True, separators=(",", ":")).encode() + b"</script>")
         page = re.sub(rb'\b((?:src|href)=")(\.\.?/[a-zA-Z0-9._-]+\.(?:js|css))"', version_reference, page)
         page = re.sub(rb'(?m)^([ \t]*)<script\b(?=[^>]*\btype="module")',
                       lambda match: match[1] + import_map + b"\n" + match[0], page, count=1)
@@ -125,6 +143,11 @@ def version_web_pages(files):
             files[name] = (page.replace(b"</head>", meta + b"</head>", 1), mode)
 
 
+def packed_spec(source: bytes) -> bytes:
+    """Keep the readable API source in Git and ship the same JSON without indentation."""
+    return (json.dumps(json.loads(source), ensure_ascii=False, separators=(",", ":")) + "\n").encode()
+
+
 def console_files(binary: bytes | Path, https_port: int, project: Path = PROJECT):
     """Return the versioned program and web assets, without installation data."""
     web = project / "web"
@@ -139,6 +162,8 @@ def console_files(binary: bytes | Path, https_port: int, project: Path = PROJECT
     )
     files = {name: (source.read_bytes() if isinstance(source, Path) else source, mode)
              for name, source, mode in contents}
+    spec, mode = files["www/openapi.json"]
+    files["www/openapi.json"] = (packed_spec(spec), mode)
     page_handler = project / "dsp408-page"
     if page_handler.is_file():
         files["dsp408-page"] = (page_handler.read_bytes(), 0o755)
@@ -154,7 +179,7 @@ def console_files(binary: bytes | Path, https_port: int, project: Path = PROJECT
         for name in ("login.html", "operator.html", "accounts.html", "accounts.js", "accounts-surfaces.js",
                      "surface-operator.js", "accounts.css"):
             files[f"www/{name}"] = ((account_assets / name).read_bytes(), 0o644)
-        for name in ("account-functions.js", "operator-functions.js"):
+        for name in ("login.js", "account-functions.js", "operator-functions.js"):
             module = account_assets / name
             if module.is_file():
                 files[f"www/{name}"] = (module.read_bytes(), 0o644)

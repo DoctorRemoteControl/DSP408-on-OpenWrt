@@ -318,6 +318,14 @@ class DspCacheTest(unittest.TestCase):
         self.assertEqual(panels["stage"]["widgets"], ["main"])
         base = "devices/default/"
         stage, limit = panels["stage"], panels["limit"]
+        route = base + "surfaces/stage/" + stage["revision"] + "/"
+        request(route + "cached-status", cookie=admin, status=403)
+        request(route + "cached-status", cookie=staff, scope=limit, status=403)
+        request(base + "surfaces/stage/" + "0" * 64 + "/cached-status", cookie=staff, status=403)
+        request(route + "main/cached-status", cookie=staff, status=404)
+        request(route + "cached-status", status=401)
+        path_read = request(route + "cached-status", cookie=staff)
+        self.assertEqual([row["id"] for row in path_read["status"]["channels"]], ["Out8"])
         request(base + "cached-status", cookie=staff, status=403)
         cached = request(base + "cached-status", cookie=staff, scope=stage)
         self.assertEqual([row["id"] for row in cached["status"]["channels"]], ["Out8"])
@@ -327,12 +335,16 @@ class DspCacheTest(unittest.TestCase):
         request(base + "cached-status", cookie=staff, scope=stage | {"revision": "obsolete"}, status=403)
         gain = dict(channel="Out8", value="-14.1", settings_version=version, fader_guard="1")
         before = len(self.dsp.commands)
+        request(route + "gain", gain, staff, status=404)
+        request(route + "other/gain", gain, staff, status=403)
+        request(route + "main/gain", gain | {"channel": "Out7"}, staff, status=403)
+        request(route + "main/gain", gain | {"value": "-6"}, staff, status=403)
         request(base + "gain", gain, staff, scope=stage, widget="other", status=403)
         request(base + "gain", gain | {"value": "-6"}, staff, scope=stage, widget="main", status=403)
         request(base + "gain", gain, staff, scope=limit, widget="main", status=403)
         request(base + "gain", gain | {"fader_guard": "0"}, staff, scope=stage, widget="main", status=403)
         self.assertEqual(self.dsp.commands[before:], [])
-        verified = request(base + "gain", gain, staff, scope=stage, widget="main")
+        verified = request(route + "main/gain", gain, staff)
         self.assertEqual(verified["readback"]["gain_db"], -14.1)
 
         limits = request(base + "limiters-json", cookie=staff, scope=limit)
