@@ -288,11 +288,6 @@ export function mountUserGrants(root) {
       render(draft);
     },
     changes,
-    saved(name, { id, widgets }) {
-      username = name;
-      grants = grants.filter(grant => grant.username !== name || grant.surface !== id);
-      if (widgets.length) grants.push({ username: name, surface: id, widgets });
-    },
     assignedSurfaceNames(name) {
       const ids = grants.filter(grant => grant.username === name).map(grant => grant.surface);
       return (records ?? []).filter(record => ids.includes(record.id)).map(record => record.surface.name);
@@ -300,20 +295,19 @@ export function mountUserGrants(root) {
   };
 }
 
-export async function saveAccountSurface(account, username, recipientRevision, change) {
-  const { id, compiled, widgets, revision, previous } = change;
-  if (compiled) {
-    if (!recipientRevision) throw new Error("Could not load control surfaces.");
-    const scope = await publicationScope(account, compiled, change.device, change.statusChannel);
-    await account("surfaces", { action: "share", ...publication(compiled, scope.id), revision: "new",
-      scope_revision: scope.scope_revision, grants: [username, recipientRevision, "", widgets.join(",")].join(":") });
-    return;
+export async function encodeAssignments(account, changes) {
+  const rows = [];
+  for (const { id, revision, previous, widgets, compiled, device, statusChannel } of changes) {
+    if (!revision) throw new Error("Could not load control surfaces.");
+    const fields = [id, revision, previous.join(","), widgets.join(",")];
+    if (compiled) {
+      const area = await publicationScope(account, compiled, device, statusChannel);
+      const { json, policy } = publication(compiled, area.id);
+      fields.push(area.id, area.scope_revision, encodeURIComponent(json), encodeURIComponent(policy));
+    }
+    rows.push(fields.join(":"));
   }
-  const body = { action: widgets.length ? "save" : "delete", username, id };
-  if (widgets.length) body.widgets = widgets.join(",");
-  if (revision) Object.assign(body, { revision, previous: previous.join(",") });
-  if (recipientRevision) body.recipient_revision = recipientRevision;
-  await account("surface-grants", body);
+  return rows.join("\n");
 }
 
 function publication(compiled, area) {

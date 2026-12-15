@@ -2,6 +2,7 @@ import { bindingMode, mappingOutputs, policyOperation } from "./mapping-paramete
 import { controlValueFormatter, formatTargetValue, targetLabel } from "./surface-targets.js";
 import { locale, t } from "./i18n.js";
 import { faderPrecision } from "./fader-precision.js";
+import { capturedPositions } from "./fader-mapping.js";
 import { rangeControl } from "./settings-faders.js";
 import { appendButton, displayDecimal, element, feedback, status } from "./settings-fields.js";
 
@@ -53,7 +54,8 @@ export function mountSurfacePlayer(root, { compiled, runtime, allowedWidgets, di
   const rules = new Map(shown.map(widget => [widget.id, policy.filter(rule => rule.widget === widget.id)]));
   const allTargets = new Set(Array.from(rules.values()).flat().map(policyKey));
   const bindings = mapping.profile.bindings.filter(binding => allTargets.has(bindingKey(binding)));
-  const neutral = mapping.evaluate();
+  let neutral = mapping.evaluate();
+  let mixed = new Set();
   const controls = new Map(mapping.controls.map(control => [control.id, control]));
   const sceneMap = new Map(scenes.map(scene => [scene.id, scene]));
   const initial = Object.fromEntries(mapping.controls.map(({ id, initial }) => [id, initial]));
@@ -149,7 +151,7 @@ export function mountSurfacePlayer(root, { compiled, runtime, allowedWidgets, di
       if (scene) control.dataset.surfaceScene = scene.id;
       renderControls.push(() => {
         control.disabled = locked();
-        if (!scene) control.setAttribute("aria-pressed", String(positions[widget.control]));
+        if (!scene) control.setAttribute("aria-pressed", mixed.has(widget.control) ? "mixed" : String(positions[widget.control]));
       });
       continue;
     }
@@ -172,10 +174,14 @@ export function mountSurfacePlayer(root, { compiled, runtime, allowedWidgets, di
       });
       slider.setAttribute("aria-label", widget.label);
       output.setAttribute("aria-hidden", "true");
-      const precision = faderPrecision(slider, { label: widget.label, step: definition.step, zeroLabel: format(0) });
+      const needsTarget = () => mixed.has(widget.control);
+      const precision = faderPrecision(slider, { label: widget.label, step: definition.step, zeroLabel: format(0),
+        mixed: needsTarget });
+      const hint = element("small", "surface-binding-mode", t("Enter a shared target to align the DSP values."));
+      hint.hidden = true;
       precisionControls.set(widget.id, precision);
       slider.addEventListener("input", precision.sync);
-      card.append(slider, precision.group);
+      card.append(slider, hint, precision.group);
       const modes = new Set(bindings.filter(binding => rules.get(widget.id).some(rule =>
         policyKey(rule) === bindingKey(binding))).map(bindingMode));
       if (modes.size) {
@@ -186,8 +192,11 @@ export function mountSurfacePlayer(root, { compiled, runtime, allowedWidgets, di
       }
       renderControls.push(() => {
         slider.disabled = locked();
+        slider.hidden = needsTarget();
+        hint.hidden = !needsTarget();
         slider.value = positions[widget.control];
-        showPosition(positions[widget.control]);
+        if (needsTarget()) output.textContent = t("Mixed");
+        else showPosition(positions[widget.control]);
         precision.sync();
       });
       continue;
@@ -268,6 +277,7 @@ export function mountSurfacePlayer(root, { compiled, runtime, allowedWidgets, di
     busy = false;
     capturedTargets = undefined;
     positions = { ...initial };
+    mixed.clear();
     renderState();
   }
 
@@ -292,7 +302,10 @@ export function mountSurfacePlayer(root, { compiled, runtime, allowedWidgets, di
         const origin = matches ? saved.targets.get(key).origin : row.baseline;
         return [key, { origin, baseline: row.baseline, current: row.current }];
       }));
-      positions = matches ? { ...saved.positions } : { ...initial };
+      const start = matches ? saved : capturedPositions(mapping, rows);
+      positions = { ...start.positions };
+      mixed = new Set(start.mixed);
+      neutral = matches ? saved.neutral : mapping.evaluate(positions);
       if (saved && !matches) lastConfirmed.delete(memoryKey());
       runtime.preview(outputsFor(positions));
       phase = "live";
@@ -347,12 +360,14 @@ export function mountSurfacePlayer(root, { compiled, runtime, allowedWidgets, di
       if (destroyed || token !== generation) return;
       if (response.suspended) {
         reset("error");
+        if (response.entries.some(row => row.state === "confirmed" || row.state === "unverified")) menu.open = true;
         feedback(result, "error", t("Live control suspended. {0}", response.error || t("Read the DSP values again to resume.")));
       } else {
         if (!response.error) {
           positions = next;
+          for (const id of Object.keys(values)) mixed.delete(id);
           for (const entry of response.entries) capturedTargets.get(bindingKey(entry)).current = entry.current;
-          lastConfirmed.set(memoryKey(), { identity: device.identity, signature, positions: { ...next },
+          lastConfirmed.set(memoryKey(), { identity: device.identity, signature, positions: { ...next }, mixed: [...mixed], neutral,
             targets: new Map(Array.from(capturedTargets, ([key, value]) => [key, { ...value }])) });
         }
         busy = false;

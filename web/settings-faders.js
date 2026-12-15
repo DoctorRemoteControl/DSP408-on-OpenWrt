@@ -1,5 +1,5 @@
 import { createFaderProfileStore } from "./assistant-faders.js";
-import { compileMapping, MappingError } from "./fader-mapping.js";
+import { capturedPositions, compileMapping, MappingError } from "./fader-mapping.js";
 import { bindingMode, mappingOutputs, PARAMETERS, targetKey } from "./mapping-parameters.js";
 import { controlValueFormatter, createTargetFields, formatTargetValue, offlineChannels, targetChannels, targetLabel } from "./surface-targets.js";
 import { locale, t } from "./i18n.js";
@@ -604,16 +604,20 @@ function createControl(node, values, onInput, onChange, format) {
   }
 
   function applyValue(value) {
+    input.indeterminate = false;
     values[node.id] = value;
     displayValue();
     onInput();
   }
 
-  function reset() {
-    values[node.id] = node.initial;
-    if (node.type === "fader") input.value = node.initial;
-    else input.checked = node.initial;
+  function reset(start) {
+    const value = start?.positions[node.id] ?? node.initial;
+    values[node.id] = value;
+    if (node.type === "fader") input.value = value;
+    else input.checked = value;
+    input.indeterminate = Boolean(start?.mixed.has(node.id));
     displayValue();
+    if (input.indeterminate) output.textContent = t("Mixed");
   }
   reset();
   return { element: label, input, reset };
@@ -804,7 +808,8 @@ export function mountFaders(root, runtime, profiles = createFaderProfileStore())
   function enable() {
     if (closed || busy || phase !== "preview" || !validPreview) return;
     const hadFocus = document.activeElement === enableButton;
-    for (const control of controls) control.reset();
+    const start = capturedPositions(compiled, captured);
+    for (const control of controls) control.reset(start);
     if (!updatePreview()) return;
     phase = "live";
     report("success", t("Live control active"));
@@ -823,7 +828,9 @@ export function mountFaders(root, runtime, profiles = createFaderProfileStore())
       const entries = await runtime.capture(compiled.profile.bindings);
       if (closed || token !== generation) return;
       captured = entries;
-      for (const control of controls) control.reset();
+      const start = capturedPositions(compiled, entries);
+      for (const control of controls) control.reset(start);
+      initialOffsets = compiled.evaluate(values);
       busy = false;
       phase = "preview";
       needsCapture = false;

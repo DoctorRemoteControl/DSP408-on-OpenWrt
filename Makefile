@@ -35,7 +35,7 @@ $(BUILD_DIR)/%.o: %.c dsp408.h dsp408-cache.h dsp408-broker.h dsp408-mapping.h |
 $(USB_BUILD_DIR)/%.o: %.c dsp408.h dsp408-cache.h dsp408-broker.h dsp408-mapping.h | $(USB_BUILD_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -DDSP408_ENABLE_USB -c -o $@ $<
 
-$(foreach dir,$(BUILD_DIR) $(USB_BUILD_DIR),$(addprefix $(dir)/,dsp408-meterd.o dsp408-broker.o dsp408-local.o dsp408-web.o)): dsp408-daemon.h
+$(foreach dir,$(BUILD_DIR) $(USB_BUILD_DIR),$(addprefix $(dir)/,dsp408-meterd.o dsp408-broker.o dsp408-local.o dsp408-web.o dsp408-protocol.o)): dsp408-daemon.h
 $(foreach dir,$(BUILD_DIR) $(USB_BUILD_DIR),$(addprefix $(dir)/,dsp408-broker.o dsp408-startup.o)): dsp408-startup.h
 $(foreach dir,$(BUILD_DIR) $(USB_BUILD_DIR),$(addprefix $(dir)/,dsp408-accounts.o dsp408-info.o dsp408-web.o)): dsp408-accounts.h
 

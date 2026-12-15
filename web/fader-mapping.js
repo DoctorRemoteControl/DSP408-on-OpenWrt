@@ -1,4 +1,4 @@
-import { PARAMETERS, targetFields, targetKey } from "./mapping-parameters.js";
+import { bindingMode, PARAMETERS, targetFields, targetKey } from "./mapping-parameters.js";
 
 const MAX_ITEMS = 512;
 const MAX_LITERAL = 1e6;
@@ -269,6 +269,34 @@ function referencedControls(entries, controls, source) {
   }
   visit(source);
   return found;
+}
+
+// A virtual offset starts at its configured origin. An absolute control instead
+// starts at the device value, provided every target agrees on that position.
+export function capturedPositions(mapping, rows) {
+  const positions = Object.fromEntries(mapping.controls.map(node => [node.id, node.initial]));
+  const mixed = new Set();
+  const targets = new Map(rows.map(row => [targetKey(row), row.current]));
+  const direct = new Map(mapping.controls.map(node => [node.id, node]));
+  const absolute = mapping.profile.bindings.filter(binding =>
+    bindingMode(binding) === "absolute" && targets.has(targetKey(binding)));
+  for (const binding of absolute) {
+    const node = direct.get(binding.source);
+    if (!node) continue;
+    const current = Number(targets.get(targetKey(binding)));
+    if (node.type === "switch") positions[node.id] = Boolean(current);
+    else if (current >= node.min && current <= node.max) positions[node.id] = current;
+  }
+  // Avoid guessing an inverse for an expression or picking one channel
+  // arbitrarily when the linked values differ.
+  for (const binding of mapping.evaluate(positions)) {
+    if (bindingMode(binding) !== "absolute" || !targets.has(targetKey(binding))) continue;
+    if (binding.offset !== Number(targets.get(targetKey(binding)))) {
+      for (const id of mapping.controlsFor(binding.source)) mixed.add(id);
+    }
+  }
+  for (const id of mixed) positions[id] = direct.get(id).initial;
+  return { positions, mixed };
 }
 
 export function compileMapping(input) {

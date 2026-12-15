@@ -1,6 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "dsp408-broker.h"
+#include "dsp408-daemon.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -32,14 +33,6 @@ static const struct {
 _Static_assert(sizeof(handshake) / sizeof(handshake[0]) == HANDSHAKE_FRAME_COUNT,
                "Handshake frame count must match the storage used for dumps");
 
-static int64_t monotonic_ms(void)
-{
-    struct timespec time;
-    if (clock_gettime(CLOCK_MONOTONIC, &time) < 0)
-        return -1;
-    return (int64_t)time.tv_sec * 1000 + time.tv_nsec / 1000000;
-}
-
 int reset_deadline_with_timeout(struct session *session, unsigned timeout_ms)
 {
     int64_t now = monotonic_ms();
@@ -67,7 +60,17 @@ static int wait_for(int fd, short events, int64_t deadline, bool retry_interrupt
             errno = ETIMEDOUT;
             return -1;
         }
-        int ready = poll(&request, 1, (int)(deadline - now));
+        int timeout = (int)(deadline - now);
+        if (!retry_interrupted) {
+            // SIGTERM may arrive between the USB request and the first poll.
+            if (daemon_stopping()) {
+                errno = EINTR;
+                return -1;
+            }
+            if (timeout > 100)
+                timeout = 100;
+        }
+        int ready = poll(&request, 1, timeout);
         if (ready > 0)
             return 0;
         if (ready < 0 && (errno != EINTR || !retry_interrupted))

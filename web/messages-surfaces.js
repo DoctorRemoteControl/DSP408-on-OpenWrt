@@ -6,6 +6,8 @@ export default {
   "Absolute target": "Absoluter Zielwert",
   "Relative adjustment": "Relative Änderung",
   "Mixed bindings": "Gemischte Zuordnungen",
+  "Mixed": "Uneinheitlich",
+  "Enter a shared target to align the DSP values.": "Gemeinsamen Zielwert eingeben, um die DSP-Werte anzugleichen.",
   "Apply range": "Bereich übernehmen",
   "Attack": "Ansprechzeit",
   "Binding mode": "Zuordnungsmodus",

@@ -29,6 +29,62 @@ PASSWORD = "synthetic surface staff password"
 
 
 class SurfaceAccountTest(unittest.TestCase):
+    def test_enable_and_revoke_commit_together_even_on_conflict_or_write_failure(self):
+        admin = self.prepare_sharing("sound")
+        self.assertEqual(self.publish(admin)[0], 200)
+        self.assertEqual(self.grant(admin)[0], 200)
+        self.assertEqual(self.invoke("users", dict(action="enabled", username="sound", enabled="0"), admin)[0], 200)
+        def user():
+            return next(u for u in self.invoke("users", cookie=admin)[2]["users"] if u["username"] == "sound")
+        edit = dict(action="save", username="sound", role="surface", enabled="1", area="",
+                    recipient_revision=user()["recipient_revision"])
+        revision = self.published_revision(admin)
+        def save(rev):
+            return self.invoke("users", dict(edit, assignments=f"foyer-volume:{rev}:level:"), admin)[0]
+        self.assertEqual(save("0" * 64), 409)
+        self.assertFalse(user()["enabled"])
+        blocker = self.base / ".accounts.tmp"
+        blocker.mkdir()
+        self.assertGreaterEqual(save(revision), 500)
+        self.assertFalse(user()["enabled"])
+        self.assertEqual(self.shared_widgets(admin), {"sound": ["level"]})
+        blocker.rmdir()
+        self.assertEqual(save(revision), 200)
+        self.assertTrue(user()["enabled"])
+        self.assertEqual(self.shared_widgets(admin), {})
+
+    def test_inline_publication_and_multiple_grants_are_one_change(self):
+        from urllib.parse import quote
+        admin = self.prepare_sharing("sound")
+        self.assertEqual(self.publish(admin)[0], 200)
+        draft = quote(json.dumps(PROFILE | {"id": "second"}))
+        existing = f"foyer-volume:{self.published_revision(admin)}::level"
+        new = f"second:new::meter:foyer:{self.foyer_scope}:{draft}:level,gain,Out1,-45,-6"
+        def create(rows):
+            return self.invoke("users", dict(action="create", username="staff", role="surface", password=PASSWORD,
+                                             enabled="1", assignments="\n".join(rows)), admin)[0]
+        self.assertEqual(create([new, existing + "bad"]), 400)
+        self.assertEqual(len(self.invoke("surfaces", cookie=admin)[2]["surfaces"]), 1)
+        self.assertEqual(create([existing, new]), 200)
+        staff, _ = self.login("staff", PASSWORD)
+        self.assertEqual({s["id"]: s["widgets"] for s in self.invoke("surfaces", cookie=staff)[2]["surfaces"]},
+                         {"foyer-volume": ["level"], "second": ["meter"]})
+
+    def test_reader_completes_interrupted_account_commit_before_access(self):
+        admin = self.prepare_sharing("sound")
+        self.assertEqual(self.publish(admin)[0], 200)
+        self.assertEqual(self.grant(admin)[0], 200)
+        db = self.base / "surfaces.db"
+        enabled = (self.base / "accounts.tsv").read_bytes()
+        self.assertEqual(self.invoke("users", dict(action="enabled", username="sound", enabled="0"), admin)[0], 200)
+        for path, data in [(".permissions-surfaces.next", db.read_bytes().split(b"grant\t")[0]),
+                           (".permissions-accounts.next", enabled)]:
+            file = self.base / path
+            file.touch(mode=0o600)
+            file.write_bytes(data)
+        self.assertEqual(self.shared_widgets(admin), {})
+        self.assertEqual((self.base / "accounts.tsv").read_bytes(), enabled)
+
     setUpClass = classmethod(test_accounts.AccountApiTest.setUpClass.__func__)
     setUp = test_accounts.AccountApiTest.setUp
     invoke = test_accounts.AccountApiTest.invoke

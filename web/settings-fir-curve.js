@@ -54,9 +54,15 @@ export function openFirCurve(device, channel, firmware, isCurrent) {
       const { coefficients, name } = checkedFirBackup(data, channel);
       const taps = Float32Array.from(coefficients);
       const values = frequencies.map(hz => Math.max(plotFloor, responseDb(taps, hz)));
-      const top = Math.max(12, Math.ceil(Math.max(...values) / 12) * 12);
+      // Include unity, but let small room corrections use the available height.
+      const low = Math.min(0, ...values), high = Math.max(0, ...values);
+      const step = [1, 2, 3, 6, 12, 24].find(size => high - low <= size * 4) ?? 30;
+      const top = Math.max(step, Math.ceil(high / step) * step);
+      const bottom = Math.max(plotFloor, Math.min(-step, Math.floor(low / step) * step));
+      const ticks = [];
+      for (let db = top; db >= bottom; db -= step) ticks.push(db);
       const plot = createFirPlot("fir-curve-graph", t("Filter gain (dB) by frequency (Hz)"),
-        ["stored"], plotFloor, top, { floor: plotFloor, gainTicks: [top, 0, -30, -60, -90, plotFloor] });
+        ["stored"], bottom, top, { floor: plotFloor, gainTicks: ticks });
       plot.graph.setAttribute("role", "img");
       body.append(element("p", "fir-filename", name
         ? t("Stored FIR name · “{0}”", name) : t("No FIR filename stored")), plot.graph);

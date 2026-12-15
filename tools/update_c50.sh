@@ -174,6 +174,18 @@ while IFS= read -r file; do
 done < "$unpacked/UPDATE_FILES"
 
 stage_in_flash() {
+    # Avoid filling a small overlay just to discover that staging will fail.
+    # Use uncompressed file sizes and leave room for filesystem metadata.
+    space="$(df -kP "$base" 2>/dev/null | awk 'NR == 2 {print $4}')"
+    case "$space" in
+        ''|*[!0-9]*) return 1 ;;
+    esac
+    needed=32
+    while IFS= read -r file; do
+        bytes="$(wc -c < "$unpacked/$file")" || return 1
+        needed=$((needed + (bytes + 1023) / 1024))
+        [ "$needed" -le "$space" ] || return 1
+    done < "$unpacked/CHANGED_FILES"
     while IFS= read -r file; do
         target="$(update_target "$file")"
         if [ -f "$target" ]; then

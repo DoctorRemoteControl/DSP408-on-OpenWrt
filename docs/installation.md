@@ -248,6 +248,12 @@ an updated server certificate.
 
 ### Give staff their own accounts
 
+**Save account** submits the account, DSP functions, selected surfaces and
+widget changes together. If another administrator changes a reviewed assignment
+or publication, refresh and check the selection before saving again. A new
+device area can be prepared separately and grants no access by itself.
+The router finishes interrupted commits before serving another account request.
+
 Install the account-capable binary, web files, init script and CGI wrapper
 before enabling account mode. On an existing C50, use `tools/update_c50.py`
 with `--devices` and the current device list so it regenerates the init script

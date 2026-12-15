@@ -604,6 +604,24 @@ class UpdateTest(unittest.TestCase):
         self.apply(base, init, lambda: self.assertEqual(app.stat().st_ino, inode))
         self.assertEqual(app.stat().st_ino, inode)
 
+    def test_low_space_selects_ram_before_writing_a_flash_stage(self):
+        base, init = self.service()
+        transaction = self.transaction(base, init)
+        flag = self.root / "staging-attempt"
+        script = '''df() {
+    echo "Filesystem 1K-blocks Used Available Use% Mounted on"
+    echo "/dev/test 1280 1279 1 99% /overlay"
+}
+cp() {
+    for arg do case "$arg" in */new/*) touch "$staging_flag" ;; esac; done
+    command cp "$@"
+}
+. "$0"
+'''
+        command = [*transaction[:2], "-c", 'staging_flag="' + str(flag) + '"\n' + script, *transaction[2:]]
+        run_update(command, lambda: self.assertEqual((base / "www/app.js").read_bytes(), b"new"))
+        self.assertFalse(flag.exists())
+
     def test_update_without_space_for_a_full_flash_stage_can_commit_or_roll_back(self):
         base, init = self.service()
         app = base / "www/app.js"

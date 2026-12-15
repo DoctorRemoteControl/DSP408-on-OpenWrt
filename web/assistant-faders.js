@@ -1,5 +1,5 @@
 import { bindingMode, mappingOutputs, PARAMETERS, targetKey } from "./mapping-parameters.js";
-import { compileMapping } from "./fader-mapping.js";
+import { capturedPositions, compileMapping } from "./fader-mapping.js";
 import { t } from "./i18n.js";
 
 const storageKey = "dsp408.ui.faderProfile.v1";
@@ -285,7 +285,11 @@ export function createAssistantFaders({ profiles, runtime, translate = t }) {
     grant = active;
     sync();
     try {
-      await runtime.capture(mapping.profile.bindings, { isCurrent: () => isScopeCurrent(active) });
+      const rows = await runtime.capture(mapping.profile.bindings, { isCurrent: () => isScopeCurrent(active) });
+      const start = capturedPositions(mapping, rows);
+      active.values = start.positions;
+      active.mixed = start.mixed;
+      active.defaults = mapping.evaluate(start.positions);
       const after = inspect();
       if (!matches(active, after.snapshot, after.environment)) {
         throw active.revision !== after.snapshot?.revision ? error("fader_profile_changed", changedProfile) :
@@ -383,6 +387,7 @@ export function createAssistantFaders({ profiles, runtime, translate = t }) {
         sync();
       } else {
         active.values = values;
+        active.mixed.delete(control_id);
       }
       return reply;
     } catch (cause) {
@@ -409,7 +414,7 @@ export function createAssistantFaders({ profiles, runtime, translate = t }) {
     const parameters = Object.fromEntries(Object.entries(PARAMETERS).map(([id, { kind, unit, min, max, choices, selector }]) =>
       [id, { kind, min, max, unit, ...(choices && { choices }), ...(selector && { selector }) }]));
     return { ...status, parameters, available_targets: environment.channels ?? [], profile: snapshot.profile, grant_id: grant?.ready ? grant.id : null, controls: controls.map(control => ({
-      ...control, value: grant?.values[control.id] ?? control.initial,
+      ...control, value: grant?.mixed?.has(control.id) ? null : grant?.values[control.id] ?? control.initial,
     })) };
   }
 

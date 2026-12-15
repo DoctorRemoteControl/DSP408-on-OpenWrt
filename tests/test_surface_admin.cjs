@@ -42,18 +42,14 @@ async function openAdmin(t, { published = [], granted = [], staff = [], otherAre
         if (op === "surfaces") published.push({ id: body.id, area: body.area, surface: JSON.parse(body.json), policy: body.policy });
         else if (op === "surface-grants") {
           grantWrites.push(body);
-          if (body.id === rejectGrantOnce) {
+          return route.fulfill({ status: 400 });
+        } else if (op === "users") {
+          changes.push(body);
+          const assignments = body.assignments?.split("\n").map(row => row.split(":")) ?? [];
+          if (assignments.some(([id]) => id === rejectGrantOnce)) {
             rejectGrantOnce = undefined;
             return route.fulfill({ status: 409, json: { error: "Could not set the grant." } });
           }
-          if (body.recipient_revision && users.find(user => user.username === body.username)?.recipient_revision !== body.recipient_revision) {
-            return route.fulfill({ status: 409, json: { error: "The selected account has changed. Reload and try again." } });
-          }
-          const index = granted.findIndex(grant => grant.username === body.username && grant.surface === body.id);
-          if (index >= 0) granted.splice(index, 1);
-          if (body.action === "save") granted.push({ username: body.username, surface: body.id, widgets: body.widgets.split(",") });
-        } else if (op === "users") {
-          changes.push(body);
           const user = users.find(item => item.username === body.username);
           if (body.recipient_revision && user?.recipient_revision !== body.recipient_revision) {
             return route.fulfill({ status: 409, json: { error: "The selected account has changed. Reload and try again." } });
@@ -72,6 +68,13 @@ async function openAdmin(t, { published = [], granted = [], staff = [], otherAre
           } else if (body.action === "enabled" && user) user.enabled = body.enabled === "1";
           else if (body.action === "delete" && user) users.splice(users.indexOf(user), 1);
           else if (body.action !== "password") return route.fulfill({ status: 400 });
+          for (const [id, revision, , widgets, area, , json, policy] of assignments) {
+            if (revision === "new") published.push({ id, area, surface: JSON.parse(decodeURIComponent(json)),
+              policy: decodeURIComponent(policy) });
+            const index = granted.findIndex(grant => grant.username === body.username && grant.surface === id);
+            if (index >= 0) granted.splice(index, 1);
+            if (widgets) granted.push({ username: body.username, surface: id, widgets: widgets.split(",") });
+          }
           const saved = users.find(user => user.username === body.username);
           if (saved?.role === "surface") {
             saved.recipient_revision = newRecipientRevision;
@@ -86,6 +89,7 @@ async function openAdmin(t, { published = [], granted = [], staff = [], otherAre
         else return route.fulfill({ status: 404 });
         return route.fulfill({ json: { ok: true } });
       }
+      for (const record of published) record.revision ??= "b".repeat(64);
       const reply = {
         session: session ?? { username: "dsp", role: "admin" }, users: { users },
         areas: { areas }, devices: { devices: [{ id: "rack", label: "Main", transport: "tcp" }] },
@@ -311,7 +315,7 @@ test("saving opens a collapsed function containing an invalid value", async t =>
   assert.deepEqual(changes, []);
 });
 
-test("a failed grant leaves the new account editable and retries only outstanding grants", async t => {
+test("a rejected assignment keeps the complete draft and retries the account in a single request", async t => {
   const { page, changes, granted, grantWrites, errors } = await openAdmin(t, {
     published: [{ id: "stage", area: "stage", surface: surface("stage", "Stage") },
       { id: "bar", area: "stage", surface: surface("bar", "Bar") }],
@@ -328,15 +332,18 @@ test("a failed grant leaves the new account editable and retries only outstandin
   await user.getByRole("group", { name: "Bar", exact: true }).locator("summary").click();
   await barLevel.check();
   const save = user.getByRole("button", { name: "Save account", exact: true });
-  const rejection = page.waitForResponse(response => response.url().includes("/surface-grants") && response.status() === 409);
+  const rejection = page.waitForResponse(response => response.url().includes("/users") && response.status() === 409);
   await save.click();
   await rejection;
+  assert.deepEqual(granted, []);
+  assert.ok(await user.getByLabel("Username", { exact: true }).isEditable());
   assert.ok(await choice.isChecked());
   assert.ok(await barLevel.isChecked());
   await save.click();
   await user.waitFor({ state: "hidden" });
-  assert.equal(changes.length, 1);
-  assert.deepEqual(grantWrites.map(write => write.id), ["stage", "bar", "bar"]);
+  assert.equal(changes.length, 2);
+  assert.deepEqual(changes[0], changes[1]);
+  assert.deepEqual(grantWrites, []);
   assert.deepEqual(granted, [{ username: "staff", surface: "stage", widgets: ["master"] },
     { username: "staff", surface: "bar", widgets: ["meter"] }]);
   assert.deepEqual(errors, []);
@@ -357,7 +364,7 @@ test("administrators can edit their own password while retaining access to admin
 });
 
 test("an account grant update uses the revision and the explicit selection the administrator opened", async t => {
-  const { page, grantWrites } = await openAdmin(t, {
+  const { page, grantWrites, changes } = await openAdmin(t, {
     published: [{ id: "stage", area: "stage", revision: "a".repeat(64), surface: surface("stage", "Stage") }],
     granted: [{ username: "operator", surface: "stage", widgets: ["meter"] }],
   });
@@ -368,8 +375,9 @@ test("an account grant update uses the revision and the explicit selection the a
   await whole.check();
   await page.getByRole("button", { name: "Save account" }).click();
   await page.locator("#user-form").waitFor({ state: "hidden" });
-  assert.deepEqual(grantWrites, [{ id: "stage", action: "save", username: "operator", previous: "meter",
-    revision: "a".repeat(64), recipient_revision: operatorRevision, widgets: "master,meter" }]);
+  assert.deepEqual(grantWrites, []);
+  assert.equal(changes[0].recipient_revision, operatorRevision);
+  assert.equal(changes[0].assignments, 'stage:' + "a".repeat(64) + ':meter:master,meter');
 });
 
 test("the password and grant edits use their corresponding recipient revisions", async t => {
@@ -383,7 +391,9 @@ test("the password and grant edits use their corresponding recipient revisions",
   await user.getByRole("button", { name: "Save account" }).click();
   await user.waitFor({ state: "hidden" });
   assert.equal(changes[0].recipient_revision, operatorRevision);
-  assert.equal(grantWrites[0].recipient_revision, newRecipientRevision);
+  assert.equal(changes.length, 1);
+  assert.ok(changes[0].assignments);
+  assert.deepEqual(grantWrites, []);
 });
 
 test("refreshing after an account is replaced discards its stale grant draft", async t => {
@@ -543,18 +553,18 @@ test("importing a changed layout with a published ID identifies the version avai
 test("publishing a second local layout still works after an administrator edits its former automatic area", async t => {
   const { page } = await openAdmin(t);
   const scopes = await page.evaluate(async layout => {
-    const { saveAccountSurface } = await import("./accounts-surfaces.js");
+    const { encodeAssignments } = await import("./accounts-surfaces.js");
     const { compileSurface } = await import("./surface-layout.js");
     const areas = [];
     async function account(endpoint, body) {
       if (endpoint === "areas" && !body) return { areas };
       if (endpoint === "areas") areas.push({ ...body, scope_revision: "a".repeat(64) });
     }
-    const change = { compiled: compileSurface(layout), widgets: ["master"], device: "rack" };
-    await saveAccountSurface(account, "desk", "a".repeat(64), change);
+    const change = { id: layout.id, revision: "new", previous: [], compiled: compileSurface(layout), widgets: ["master"], device: "rack" };
+    await encodeAssignments(account, [change]);
     areas[0].channels = "Out2";
-    await saveAccountSurface(account, "desk", "a".repeat(64), change);
-    await saveAccountSurface(account, "desk", "a".repeat(64), change);
+    await encodeAssignments(account, [change]);
+    await encodeAssignments(account, [change]);
     return areas.map(row => row.channels);
   }, surface("stage", "Stage"));
   assert.deepEqual(scopes, ["Out2", "Out1"]);

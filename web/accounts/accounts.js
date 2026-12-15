@@ -110,7 +110,6 @@ const messages = {
   "Account saved.": "Konto gespeichert.",
   "The selected account has changed. Reload and try again.": "Das gewählte Konto hat sich geändert. Aktualisiere die Liste und versuche es erneut.",
   "Reload to review the current surface permissions before saving again.": "Aktualisiere die Liste und prüfe die aktuellen Oberflächenfreigaben, bevor du erneut speicherst.",
-  "Account saved. Its surface permissions still need to be saved.": "Konto gespeichert. Seine Oberflächenfreigaben müssen noch gespeichert werden.",
   "Area saved.": "Bereich gespeichert.",
   "Account deleted.": "Konto gelöscht.",
   "Area deleted.": "Bereich gelöscht.",
@@ -549,7 +548,7 @@ async function admin(current) {
   editorSlot.className = "user-editor-slot";
   editorSlot.append(userForm);
   byId("new-user-slot").append(editorSlot);
-  const { mountUserGrants, mountSurfaceAdmin, saveAccountSurface } = await import("./accounts-surfaces.js");
+  const { mountUserGrants, mountSurfaceAdmin, encodeAssignments } = await import("./accounts-surfaces.js");
   const { mountFunctions, encodeFunctions } = await import("./account-functions.js");
   const functions = mountFunctions(byId("user-function-rows"), byId("add-function"), tr);
   const grants = mountUserGrants(byId("user-surface-choices"));
@@ -887,7 +886,7 @@ async function admin(current) {
     const statusChanged = !editing || enabled !== editing.enabled;
     const draft = role === "surface" ? grants.changes() : [];
     let payload;
-    if (rightsChanged || (statusChanged && password)) {
+    if (draft.length || rightsChanged || (statusChanged && password)) {
       payload = { action: editing ? "save" : "create", username, role, area };
       if (role === "surface") Object.assign(payload, { functions: wire, manage_accounts: manage ? "1" : "0" });
       if (password) payload.password = password;
@@ -900,38 +899,8 @@ async function admin(current) {
     try {
       if (payload) {
         if (editing?.recipient_revision) payload.recipient_revision = editing.recipient_revision;
-        const saved = await account("users", payload);
-        const record = { username, role, area, enabled, functions: entries, manage_accounts: manage,
-          recipient_revision: saved.recipient_revision };
-        if (!editing) {
-          editing = record;
-          users.push(record);
-        } else {
-          Object.assign(editing, record);
-        }
-        userFields.username.readOnly = true;
-        userFields.password.value = "";
-        userFields.password.required = false;
-        byId("user-password-label").textContent = tr("New password");
-        byId("user-editor-title").textContent = tr("Edit {0}", username);
-        byId("delete-user").hidden = username === current.username;
-        byId("delete-user").setAttribute("aria-label", tr("Delete {0}", username));
-        renderUsers();
-      }
-      for (const change of draft) {
-        try {
-          await saveAccountSurface(account, username, editing?.recipient_revision, change);
-          grants.saved(username, change);
-          if (change.compiled) await reloadCatalog();
-        } catch (error) {
-          if (error.httpStatus === 401) openLogin();
-          else if (error.httpStatus === 409 && ["The published surface has changed. Reload and try again.",
-            "The surface grant has changed. Reload and try again.", "The selected area has changed. Reload and try again.",
-            "The selected account has changed. Reload and try again."].includes(error.message)) {
-            show("Reload to review the current surface permissions before saving again.", true);
-          } else show("Account saved. Its surface permissions still need to be saved.", true);
-          return;
-        }
+        if (draft.length) payload.assignments = await encodeAssignments(account, draft);
+        await account("users", payload);
       }
       closeUser();
       try {
@@ -943,7 +912,11 @@ async function admin(current) {
       setBusy(false);
       (rows.get(username) ?? newUser).focus();
     } catch (error) {
-      problem(error, "Could not save the account.");
+      if (draft.length && error.httpStatus === 409 && ["The published surface has changed. Reload and try again.",
+        "The surface grant has changed. Reload and try again.", "The selected area has changed. Reload and try again.",
+        "The selected account has changed. Reload and try again."].includes(error.message)) {
+        show("Reload to review the current surface permissions before saving again.", true);
+      } else problem(error, "Could not save the account.");
     } finally {
       setBusy(false);
       if (!userForm.hidden) byId("save-user").focus();

@@ -2,7 +2,7 @@ import { t } from "./i18n.js";
 
 // The slider owns the current position. Buttons and typed values use the same commit path.
 export function faderPrecision(slider, { label, step, zeroLabel, valueAt = value => value,
-  positionFor = value => value }) {
+  positionFor = value => value, mixed = () => false }) {
   const group = document.createElement("div");
   group.className = "fader-precision";
   const min = Number(slider.min), max = Number(slider.max);
@@ -45,9 +45,9 @@ export function faderPrecision(slider, { label, step, zeroLabel, valueAt = value
   }
   function sync() {
     number.disabled = zero.disabled = slider.disabled;
-    down.disabled = slider.disabled || slider.valueAsNumber <= min;
-    up.disabled = slider.disabled || slider.valueAsNumber >= max;
-    if (editingFrom === undefined) number.value = String(valueAt(slider.valueAsNumber));
+    down.disabled = slider.disabled || mixed() || slider.valueAsNumber <= min;
+    up.disabled = slider.disabled || mixed() || slider.valueAsNumber >= max;
+    if (editingFrom === undefined) number.value = mixed() ? "" : String(valueAt(slider.valueAsNumber));
   }
   function finish(report) {
     if (editingFrom === undefined) return;

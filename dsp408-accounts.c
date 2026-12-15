@@ -33,6 +33,9 @@ enum {
 };
 
 static const char account_file[] = "accounts.tsv";
+static const char surface_store_path[] = "surfaces.db";
+static const char pending_accounts[] = ".permissions-accounts.next";
+static const char pending_surfaces[] = ".permissions-surfaces.next";
 static const char session_file[] = "sessions.tsv";
 static const char attempts_file[] = "login-attempts.tsv";
 static const char hash_alphabet[] = "./0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
@@ -399,6 +402,16 @@ static bool private_file(int fd, struct stat *status)
         status->st_nlink == 1 && (status->st_mode & 0777) == 0600;
 }
 
+/* The durable accounts rename commits both files. Finish installing grants
+ * before making an enabled account visible, also after a process restart. */
+static bool finish_permissions(int directory)
+{
+    if (renameat(directory, pending_surfaces, directory, surface_store_path) && errno != ENOENT)
+        return false;
+    return fsync(directory) == 0 && !renameat(directory, pending_accounts, directory, account_file) &&
+           fsync(directory) == 0;
+}
+
 static bool lock_store(struct store *store, const char *base, const char *runtime, bool write)
 {
     store->base = open_directory(base);
@@ -413,7 +426,17 @@ static bool lock_store(struct store *store, const char *base, const char *runtim
     do {
         result = flock(store->lock, write ? LOCK_EX : LOCK_SH);
     } while (result < 0 && errno == EINTR);
-    return result == 0;
+    if (result != 0)
+        return false;
+    if (fstatat(store->base, pending_accounts, &status, AT_SYMLINK_NOFOLLOW))
+        return errno == ENOENT;
+    if (!write) {
+        if (flock(store->lock, LOCK_EX))
+            return false;
+        if (fstatat(store->base, pending_accounts, &status, AT_SYMLINK_NOFOLLOW))
+            return errno == ENOENT;
+    }
+    return finish_permissions(store->base);
 }
 
 static bool open_read(int directory, const char *path, off_t limit, bool optional, FILE **file)
@@ -702,7 +725,7 @@ static bool finish_update(int directory, FILE *file, const char *temporary, cons
     return fsync(directory) == 0;
 }
 
-static bool save_accounts(const struct store *store)
+static bool save_accounts_to(const struct store *store, const char *path)
 {
     const char temporary[] = ".accounts.tmp";
     FILE *file = open_update(store->base, temporary);
@@ -725,7 +748,12 @@ static bool save_accounts(const struct store *store)
                     user->username, grant->device, grant->operation, selected, grant->minimum, grant->maximum);
         }
     }
-    return finish_update(store->base, file, temporary, account_file);
+    return finish_update(store->base, file, temporary, path);
+}
+
+static bool save_accounts(const struct store *store)
+{
+    return save_accounts_to(store, account_file);
 }
 
 static bool save_sessions(const struct store *store)
@@ -968,7 +996,7 @@ bool dsp_account_session(const char *base, const char *runtime, const char *cook
 enum field {
     FIELD_ACTION, FIELD_USERNAME, FIELD_PASSWORD, FIELD_ROLE, FIELD_AREA, FIELD_ENABLED, FIELD_ID, FIELD_NAME,
     FIELD_DEVICE, FIELD_CHANNELS, FIELD_MIN_GAIN, FIELD_MAX_GAIN, FIELD_RECIPIENT_REVISION, FIELD_FUNCTIONS,
-    FIELD_MANAGE_ACCOUNTS, FIELD_JSON, FIELD_POLICY, FIELD_WIDGETS, FIELD_REVISION, FIELD_PREVIOUS, FIELD_GRANTS,
+    FIELD_MANAGE_ACCOUNTS, FIELD_ASSIGNMENTS, FIELD_JSON, FIELD_POLICY, FIELD_WIDGETS, FIELD_REVISION, FIELD_PREVIOUS, FIELD_GRANTS,
     FIELD_SCOPE_REVISION, FIELD_COUNT
 };
 
@@ -1025,7 +1053,7 @@ static bool read_form(struct form *form, char *body, size_t limit, size_t first_
 {
     static const char *const fields[FIELD_COUNT] = {
         "action", "username", "password", "role", "area", "enabled", "id", "name", "device", "channels",
-        "min_gain", "max_gain", "recipient_revision", "functions", "manage_accounts", "json", "policy", "widgets",
+        "min_gain", "max_gain", "recipient_revision", "functions", "manage_accounts", "assignments", "json", "policy", "widgets",
         "revision", "previous", "grants", "scope_revision"
     };
     const char *length_text = getenv("CONTENT_LENGTH");
@@ -1380,8 +1408,6 @@ enum {
     SURFACE_STORE_LIMIT = SURFACE_LIMIT * (SURFACE_JSON_LIMIT + SURFACE_POLICY_LIMIT + 150) +
                           GRANT_LIMIT * SURFACE_STORE_LINE_LIMIT
 };
-
-static const char surface_store_path[] = "surfaces.db";
 
 struct surface_widget {
     char id[25];
@@ -1906,7 +1932,7 @@ static struct surface_store *load_surface_store(int directory, const char *only)
     return store;
 }
 
-static bool save_surface_store(int directory, const struct surface_store *store)
+static bool save_surfaces_to(int directory, const struct surface_store *store, const char *path)
 {
     const char temporary[] = ".surfaces.tmp";
     FILE *file = open_update(directory, temporary);
@@ -1921,7 +1947,12 @@ static bool save_surface_store(int directory, const struct surface_store *store)
         const struct surface_grant *grant = &store->grants[i];
         fprintf(file, "grant\t%s\t%s\t%s\n", grant->username, grant->surface, grant->widgets);
     }
-    return finish_update(directory, file, temporary, surface_store_path);
+    return finish_update(directory, file, temporary, path);
+}
+
+static bool save_surface_store(int directory, const struct surface_store *store)
+{
+    return save_surfaces_to(directory, store, surface_store_path);
 }
 
 static void remove_grant(struct surface_store *store, struct surface_grant *grant)
@@ -1932,9 +1963,23 @@ static void remove_grant(struct surface_store *store, struct surface_grant *gran
     memmove(grant, grant + 1, (store->grant_count - index) * sizeof(*grant));
 }
 
-static bool remove_user_grants(int directory, const char *username)
+static bool save_permissions(struct store *accounts, const struct surface_store *surfaces)
 {
-    struct surface_store *store = load_surface_store(directory, NULL);
+    int directory = accounts->base;
+    if (!save_surfaces_to(directory, surfaces, pending_surfaces))
+        return false;
+    if (!save_accounts_to(accounts, pending_accounts)) {
+        struct stat status;
+        if (fstatat(directory, pending_accounts, &status, AT_SYMLINK_NOFOLLOW) && errno == ENOENT)
+            unlinkat(directory, pending_surfaces, 0);
+        return false;
+    }
+    return finish_permissions(directory);
+}
+
+static bool save_revocation(struct store *accounts, const char *username)
+{
+    struct surface_store *store = load_surface_store(accounts->base, NULL);
     if (!store)
         return false;
     size_t previous = store->grant_count;
@@ -1942,7 +1987,7 @@ static bool remove_user_grants(int directory, const char *username)
         if (!strcmp(store->grants[i - 1].username, username))
             remove_grant(store, &store->grants[i - 1]);
     }
-    bool ok = previous == store->grant_count || save_surface_store(directory, store);
+    bool ok = previous == store->grant_count ? save_accounts(accounts) : save_permissions(accounts, store);
     free_surface_store(store);
     return ok;
 }
@@ -2424,12 +2469,75 @@ static int update_grant(struct store *accounts, struct surface_store *store, con
     return mutation_response(save_surface_store(accounts->base, store), false);
 }
 
+/* Each row compares the reviewed publication and widget selection. Local
+ * drafts append an area revision and escaped JSON and policy fields. */
+static int save_assignments(struct store *accounts, struct surface_store *store, const struct user *user,
+                            bool publish, char *rows)
+{
+    bool seen[SURFACE_LIMIT] = {0};
+    while (*rows) {
+        char *fields[8], *next = strchr(rows, '\n');
+        if (next)
+            *next++ = '\0';
+        size_t count = read_fields(rows, ':', fields, 8);
+        if ((count != 4 && count != 8) || !identifier(fields[0], false) ||
+            (count == 4 ? !valid_digest(fields[1]) : strcmp(fields[1], "new") != 0))
+            return grant_error(GRANT_INVALID);
+        struct published_surface *surface = find_surface(store, fields[0]);
+        if (!revision_matches(accounts, surface, fields[1]))
+            return error_response("409 Conflict", "The published surface has changed. Reload and try again.");
+        if (!surface) {
+            if (!publish)
+                return error_response("403 Forbidden", "Only administrators can publish control surfaces.");
+            const struct area *area = find_area(accounts, fields[4]);
+            char scope[SHA256_HEX_SIZE + 1];
+            if (area)
+                area_scope_revision(area, scope);
+            if (!area || strcmp(scope, fields[5]) || !configured_device(area->device))
+                return error_response("409 Conflict", "The selected area has changed. Reload and try again.");
+            if (store->surface_count == SURFACE_LIMIT)
+                return error_response("409 Conflict", "The published surface limit has been reached.");
+            if (*fields[2] || !*fields[3] || !decode_field(fields[6]) || !decode_field(fields[7]) ||
+                strlen(fields[6]) > SURFACE_JSON_LIMIT || strlen(fields[7]) > SURFACE_POLICY_LIMIT)
+                return grant_error(GRANT_INVALID);
+            surface = &store->surfaces[store->surface_count++];
+            strcpy(surface->id, fields[0]);
+            strcpy(surface->area, area->id);
+            surface->json = strdup(fields[6]);
+            surface->policy = strdup(fields[7]);
+            if (!surface->json || !surface->policy || !random_digest(surface->nonce))
+                return storage_error();
+            if (!surface_json(surface->json, surface) || !surface_policy(surface, area, NULL) ||
+                !surface_matches_area(surface, area))
+                return grant_error(GRANT_INVALID);
+        }
+        size_t index = (size_t)(surface - store->surfaces);
+        if (seen[index] || (*fields[3] && !widget_list(surface, fields[3], NULL)))
+            return grant_error(GRANT_INVALID);
+        seen[index] = true;
+        enum grant_result result = compare_grant(surface, find_grant(store, user->username, fields[0]), fields[2]);
+        if (result == GRANT_OK)
+            result = set_grant(store, fields[0], user->username, fields[3]);
+        if (result != GRANT_OK)
+            return grant_error(result);
+        if (!next)
+            break;
+        rows = next;
+    }
+    return user_mutation_response(save_permissions(accounts, store), user);
+}
+
 static int update_user(struct store *store, const struct form *form, const struct user *actor)
 {
     const char *username = field(form, FIELD_USERNAME), *action = field(form, FIELD_ACTION);
     if (!identifier(username, true))
         return error_response("400 Bad Request", "Invalid username.");
     struct user *existing = find_user(store, username);
+    char *assignments = form->values[FIELD_ASSIGNMENTS];
+    if (assignments && (!*assignments || (strcmp(action, "create") && strcmp(action, "save")) ||
+        strcmp(field(form, FIELD_ROLE), "surface") ||
+        (existing && existing->role == DSP_ROLE_SURFACE && !form->values[FIELD_RECIPIENT_REVISION])))
+        return grant_error(GRANT_INVALID);
     if (!strcmp(username, BOOTSTRAP_USER) || (!existing && !strcmp(username, BOOTSTRAP_LOGIN)))
         return error_response("403 Forbidden", "The bootstrap administrator cannot be changed here.");
     if (actor->role != DSP_ROLE_ADMIN && ((existing && !manageable_recipient(existing)) ||
@@ -2467,13 +2575,12 @@ static int update_user(struct store *store, const struct form *form, const struc
     if (!strcmp(action, "delete")) {
         if (!existing)
             return error_response("404 Not Found", "Unknown user.");
-        if (existing->role == DSP_ROLE_SURFACE && !remove_user_grants(store->base, username))
-            return storage_error();
+        bool revoke = existing->role == DSP_ROLE_SURFACE;
         size_t index = (size_t)(existing - store->users);
         free(existing->functions.rows);
         store->user_count--;
         memmove(existing, existing + 1, (store->user_count - index) * sizeof(*existing));
-        return mutation_response(save_accounts(store), false);
+        return mutation_response(revoke ? save_revocation(store, username) : save_accounts(store), false);
     }
     if (!strcmp(action, "create") && existing)
         return error_response("409 Conflict", "This username is already in use.");
@@ -2533,17 +2640,21 @@ static int update_user(struct store *store, const struct form *form, const struc
     } else {
         strcpy(user.revision, existing->revision);
     }
-    if (existing && existing->role == DSP_ROLE_SURFACE && user.role != DSP_ROLE_SURFACE &&
-        !remove_user_grants(store->base, username)) {
-        free(proposed.rows);
-        return storage_error();
-    }
+    bool revoke = existing && existing->role == DSP_ROLE_SURFACE && user.role != DSP_ROLE_SURFACE;
+    bool publish = actor->role == DSP_ROLE_ADMIN;
     if (!existing)
         existing = &store->users[store->user_count++];
     else if (existing->functions.rows != user.functions.rows)
         free(existing->functions.rows);
     *existing = user;
-    return user_mutation_response(save_accounts(store), existing);
+    if (!assignments)
+        return user_mutation_response(revoke ? save_revocation(store, username) : save_accounts(store), existing);
+    struct surface_store *surfaces = load_surface_store(store->base, NULL);
+    if (!surfaces)
+        return storage_error();
+    int result = save_assignments(store, surfaces, existing, publish, assignments);
+    free_surface_store(surfaces);
+    return result;
 }
 
 static bool area_used_by_incompatible_role(const struct store *store, const char *id, const struct area *proposed)
@@ -2685,7 +2796,7 @@ int run_account_cgi(const char *base, const char *runtime, const char *origin)
         return unauthorized();
     struct form form = {0};
     char body[FORM_LIMIT + 1], *allocation = NULL;
-    size_t limit = endpoint == USERS ? USER_FORM_LIMIT : endpoint == SURFACES ? SURFACE_FORM_LIMIT :
+    size_t limit = endpoint == USERS ? USER_FORM_LIMIT + SURFACE_FORM_LIMIT : endpoint == SURFACES ? SURFACE_FORM_LIMIT :
         endpoint == SURFACE_GRANTS ? GRANT_FORM_LIMIT : FORM_LIMIT;
     size_t field_limit = endpoint == USERS ? FIELD_JSON : limit == FORM_LIMIT ? FIELD_RECIPIENT_REVISION : FIELD_COUNT;
     bool valid_form = !post || read_form(&form, limit == FORM_LIMIT ? body : NULL, limit, field_limit, &allocation);
